@@ -27,8 +27,8 @@ services:
     command: ["migrate"]
     env_file: .env
     environment:
-      - TZ=${TZ:-Europe/Berlin}
-      - DATABASE_URL=${DATABASE_URL:-postgresql://noergler:changeme@postgres:5432/noergler}
+      TZ: ${TZ:-Europe/Berlin}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://noergler:changeme@postgres:5432/noergler}
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,9 +41,9 @@ services:
       - "8080:8080"
     env_file: .env
     environment:
-      - TZ=${TZ:-Europe/Berlin}
-      - DATABASE_URL=${DATABASE_URL:-postgresql://noergler:changeme@postgres:5432/noergler}
-      - TEAMS_CONFIG=/app/teams.yaml
+      TZ: ${TZ:-Europe/Berlin}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://noergler:changeme@postgres:5432/noergler}
+      TEAMS_CONFIG: /app/teams.yaml
     volumes:
       # One entry per team; secrets stay in .env (see teams.example.yaml).
       - ./teams.yaml:/app/teams.yaml:ro
