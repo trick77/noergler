@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:18-alpine
     environment:
+      TZ: ${TZ:-Europe/Berlin}
       POSTGRES_USER: noergler
       POSTGRES_PASSWORD: changeme
       POSTGRES_DB: noergler
@@ -26,6 +27,7 @@ services:
     command: ["migrate"]
     env_file: .env
     environment:
+      - TZ=${TZ:-Europe/Berlin}
       - DATABASE_URL=${DATABASE_URL:-postgresql://noergler:changeme@postgres:5432/noergler}
     depends_on:
       postgres:
@@ -39,6 +41,7 @@ services:
       - "8080:8080"
     env_file: .env
     environment:
+      - TZ=${TZ:-Europe/Berlin}
       - DATABASE_URL=${DATABASE_URL:-postgresql://noergler:changeme@postgres:5432/noergler}
       - TEAMS_CONFIG=/app/teams.yaml
     volumes:
