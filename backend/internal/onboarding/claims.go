@@ -61,7 +61,7 @@ func ClaimAndOnboard(
 		log = slog.New(slog.DiscardHandler)
 	}
 	var proven []config.ProjectScope
-	var failed []TargetResult
+	var unproven []TargetResult
 	for _, scope := range scopes {
 		one := *team
 		one.Projects = []config.ProjectScope{scope}
@@ -77,8 +77,8 @@ func ClaimAndOnboard(
 			}
 			switch {
 			case !ok:
-				failed = append(failed, TargetResult{target, "failed", fmt.Sprintf(
-					"no project admin on %s with this token; not claimed", target.Key()), []string{}})
+				unproven = append(unproven, failed(target, fmt.Sprintf(
+					"no project admin on %s with this token; not claimed", target.Key())))
 			case target.Repo == "":
 				proven = append(proven, scope)
 			default:
@@ -140,7 +140,7 @@ func ClaimAndOnboard(
 		_, rows, _, _ = Run(ctx, o, actionFor(opts), targets)
 	}
 	// Failed rows are prepended: the unprovable targets come first.
-	out.Results = append(failed, rows...)
+	out.Results = append(unproven, rows...)
 	if out.Results == nil {
 		out.Results = []TargetResult{}
 	}
@@ -225,8 +225,8 @@ func RemoveAndUnclaim(
 		if ok {
 			proven = append(proven, target)
 		} else {
-			results = append(results, TargetResult{target, "failed", fmt.Sprintf(
-				"no project admin on %s with this token; not removed", target.Key()), []string{}})
+			results = append(results, failed(target, fmt.Sprintf(
+				"no project admin on %s with this token; not removed", target.Key())))
 		}
 	}
 

@@ -77,7 +77,7 @@ func (c *Conflict) Trivial() bool {
 	}
 	have, keys := map[string]bool{}, map[string]bool{}
 	for _, l := range c.Target {
-		if t := noSpace(l); t != "" {
+		if t := lang.NoSpace(l); t != "" {
 			have[t] = true
 		}
 		if k := lineKey(l); k != "" {
@@ -85,15 +85,12 @@ func (c *Conflict) Trivial() bool {
 		}
 	}
 	for _, l := range c.Source {
-		if k := lineKey(l); have[noSpace(l)] || k != "" && keys[k] {
+		if k := lineKey(l); have[lang.NoSpace(l)] || k != "" && keys[k] {
 			return false
 		}
 	}
 	return true
 }
-
-// noSpace is a line without any whitespace.
-var noSpace = lang.NoSpace
 
 // lineKey is what a line sets: its text before the first ':' or '=',
 // without whitespace, "" for a line that sets nothing that way. Blunt on
@@ -103,7 +100,7 @@ func lineKey(l string) string {
 	if i <= 0 {
 		return ""
 	}
-	return noSpace(l[:i])
+	return lang.NoSpace(l[:i])
 }
 
 // Oversized reports a region past MaxRegionLines on any side.
