@@ -871,6 +871,21 @@ func TestClaims_AddRules(t *testing.T) {
 	}
 }
 
+// A scope naming one repo twice (neither /onboard nor teams.yaml dedupes)
+// claims it once, not a unique violation read as another team's claim.
+func TestClaims_RepeatedRepoInOneScopeClaimsOnce(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	added, err := s.AddClaims(ctx, "platform", []config.ProjectScope{{Key: "PLAT", Repos: []string{"x", "x"}}}, "jan")
+	if err != nil || !reflect.DeepEqual(added, []string{"PLAT/x"}) {
+		t.Fatalf("added = %v, err = %v", added, err)
+	}
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM team_claims WHERE project_key = 'PLAT' AND repo_slug = 'x'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("rows = %d, err = %v", n, err)
+	}
+}
+
 // A team that removed its last claim is still named, with no scopes, so a
 // restart's reconcile does not seed teams.yaml's projects back. A team that
 // never claimed anything is not named at all.
