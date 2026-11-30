@@ -15,7 +15,7 @@ import { onNav, prPath } from "./routing";
 import { RunPane } from "./RunPane";
 import { RunRail } from "./RunRail";
 import { FindingText } from "./RunPipeline";
-import { usePoll, useNow } from "./usePoll";
+import { usePoll } from "./usePoll";
 import { hashValue, writeHash } from "./urlState";
 import {
   Card,
@@ -77,7 +77,6 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
     `prs/${token}`,
     60000,
   );
-  const wall = useNow(10000);
   const [view, setView] = useState<PRView>(viewFromHash);
 
   // The hash is the view. Read again whenever the path under the shell
@@ -193,7 +192,7 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
 
         {failed && updatedAt !== null && (
           <div className="mt-6">
-            <RefreshFailing at={updatedAt} now={wall} />
+            <RefreshFailing at={updatedAt} />
           </div>
         )}
 

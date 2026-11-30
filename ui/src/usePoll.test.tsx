@@ -198,6 +198,59 @@ describe("usePoll", () => {
     expect(calls).toBe(2);
   });
 
+  // A failure belongs to the path that failed. A flag left over from the
+  // old path read as the new path's failure until a request landed: the
+  // page took back the span just clicked and showed a stale note for a
+  // request that had not failed.
+  it("does not carry a failure over to a new path", async () => {
+    let release!: (v: unknown) => void;
+    const held = new Promise((r) => {
+      release = r;
+    });
+    let newPathFails = false;
+    // The first path loads, then its refreshes fail.
+    let aFails = false;
+    const answer = (ok: boolean, n: number) =>
+      ok
+        ? { ok: true, status: 200, json: async () => ({ n }) }
+        : { ok: false, status: 500, json: async () => ({}) };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/a")) return answer(!aFails, 1);
+        await held;
+        return answer(!newPathFails, 2);
+      }),
+    );
+    function FailProbe({ path }: { path: string }) {
+      const { data, failed, stale } = usePoll<{ n: number }>(path, 50);
+      return (
+        <p>
+          n={data?.n ?? "-"} {failed ? "failed" : "ok"}{" "}
+          {stale ? "stale" : "fresh"}
+        </p>
+      );
+    }
+    const { rerender } = render(<FailProbe path="a" />);
+    await waitFor(() => expect(screen.getByText("n=1 ok fresh")).toBeDefined());
+    aFails = true;
+    await vi.advanceTimersByTimeAsync(60);
+    await waitFor(() =>
+      expect(screen.getByText("n=1 failed fresh")).toBeDefined(),
+    );
+
+    // A new path, still loading: not failed, only stale.
+    rerender(<FailProbe path="b" />);
+    await waitFor(() => expect(screen.getByText("n=1 ok stale")).toBeDefined());
+
+    // Its own failure is.
+    newPathFails = true;
+    release(null);
+    await waitFor(() =>
+      expect(screen.getByText("n=1 failed stale")).toBeDefined(),
+    );
+  });
+
   // A refresh of the SAME path is not stale: it is the same question, and
   // dimming the table on every tick would be a flicker.
   it("does not mark a plain refresh stale", async () => {

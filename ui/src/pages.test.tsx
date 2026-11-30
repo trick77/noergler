@@ -1332,6 +1332,53 @@ describe("MetricsPage", () => {
         .getByRole("button", { name: "90 days" })
         .getAttribute("aria-pressed"),
     ).toBe("false");
+    // So does the address bar: a copied link names the window shown.
+    expect(window.location.search).toBe("");
+    window.history.replaceState({}, "", "/metrics");
+  });
+
+  // A refresh that failed once is the old span's failure, not the next
+  // one's: a click after it switches the pill, dims the figures while the
+  // new span loads, and says nothing is failing until the new request does.
+  it("takes a click after a refresh failed once", async () => {
+    window.history.replaceState({}, "", "/metrics");
+    let thirtyFails = false;
+    let release!: (v: unknown) => void;
+    const held = new Promise((r) => {
+      release = r;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (/days=90/.test(url)) {
+          await held;
+          return { ok: true, status: 200, json: async () => metrics };
+        }
+        return thirtyFails
+          ? { ok: false, status: 500, json: async () => ({}) }
+          : { ok: true, status: 200, json: async () => metrics };
+      }),
+    );
+    const { container } = render(<MetricsPage />);
+    const ninety = await screen.findByRole("button", { name: "90 days" });
+
+    thirtyFails = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await screen.findByText(/Refresh failing/)).toBeDefined();
+
+    fireEvent.click(ninety);
+    await waitFor(() =>
+      expect(ninety.getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(screen.queryByText(/Refresh failing/)).toBeNull();
+    expect(container.querySelector(".opacity-40")).not.toBeNull();
+    expect(window.location.search).toBe("?days=90");
+
+    release(null);
+    await waitFor(() =>
+      expect(container.querySelector(".opacity-40")).toBeNull(),
+    );
+    expect(ninety.getAttribute("aria-pressed")).toBe("true");
     window.history.replaceState({}, "", "/metrics");
   });
 

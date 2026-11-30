@@ -31,7 +31,7 @@ import {
   PreExistingCard,
   StageTimeline,
 } from "./RunPipeline";
-import { usePoll, useNow } from "./usePoll";
+import { usePoll } from "./usePoll";
 import { hashValue, writeHash } from "./urlState";
 import {
   Card,
@@ -96,7 +96,6 @@ export function RunPane({
     `prs/${token}/runs/${n}`,
     60000,
   );
-  const wall = useNow(10000);
   const [tab, setTab] = useState<Tab>(tabFromHash);
 
   useEffect(() => {
@@ -143,7 +142,7 @@ export function RunPane({
   return (
     <>
       {failed && !shellFailing && updatedAt !== null && (
-        <RefreshFailing at={updatedAt} now={wall} />
+        <RefreshFailing at={updatedAt} />
       )}
       <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
         <h3 className="font-serif text-[20px] leading-tight font-medium tracking-tight text-ink">
