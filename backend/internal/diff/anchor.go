@@ -173,16 +173,13 @@ func (idx AnchorIndex) AddContextDiff(d string) {
 	if strings.TrimSpace(d) == "" {
 		return
 	}
-	fa := idx[contextKey]
-	for _, line := range strings.Split(d, "\n") {
+	lines := strings.Split(d, "\n")
+	for i, line := range lines {
 		if line != "" && strings.ContainsRune("+- ", rune(line[0])) {
-			line = line[1:]
+			lines[i] = line[1:]
 		}
-		fa.Content = append(fa.Content, HashLine(line))
 	}
-	slices.Sort(fa.Content)
-	fa.Content = slices.Compact(fa.Content)
-	idx[contextKey] = fa
+	idx.addContext(lines)
 }
 
 // AddContextLines indexes lines the prompt showed as context only, as they
@@ -192,6 +189,11 @@ func (idx AnchorIndex) AddContextLines(lines []string) {
 	if len(lines) == 0 {
 		return
 	}
+	idx.addContext(lines)
+}
+
+// addContext files the lines' hashes under contextKey, sorted and unique.
+func (idx AnchorIndex) addContext(lines []string) {
 	fa := idx[contextKey]
 	for _, line := range lines {
 		fa.Content = append(fa.Content, HashLine(line))

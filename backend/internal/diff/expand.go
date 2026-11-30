@@ -81,8 +81,7 @@ func findEnclosingScopeLine(fileLines []string, fromLine, maxLines int, path str
 // ExpandContext widens each hunk with surrounding file content and merges hunks
 // whose windows overlap.
 //
-// content is the full new-side file; when empty the diff is returned unchanged,
-// when empty the diff is returned unchanged.
+// content is the full new-side file; when empty the diff is returned unchanged.
 //
 // Pinned by a test: adjacent hunks merge without losing diff lines. The
 // overlap comes off the first hunk's added context, never off the second
