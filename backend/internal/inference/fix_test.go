@@ -64,6 +64,13 @@ func TestValidateFix(t *testing.T) {
 		// A mixed file: the LF part matches as LF, the CRLF part as CRLF.
 		"mixed, lf part":   {"a\r\nb\nc\n", 1, 3, fix("b\n", "x\n"), "a\r\nx\nc\n", ""},
 		"mixed, crlf part": {"a\r\nb\nc\n", 1, 3, fix("a\n", "y\n"), "y\r\nb\nc\n", ""},
+		// An old within one line matches as LF anywhere; new's line ends
+		// follow the line it sits in.
+		"crlf, one-line old":       {"a\r\nb\r\nc\r\n", 1, 3, fix("b", "x\ny"), "a\r\nx\r\ny\r\nc\r\n", ""},
+		"crlf, one-line old, last": {"a\r\nb", 1, 2, fix("b", "x\ny"), "a\r\nx\r\ny", ""},
+		"lf, one-line old":         {"a\nb\nc\n", 1, 3, fix("b", "x\ny"), "a\nx\ny\nc\n", ""},
+		"mixed, one-line lf part":  {"a\r\nb\nc\n", 1, 3, fix("b", "x\ny"), "a\r\nx\ny\nc\n", ""},
+		"mixed, one-line crlf":     {"a\r\nb\nc\n", 1, 3, fix("a", "x\ny"), "x\r\ny\r\nb\nc\n", ""},
 		// An existing literal may stay; a second one may not be added.
 		"secret kept": {"a\npassword := \"hunter2hunter2\"\nb\n", 1, 3,
 			fix("password := \"hunter2hunter2\"\nb", "password := \"hunter2hunter2\"\nc"),

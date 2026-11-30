@@ -208,9 +208,15 @@ func ValidateFix(content []byte, from, to int, fix FindingFix) (out []byte, reas
 	// gets old and new in CRLF: LF is tried first, so an LF region of a
 	// mixed file still matches.
 	at := bytes.Index(content, []byte(oldText))
-	if at < 0 && bytes.Contains(content, []byte("\r\n")) {
+	switch {
+	case at < 0 && bytes.Contains(content, []byte("\r\n")):
 		oldText, newText = toCRLF(oldText), toCRLF(newText)
 		at = bytes.Index(content, []byte(oldText))
+	case at >= 0 && !strings.Contains(oldText, "\n") && crlfLine(content, at+len(oldText)):
+		// An old within one line matches LF and CRLF alike; new's line
+		// ends follow the line it sits in. An old spanning lines that
+		// matched as LF sits in LF lines already.
+		newText = toCRLF(newText)
 	}
 	if at < 0 {
 		return nil, "old_not_found"
@@ -243,6 +249,16 @@ func addsSecret(oldText, newText string) bool {
 		}
 	}
 	return false
+}
+
+// crlfLine reports whether the line holding offset end ends in CRLF. The
+// last line, with no end of its own, goes by the line before it.
+func crlfLine(content []byte, end int) bool {
+	if i := bytes.IndexByte(content[end:], '\n'); i >= 0 {
+		return end+i > 0 && content[end+i-1] == '\r'
+	}
+	j := bytes.LastIndexByte(content[:end], '\n')
+	return j > 0 && content[j-1] == '\r'
 }
 
 func toCRLF(s string) string {
