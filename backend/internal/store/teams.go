@@ -248,6 +248,8 @@ func (s *Store) addClaims(ctx context.Context, tx pgx.Tx, teamSlug string, scope
 				teamSlug, scope.Key, repo, claimedBy); err != nil {
 				return err
 			}
+			// A scope may name a repo twice: the second sees it held.
+			owners[repo] = teamSlug
 			*added = append(*added, scope.Key+"/"+repo)
 		}
 	}
@@ -308,31 +310,19 @@ func (s *Store) PurgeProject(ctx context.Context, teamSlug, projectKey string, r
 	// so a failed purge is a purge that did not happen.
 	var tag pgconn.CommandTag
 	err := s.inTx(ctx, func(tx pgx.Tx) (err error) {
-		if repoSlug == nil {
-			tag, err = tx.Exec(ctx, `DELETE FROM pull_requests WHERE team_slug = $1 AND project_key = $2`, teamSlug, projectKey)
-		} else {
-			tag, err = tx.Exec(ctx, `DELETE FROM pull_requests WHERE team_slug = $1 AND project_key = $2 AND repo_slug = $3`, teamSlug, projectKey, *repoSlug)
-		}
+		tag, err = tx.Exec(ctx, `DELETE FROM pull_requests WHERE team_slug = $1 AND project_key = $2 AND ($3::text IS NULL OR repo_slug = $3)`, teamSlug, projectKey, repoSlug)
 		if err != nil {
 			return err
 		}
 		// Almanach notes have no FK (a final one must outlive the PR row until
 		// it is sent), so the ones that are not final go here, by hand.
-		if repoSlug == nil {
-			_, err = tx.Exec(ctx, `DELETE FROM almanach_notes WHERE team_slug = $1 AND project_key = $2 AND finalized_at IS NULL`, teamSlug, projectKey)
-		} else {
-			_, err = tx.Exec(ctx, `DELETE FROM almanach_notes WHERE team_slug = $1 AND project_key = $2 AND repo_slug = $3 AND finalized_at IS NULL`, teamSlug, projectKey, *repoSlug)
-		}
+		_, err = tx.Exec(ctx, `DELETE FROM almanach_notes WHERE team_slug = $1 AND project_key = $2 AND ($3::text IS NULL OR repo_slug = $3) AND finalized_at IS NULL`, teamSlug, projectKey, repoSlug)
 		if err != nil {
 			return err
 		}
 		// Dispute signals hang off the repo, not a PR row: their occurrences
 		// went with the findings, the signals go here.
-		if repoSlug == nil {
-			_, err = tx.Exec(ctx, `DELETE FROM dispute_signals WHERE team_slug = $1 AND project_key = $2`, teamSlug, projectKey)
-		} else {
-			_, err = tx.Exec(ctx, `DELETE FROM dispute_signals WHERE team_slug = $1 AND project_key = $2 AND repo_slug = $3`, teamSlug, projectKey, *repoSlug)
-		}
+		_, err = tx.Exec(ctx, `DELETE FROM dispute_signals WHERE team_slug = $1 AND project_key = $2 AND ($3::text IS NULL OR repo_slug = $3)`, teamSlug, projectKey, repoSlug)
 		return err
 	})
 	if err != nil {
@@ -352,12 +342,7 @@ func (s *Store) PurgeProject(ctx context.Context, teamSlug, projectKey string, r
 // CountProjectPRs is what PurgeProject would drop (for dry runs).
 func (s *Store) CountProjectPRs(ctx context.Context, teamSlug, projectKey string, repoSlug *string) (int, error) {
 	var n int
-	var err error
-	if repoSlug == nil {
-		err = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM pull_requests WHERE team_slug = $1 AND project_key = $2`, teamSlug, projectKey).Scan(&n)
-	} else {
-		err = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM pull_requests WHERE team_slug = $1 AND project_key = $2 AND repo_slug = $3`, teamSlug, projectKey, *repoSlug).Scan(&n)
-	}
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM pull_requests WHERE team_slug = $1 AND project_key = $2 AND ($3::text IS NULL OR repo_slug = $3)`, teamSlug, projectKey, repoSlug).Scan(&n)
 	return n, err
 }
 
