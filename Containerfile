@@ -9,6 +9,11 @@ WORKDIR /ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci
 COPY ui/ ./
+# ship release passes the same VERSION (the release tag, e.g. 0.3.76, no
+# "v") that the Go stage's ldflags put into kit/version, so the footer and
+# `noergler --version` name the same release.
+ARG VERSION=dev
+ENV VITE_VERSION=${VERSION}
 RUN npm run build
 
 FROM golang:1.27-alpine AS builder

@@ -13,6 +13,7 @@ import {
   Card,
   Empty,
   Failed,
+  Footer,
   Pill,
   PrTag,
   RefreshFailing,
@@ -77,6 +78,7 @@ export function LivePage() {
             <div className="skeleton h-24 rounded-ui" />
           )}
         </div>
+        <Footer />
       </div>
     );
   }
@@ -212,6 +214,7 @@ export function LivePage() {
           )}
         </Card>
       </div>
+      <Footer />
     </div>
   );
 }

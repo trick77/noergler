@@ -23,6 +23,7 @@ import {
   Pill,
   PrTag,
   FilterTrack,
+  Footer,
   RefreshFailing,
   TeamPill,
   Tile,
@@ -199,6 +200,7 @@ export function RunsPage() {
             <div className="skeleton h-24 rounded-ui" />
           )}
         </div>
+        <Footer />
       </div>
     );
   }
@@ -401,6 +403,7 @@ export function RunsPage() {
           )}
         </Card>
       </div>
+      <Footer />
     </div>
   );
 }

@@ -30,6 +30,7 @@ import {
   Card,
   Empty,
   Failed,
+  Footer,
   Note,
   Pill,
   Sep,
@@ -110,6 +111,7 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
           <h2 className={h2}>{t("pr.title")}</h2>
           <Failed what={t("pr.failedWhat")} />
         </div>
+        <Footer />
       </div>
     );
   }
@@ -218,6 +220,7 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
           </div>
         </div>
       </div>
+      <Footer />
     </div>
   );
 }
