@@ -145,6 +145,15 @@ func (r *Reviewer) almanachSchemaTokens() int {
 // the rounds by run id. Its HTTP count is its own: the review's totals
 // line is already out.
 func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
+	// The count drops below, before the status read; this catches a panic
+	// before that line (the pool recovers it), or every later merge of the
+	// PR would wait for a round that never comes.
+	removed := false
+	defer func() {
+		if !removed {
+			r.almanachInflight.remove(job.key)
+		}
+	}()
 	ctx, counter := httpstats.WithScope(ctx)
 	defer func() {
 		if n := counter.Summarize()["inference"]; n > 0 {
@@ -188,6 +197,7 @@ func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
 	// two sees no flight and emits itself, and if both paths then send the
 	// same note, Almanach dedupes it. The other order would lose the note.
 	r.almanachInflight.remove(job.key)
+	removed = true
 	st := safeDB(ctx, r.log, "AlmanachNoteStatus", func() (store.AlmanachNoteState, error) {
 		st, _, err := r.store.AlmanachNoteStatus(ctx, job.key)
 		return st, err
