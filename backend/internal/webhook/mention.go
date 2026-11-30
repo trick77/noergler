@@ -22,15 +22,40 @@ var userMention = regexp.MustCompile(`(?:^|[^\pL\pN_.@"/])@(?:"([^"\n]+)"|([\pL\
 // annotation in prose ("@Override fehlt") does, accepted: whoever means the
 // bot writes its name.
 func MentionsOther(text, bot string) bool {
-	for _, m := range userMention.FindAllStringSubmatch(lang.WithoutCode(text), -1) {
+	for _, name := range mentionedNames(lang.WithoutCode(text)) {
+		if !strings.EqualFold(name, bot) {
+			return true
+		}
+	}
+	return false
+}
+
+// MentionsBot reports whether text tags bot: a whole mention of its name,
+// any case, so "@noergler-teamb", "@noergler2" and "foo@noergler.ch" do not.
+// Code counts here, unlike MentionsOther: whoever writes the bot's name
+// means it.
+func MentionsBot(text, bot string) bool {
+	for _, name := range mentionedNames(text) {
+		if strings.EqualFold(name, bot) {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionedNames lists the names text mentions, in order, empty ones left
+// out.
+func mentionedNames(text string) []string {
+	var names []string
+	for _, m := range userMention.FindAllStringSubmatch(text, -1) {
 		name := m[1]
 		if name == "" {
 			// A sentence may end right after the name: "frag @sjh."
 			name = strings.TrimRight(m[2], ".-")
 		}
-		if name != "" && !strings.EqualFold(name, bot) {
-			return true
+		if name != "" {
+			names = append(names, name)
 		}
 	}
-	return false
+	return names
 }

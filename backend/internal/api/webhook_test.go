@@ -707,8 +707,11 @@ func TestWebhook_MentionGate(t *testing.T) {
 		{"plain mention", "@noergler please review", true},
 		{"uppercase", "@NOERGLER please review", true},
 		{"mixed case", "@NoErGlEr hi", true},
-		// A case-insensitive substring test, no word boundary.
-		{"inside a longer word", "ask @noerglerbot about it", true},
+		// The whole name, any case: a longer name or an address is not it.
+		{"inside a longer word", "ask @noerglerbot about it", false},
+		{"another team's bot", "@noergler-teamb hi", false},
+		{"inside an address", "mail foo@noergler.ch", false},
+		{"sentence end", "frag @noergler.", true},
 		{"mid sentence", "cc @noergler on this", true},
 		{"no mention", "looks good to me", false},
 		{"another bot", "@someone-else look", false},

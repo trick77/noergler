@@ -40,6 +40,31 @@ func TestMentionsOther(t *testing.T) {
 	}
 }
 
+// The bot is tagged by its whole name only, never as a prefix of another
+// name or inside an address.
+func TestMentionsBot(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"@noergler", true},
+		{"frag @Noergler.", true},
+		{`@"noergler" warum?`, true},
+		{"hi @noergler, was meinst du?", true},
+		{"`@noergler` zählt auch im Code", true},
+		{"@noergler-teamb warum?", false},
+		{"@noergler2 warum?", false},
+		{"mail foo@noergler.ch", false},
+		{"noergler ohne at", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := MentionsBot(c.text, "noergler"); got != c.want {
+			t.Errorf("MentionsBot(%q) = %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
 // Every mention the bot writes itself is read back as one.
 func TestMentionsOtherReadsRenderMention(t *testing.T) {
 	for _, user := range []string{"sjh", "jan.saner", "jan saner", "jan.saner@example.com", "jürg"} {

@@ -287,7 +287,7 @@ func (d Deps) dispatch(ctx context.Context, w http.ResponseWriter, rt *teams.Run
 			bot = own
 		}
 		trigger := "@" + bot
-		mentioned := strings.Contains(strings.ToLower(text), strings.ToLower(trigger))
+		mentioned := webhook.MentionsBot(text, bot)
 		// A reply may be on one of our finding threads or on the summary,
 		// which is answered like a mention. Whether it is takes a
 		// DB lookup, which the job does on the worker: the route stays
