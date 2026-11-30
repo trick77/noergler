@@ -678,7 +678,7 @@ func (r *Reviewer) recordEngagement(ctx context.Context, key store.PRKey, commen
 // (HandleFindingReply) and the engagement's trigger share, so the two never
 // drift apart.
 func mentionsBot(text, bot string) bool {
-	return strings.Contains(strings.ToLower(text), "@"+strings.ToLower(bot))
+	return webhook.MentionsBot(text, bot)
 }
 
 // engagementTrigger is how a comment reached noergler: it tags noergler, or
