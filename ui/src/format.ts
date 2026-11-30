@@ -31,7 +31,8 @@ export function calendarDay(iso: string): number | null {
 }
 
 /** dayMonth is a "YYYY-MM-DD" day as day and short month, e.g. "2 Oct", read
- *  off the string in UTC like monthName. */
+ *  off the string in UTC: through the viewer's clock a +02:00 server's day
+ *  shifts back one in New York. */
 export function dayMonth(day: string): string {
   const d = calendarDay(day);
   if (d === null) return day;
@@ -78,29 +79,10 @@ export function change(pct: number): string {
   return `${sign}${num(Math.abs(pct))} %`;
 }
 
-/** monthName names the month `since` falls in, e.g. "September 2026". */
-export function monthName(since: string): string {
-  // The server's month, read off the string: through the viewer's clock a
-  // +02:00 server's September titles itself "August" in New York.
-  const start = calendarDay(since);
-  // timeZone UTC: `start` is the server's calendar day as a UTC timestamp,
-  // so formatting it in the viewer's zone would shift it back a day. An
-  // unreadable `since` falls back to the viewer's own month.
-  return new Intl.DateTimeFormat(locale(), {
-    month: "long",
-    year: "numeric",
-    ...(start === null ? {} : { timeZone: "UTC" }),
-  }).format(start === null ? new Date() : new Date(start));
-}
-
 /** windowTitle names the window the API actually answered with, rather than
- *  the one the page assumed it asked for: "the last 30 days", or the month
- *  for a request without ?days=. Shared by Metrics and Runs, so both pages
- *  word one window alike. */
-export function windowTitle(
-  m: Pick<Metrics, "since" | "until" | "window">,
-): string {
-  if (m.window === "month") return monthName(m.since);
+ *  the one the page assumed it asked for: "the last 30 days". The page
+ *  always asks with ?days=, so the server's month window never reaches it. */
+export function windowTitle(m: Pick<Metrics, "since" | "until">): string {
   // Server days off the strings, like calendarDay's other callers; a bad
   // pair counts zero rather than guessing.
   const start = calendarDay(m.since);
@@ -207,6 +189,32 @@ export function ago(iso: string | null, now: number = Date.now()): string {
   const h = Math.floor(m / 60);
   if (h < 24) return i18n.t("common.hoursAgo", { count: h });
   return i18n.t("common.daysAgo", { count: Math.floor(h / 24) });
+}
+
+/** pollClock is the clock a polled page reads its ages against: frozen at
+ *  the last reading while the refresh fails or the tab sleeps, so rows that
+ *  are not being refreshed do not age on as if they were live. */
+export function pollClock(
+  p: { failed: boolean; asleep: boolean; updatedAt: number | null },
+  wall: number,
+): number {
+  return (p.failed || p.asleep) && p.updatedAt !== null ? p.updatedAt : wall;
+}
+
+/** commitRange is a run's commits as short hashes, "from → to", or the
+ *  head alone; null without a head. */
+export function commitRange(run: {
+  from_commit?: string;
+  to_commit?: string;
+}): string | null {
+  if (!run.to_commit) return null;
+  const from = run.from_commit ? `${run.from_commit.slice(0, 7)} → ` : "";
+  return from + run.to_commit.slice(0, 7);
+}
+
+/** runKindWord is what started a run: a mention, else noergler on its own. */
+export function runKindWord(kind: string): string {
+  return kind === "mention" ? i18n.t("run.mention") : i18n.t("run.auto");
 }
 
 /** elapsedSince is the live "running for" figure. */

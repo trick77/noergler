@@ -1321,6 +1321,17 @@ describe("MetricsPage", () => {
 
     expect(await screen.findByText(/Refresh failing/)).toBeDefined();
     expect(container.querySelector(".opacity-40")).toBeNull();
+    // The pill names the span the figures are for, as the title does.
+    expect(
+      screen
+        .getByRole("button", { name: "30 days" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: "90 days" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
     window.history.replaceState({}, "", "/metrics");
   });
 

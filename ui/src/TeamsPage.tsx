@@ -20,12 +20,14 @@ import {
 } from "./format";
 import { onNav, teamPath, teamSlugFromPath } from "./routing";
 import { usePoll, useNow } from "./usePoll";
+import { readParam, writeParam } from "./urlState";
 import {
   Card,
   Empty,
-  Failed,
   Footer,
+  PageLoading,
   RefreshFailing,
+  dotClass,
   Note,
   Pill,
   Sep,
@@ -437,12 +439,6 @@ function inRailOrder(teams: Team[]): Team[] {
   return stateOrder(teams).flatMap((s) => teams.filter((x) => x.state === s));
 }
 
-function dotClass(tone: Tone): string {
-  if (tone === "ok") return "bg-online";
-  if (tone === "skip") return "bg-ochre";
-  return "bg-danger";
-}
-
 /** Rail is the team index beside the cards: search on top, then every team
  *  as a row under its state, the name alone: no count beside it, the PR
  *  count is the card's (user, 2026-11-04: a bare number there read as
@@ -495,9 +491,9 @@ function Rail({
   const hits = new Map(
     teams.map((x) => {
       const hit = matches(x, query);
-      const byName = has(x.name, query) || has(x.slug, query);
-      const claim = byName ? "" : matchedClaim(x, query);
-      const glob = byName || claim ? "" : excludeHit(x, query);
+      const nameHit = has(x.name, query) || has(x.slug, query);
+      const claim = nameHit ? "" : matchedClaim(x, query);
+      const glob = nameHit || claim ? "" : excludeHit(x, query);
       return [x.slug, { hit, claim, glob }];
     }),
   );
@@ -564,7 +560,7 @@ function Rail({
                 <span
                   aria-hidden
                   className={
-                    "h-1.5 w-1.5 rounded-full " + dotClass(teamTone(s))
+                    "h-1.5 w-1.5 rounded-full " + dotClass[teamTone(s)]
                   }
                 />
                 {teamStateLabel(s)}
@@ -633,16 +629,10 @@ function cardId(slug: string): string {
 }
 
 /** readQuery is the search the URL carries (?q=), so a filtered view can be
- *  shared; writeQuery keeps the URL in step without a history entry per
+ *  shared; writeParam keeps the URL in step without a history entry per
  *  keystroke. */
 function readQuery(): string {
-  return new URLSearchParams(window.location.search).get("q") ?? "";
-}
-function writeQuery(path: string, q: string) {
-  const url = q === "" ? path : `${path}?q=${encodeURIComponent(q)}`;
-  if (window.location.pathname + window.location.search !== url) {
-    window.history.replaceState({}, "", url);
-  }
+  return readParam("q");
 }
 
 export function TeamsPage() {
@@ -703,7 +693,7 @@ export function TeamsPage() {
     setQuery(next);
     // A search is a view of the whole page, so the path drops the team.
     setFocus(null);
-    writeQuery("/teams", next);
+    writeParam("q", next, "", "/teams");
   }, []);
 
   // Clearing is no search: the team the path names (a shared
@@ -713,7 +703,7 @@ export function TeamsPage() {
   // the scroll to it runs again now that the card is back.
   const clearQ = useCallback(() => {
     setQuery("");
-    writeQuery(window.location.pathname, "");
+    writeParam("q", "", "");
     setAgain((n) => n + 1);
   }, []);
 
@@ -789,17 +779,12 @@ export function TeamsPage() {
 
   if (!data) {
     return (
-      <div className={page}>
-        <div className={column}>
-          <h2 className={h2}>{t("nav.teams")}</h2>
-          {failed ? (
-            <Failed what={t("teams.failedWhat")} />
-          ) : (
-            <div className="skeleton h-24 rounded-ui" />
-          )}
-        </div>
-        <Footer />
-      </div>
+      <PageLoading
+        title={t("nav.teams")}
+        failed={failed}
+        what={t("teams.failedWhat")}
+        titleClass={h2}
+      />
     );
   }
 

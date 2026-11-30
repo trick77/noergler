@@ -4,12 +4,13 @@
 // history, cost and calls are the shell's; the pane starts at the run's
 // own line. Reached only through the PR's summary comment, so it shows the
 // full text.
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { RunCall, RunDetail, RunFinding } from "./api";
 import {
   commentUrl,
+  commitRange,
   duration,
   known,
   money,
@@ -18,8 +19,7 @@ import {
   outcomeTone,
   outcomeWord,
   prUrl,
-  severityTone,
-  severityWord,
+  runKindWord,
   when,
 } from "./format";
 import {
@@ -32,6 +32,7 @@ import {
   StageTimeline,
 } from "./RunPipeline";
 import { usePoll, useNow } from "./usePoll";
+import { hashValue, writeHash } from "./urlState";
 import {
   Card,
   Empty,
@@ -41,12 +42,15 @@ import {
   Note,
   Pill,
   Sep,
+  SeverityCell,
+  TableScroll,
+  Tabs,
   Tile,
   Tiles,
+  WhereCell,
   table,
   td,
   tdNum,
-  tdTag,
   th,
   thNum,
 } from "./ui";
@@ -57,8 +61,7 @@ const TABS: Tab[] = ["overview", "findings", "cost", "input"];
 /** The tab lives in the hash (#findings), so a link can open one and a
  *  reload keeps it. */
 function tabFromHash(): Tab {
-  const h = window.location.hash.slice(1);
-  return (TABS as string[]).includes(h) ? (h as Tab) : "overview";
+  return hashValue(TABS, "overview");
 }
 
 /** Strictness of a verdict, as the backend ranks it: an unknown one ranks as
@@ -75,7 +78,17 @@ function verdictWord(t: TFunction, v: string): string {
   return known("verdict", v) ? t(`verdict.${v}`) : t("verdict.approve");
 }
 
-export function RunPane({ token, n }: { token: string; n: number }) {
+export function RunPane({
+  token,
+  n,
+  shellFailing = false,
+}: {
+  token: string;
+  n: number;
+  /** The shell's own poll is failing and already says so: one note on the
+   *  page, not two. */
+  shellFailing?: boolean;
+}) {
   const { t } = useTranslation();
   // A finished run does not change; the slow poll only picks up a run that
   // was still being recorded when the page opened.
@@ -94,11 +107,7 @@ export function RunPane({ token, n }: { token: string; n: number }) {
 
   const pick = (next: Tab) => {
     setTab(next);
-    window.history.replaceState(
-      {},
-      "",
-      next === "overview" ? window.location.pathname : `#${next}`,
-    );
+    writeHash(next, "overview");
   };
 
   if (!data) {
@@ -129,18 +138,11 @@ export function RunPane({ token, n }: { token: string; n: number }) {
     input: t("run.tabInput"),
   };
 
-  const onTabKey = (e: KeyboardEvent, i: number) => {
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (step === 0) return;
-    e.preventDefault();
-    const n = TABS[(i + step + TABS.length) % TABS.length];
-    pick(n);
-    document.getElementById(`run-tab-${n}`)?.focus();
-  };
+  const range = d.run ? commitRange(d.run) : null;
 
   return (
     <>
-      {failed && updatedAt !== null && (
+      {failed && !shellFailing && updatedAt !== null && (
         <RefreshFailing at={updatedAt} now={wall} />
       )}
       <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
@@ -155,17 +157,14 @@ export function RunPane({ token, n }: { token: string; n: number }) {
             {outcomeWord(d.outcome, d.reason)}
           </Pill>
           <span>
-            {d.kind === "mention" ? t("run.mention") : t("run.auto")}
+            {runKindWord(d.kind)}
             {d.run && (
               <>
                 <Sep />
                 {d.run.incremental ? t("run.incremental") : t("run.full")}
-                {d.run.to_commit && (
+                {range && (
                   <span className="ml-1.5 font-mono text-[12.5px]">
-                    {d.run.from_commit
-                      ? `${d.run.from_commit.slice(0, 7)} → `
-                      : ""}
-                    {d.run.to_commit.slice(0, 7)}
+                    {range}
                   </span>
                 )}
               </>
@@ -235,49 +234,20 @@ export function RunPane({ token, n }: { token: string; n: number }) {
         </Tiles>
       </div>
 
-      <div
-        role="tablist"
-        aria-label={t("run.tabsLabel")}
-        className="sticky top-0 z-10 mt-6 mb-4 flex gap-0.5 overflow-x-auto border-b border-border bg-bg [scrollbar-width:none]"
-      >
-        {TABS.map((k, i) => (
-          <button
-            key={k}
-            id={`run-tab-${k}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === k}
-            aria-controls={`run-panel-${k}`}
-            tabIndex={tab === k ? 0 : -1}
-            onClick={() => pick(k)}
-            onKeyDown={(e) => onTabKey(e, i)}
-            className={
-              "-mb-px inline-flex items-baseline gap-1.5 border-b-2 px-3 pt-2 pb-2.5 text-sm whitespace-nowrap transition-colors " +
-              (tab === k
-                ? "border-accent-strong text-ink"
-                : "border-transparent text-muted hover:text-ink")
-            }
-          >
-            {labels[k]}
-            {counts[k] !== null && (
-              <span className="rounded-full bg-active px-1.5 font-mono text-[12px] text-ink-dim">
-                {counts[k]}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      <div
-        role="tabpanel"
-        id={`run-panel-${tab}`}
-        aria-labelledby={`run-tab-${tab}`}
+      <Tabs
+        tabs={TABS}
+        value={tab}
+        onPick={pick}
+        idPrefix="run"
+        label={t("run.tabsLabel")}
+        labels={labels}
+        counts={counts}
       >
         {tab === "overview" && <Overview d={d} />}
         {tab === "findings" && <Findings d={d} pr={pr} />}
         {tab === "cost" && <CostTab call={call} />}
         {tab === "input" && <InputTab p={d.detail} />}
-      </div>
+      </Tabs>
     </>
   );
 }
@@ -344,15 +314,7 @@ function Overview({ d }: { d: RunDetail }) {
               k={t("run.mode")}
               v={d.run.incremental ? t("run.incremental") : t("run.full")}
             />
-            <KV
-              k={t("run.commits")}
-              mono
-              v={
-                d.run.to_commit
-                  ? `${d.run.from_commit ? d.run.from_commit.slice(0, 7) + " → " : ""}${d.run.to_commit.slice(0, 7)}`
-                  : "—"
-              }
-            />
+            <KV k={t("run.commits")} mono v={commitRange(d.run) ?? "—"} />
             <KV k={t("run.profile")} mono v={d.run.model} />
             <KV k={t("run.filesChanged")} v={num(d.run.files_changed)} />
             <KV
@@ -410,7 +372,7 @@ function FindingRows({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="overflow-x-auto overscroll-x-contain">
+    <TableScroll>
       <table className={table}>
         <thead>
           <tr>
@@ -421,61 +383,40 @@ function FindingRows({
           </tr>
         </thead>
         <tbody>
-          {rows.map((f, i) => {
-            const href = commentUrl(pr, f);
-            return (
-              <tr key={`${f.file}:${f.line}:${i}`}>
-                <td className={td}>
-                  <Pill tone={severityTone(f.severity)}>
-                    {severityWord(f.severity)}
-                  </Pill>
-                </td>
-                <td className={tdTag}>
-                  {href ? (
-                    <a
-                      href={href}
-                      rel="noopener"
-                      className="hover:text-ink hover:underline"
-                    >
-                      {f.file}:{f.line} ↗
-                    </a>
-                  ) : (
-                    `${f.file}:${f.line}`
+          {rows.map((f, i) => (
+            <tr key={`${f.file}:${f.line}:${i}`}>
+              <SeverityCell severity={f.severity} />
+              <WhereCell file={f.file} line={f.line} href={commentUrl(pr, f)} />
+              {/* The headline only: the full text is one click away on
+                  the PR, through the location link. */}
+              <td className={td}>
+                <FindingText headline={f.headline} />
+              </td>
+              {/* The fixed table has no result column: every row is
+                  fixed. Which run posted it is the PR page's. */}
+              {!fixedTable && (
+                <td className={td + " whitespace-nowrap text-[12.5px]"}>
+                  <span className="text-online">{t("run.posted")}</span>
+                  {f.replied && (
+                    <div className="text-faint">{t("run.replied")}</div>
                   )}
+                  {f.fixed && (
+                    <div className="text-faint">{t("run.fixedLater")}</div>
+                  )}
+                  {moved
+                    .filter((m) => m.file === f.file && m.to === f.line)
+                    .map((m, j) => (
+                      <div key={j} className="text-faint">
+                        {t("run.movedFrom", { line: m.from })}
+                      </div>
+                    ))}
                 </td>
-                {/* The headline only: the full text is one click away on
-                    the PR, through the location link. */}
-                <td className={td}>
-                  <FindingText headline={f.headline} />
-                </td>
-                {/* The fixed table has no result column: every row is
-                    fixed. Which run posted it is the PR page's. */}
-                {!fixedTable && (
-                  <td className={td + " whitespace-nowrap text-[12.5px]"}>
-                    <>
-                      <span className="text-online">{t("run.posted")}</span>
-                      {f.replied && (
-                        <div className="text-faint">{t("run.replied")}</div>
-                      )}
-                      {f.fixed && (
-                        <div className="text-faint">{t("run.fixedLater")}</div>
-                      )}
-                      {moved
-                        .filter((m) => m.file === f.file && m.to === f.line)
-                        .map((m, i) => (
-                          <div key={i} className="text-faint">
-                            {t("run.movedFrom", { line: m.from })}
-                          </div>
-                        ))}
-                    </>
-                  </td>
-                )}
-              </tr>
-            );
-          })}
+              )}
+            </tr>
+          ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 
@@ -574,6 +515,8 @@ function CostTab({ call }: { call: RunCall | null }) {
     tokens: number | null;
     v: string | null;
     sub?: boolean;
+    /** Billed per call, not per token: no token count, a dash. */
+    tool?: boolean;
   }[] = [
     {
       k: t("run.laneInput"),
@@ -601,7 +544,12 @@ function CostTab({ call }: { call: RunCall | null }) {
       v: call.cost_reasoning_usd,
       sub: true,
     },
-    { k: t("run.laneTool"), tokens: null, v: call.cost_tool_usage_usd },
+    {
+      k: t("run.laneTool"),
+      tokens: null,
+      v: call.cost_tool_usage_usd,
+      tool: true,
+    },
   ];
 
   return (
@@ -704,7 +652,7 @@ function CostTab({ call }: { call: RunCall | null }) {
       </Card>
 
       <Card title={t("run.costTitle")}>
-        <div className="overflow-x-auto overscroll-x-contain">
+        <TableScroll>
           <table className={table}>
             <thead>
               <tr>
@@ -732,7 +680,7 @@ function CostTab({ call }: { call: RunCall | null }) {
                       }
                     >
                       {l.tokens === null
-                        ? l.k === t("run.laneTool")
+                        ? l.tool
                           ? "—"
                           : absent
                         : num(l.tokens)}
@@ -775,7 +723,7 @@ function CostTab({ call }: { call: RunCall | null }) {
               </tr>
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <dl className={kvGrid + " mt-3"}>
           <KV
             k={t("run.keySpend")}

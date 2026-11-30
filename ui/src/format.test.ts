@@ -6,27 +6,50 @@ import {
   duration,
   money,
   moneyTick,
-  monthName,
   outcomeTitle,
   outcomeTone,
   outcomeWord,
+  pollClock,
   prUrl,
+  commitRange,
+  runKindWord,
   teamStateLabel,
   teamStateTitle,
   teamTone,
 } from "./format";
 
-// A month window is titled by name, never "this month".
-describe("monthName", () => {
-  it("names the server's month, whatever the viewer's zone", () => {
-    expect(monthName("2026-09-01T00:00:00+02:00")).toBe("September 2026");
+// Rows not being refreshed must not age on as if they were live.
+describe("pollClock", () => {
+  const p = { failed: false, asleep: false, updatedAt: 1000 };
+  it("runs with the wall while the poll is fine", () => {
+    expect(pollClock(p, 5000)).toBe(5000);
   });
-  it("falls back to the viewer's month, never to 'this month'", () => {
-    const now = new Intl.DateTimeFormat("en-CH", {
-      month: "long",
-      year: "numeric",
-    }).format(new Date());
-    expect(monthName("not a date")).toBe(now);
+  it("stops at the last reading while failing or asleep", () => {
+    expect(pollClock({ ...p, failed: true }, 5000)).toBe(1000);
+    expect(pollClock({ ...p, asleep: true }, 5000)).toBe(1000);
+  });
+  it("runs on before the first reading", () => {
+    expect(pollClock({ ...p, failed: true, updatedAt: null }, 5000)).toBe(5000);
+  });
+});
+
+describe("commitRange", () => {
+  it("shortens both ends", () => {
+    expect(
+      commitRange({ from_commit: "9f8e7d6aaaa", to_commit: "3c41a0bbbbb" }),
+    ).toBe("9f8e7d6 → 3c41a0b");
+  });
+  it("is the head alone without a base, nothing without a head", () => {
+    expect(commitRange({ to_commit: "3c41a0bbbbb" })).toBe("3c41a0b");
+    expect(commitRange({ from_commit: "9f8e7d6aaaa" })).toBeNull();
+  });
+});
+
+describe("runKindWord", () => {
+  it("names a mention, and anything else as automatic", () => {
+    expect(runKindWord("mention")).toBe("mention");
+    expect(runKindWord("auto")).toBe("auto");
+    expect(runKindWord("something")).toBe("auto");
   });
 });
 

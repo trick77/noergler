@@ -549,4 +549,57 @@ describe("RunPane", () => {
       vi.useRealTimers();
     }
   });
+
+  // The tool lane is billed per call: no token count, a dash, never the
+  // "not sent" of a lane the gateway left out. Found by its flag, so the
+  // dash holds in either language.
+  it("dashes the tool lane's tokens in either language", async () => {
+    serve(RUN, {
+      ...detail,
+      call: {
+        ...(detail.call as NonNullable<RunDetail["call"]>),
+        cost_tool_usage_usd: "0.002000",
+      },
+    });
+    window.history.replaceState({}, "", `/prs/${TOK}/runs/2#cost`);
+    try {
+      for (const [lng, lane, absent] of [
+        ["en", "Tool usage", "not sent"],
+        [
+          "de",
+          i18n.getFixedT("de")("run.laneTool"),
+          i18n.getFixedT("de")("run.absent"),
+        ],
+      ] as const) {
+        await i18n.changeLanguage(lng);
+        const { unmount } = render(<RunPane token={TOK} n={2} />);
+        const tool = (await screen.findByText(lane)).closest("tr");
+        expect(tool?.children[1].textContent).toBe("—");
+        const write = screen
+          .getAllByRole("row")
+          .find((r) => r.children[1]?.textContent === absent);
+        expect(write).toBeDefined();
+        unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  // Arrow keys move along the strip, wrapping, and the hash follows.
+  it("moves between tabs with the arrow keys", async () => {
+    serve(RUN, detail);
+    window.history.replaceState({}, "", `/prs/${TOK}/runs/2`);
+    render(<RunPane token={TOK} n={2} />);
+    const overview = await screen.findByRole("tab", { name: /Overview/ });
+    fireEvent.keyDown(overview, { key: "ArrowLeft" });
+    const input = screen.getByRole("tab", { name: /Prompt and files/ });
+    expect(input.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(input);
+    expect(window.location.hash).toBe("#input");
+    fireEvent.keyDown(input, { key: "ArrowRight" });
+    expect(overview.getAttribute("aria-selected")).toBe("true");
+    expect(window.location.hash).toBe("");
+    expect(screen.getByRole("tabpanel").id).toBe("run-panel-overview");
+  });
 });
