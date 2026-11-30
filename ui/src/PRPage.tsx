@@ -7,37 +7,32 @@
 // Figures add up where they can (cost is the cap's total, tokens and time are
 // sums), and the whole PR's lines are the latest run's reading of the whole
 // diff. Steps stay on each run's pane: across runs only the waits add up.
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CommentCall, PRFinding, PRPage as PRPageData } from "./api";
-import {
-  commentUrl,
-  duration,
-  known,
-  money,
-  num,
-  prUrl,
-  severityTone,
-  severityWord,
-  when,
-} from "./format";
+import { commentUrl, duration, known, money, num, prUrl, when } from "./format";
 import { onNav, prPath } from "./routing";
 import { RunPane } from "./RunPane";
 import { RunRail } from "./RunRail";
 import { FindingText } from "./RunPipeline";
 import { usePoll, useNow } from "./usePoll";
+import { hashValue, writeHash } from "./urlState";
 import {
   Card,
   Empty,
-  Failed,
   Footer,
+  PageLoading,
   RefreshFailing,
   Note,
   Pill,
   Sep,
+  SeverityCell,
+  TableScroll,
+  Tabs,
   TeamPill,
   Tile,
   Tiles,
+  WhereCell,
   column,
   h2,
   page,
@@ -60,8 +55,17 @@ const VIEWS: PRView[] = [...TABS, "calls"];
  *  a reload keeps it. Findings first: what is still open is what a reader
  *  brings from the PR. */
 function viewFromHash(): PRView {
-  const h = window.location.hash.slice(1);
-  return (VIEWS as string[]).includes(h) ? (h as PRView) : "findings";
+  return hashValue(VIEWS, "findings");
+}
+
+/** capReading is the PR's cap as a number when it has one (a cap above
+ *  zero), with the cost against it, null while unpriced. */
+function capReading(
+  d: PRPageData,
+): { cap: number; cost: number | null } | null {
+  const cap = d.cap_usd !== null ? Number(d.cap_usd) : null;
+  if (cap === null || !(cap > 0)) return null;
+  return { cap, cost: d.cost_usd !== null ? Number(d.cost_usd) : null };
 }
 
 export function PRPage({ token, n }: { token: string; n: number | null }) {
@@ -92,11 +96,7 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
 
   const pickView = (next: PRView) => {
     setView(next);
-    window.history.replaceState(
-      {},
-      "",
-      next === "findings" ? window.location.pathname : `#${next}`,
-    );
+    writeHash(next, "findings");
   };
 
   const d = data;
@@ -111,13 +111,12 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
 
   if (d === null && failed) {
     return (
-      <div className={page}>
-        <div className={column}>
-          <h2 className={h2}>{t("pr.title")}</h2>
-          <Failed what={t("pr.failedWhat")} />
-        </div>
-        <Footer />
-      </div>
+      <PageLoading
+        title={t("pr.title")}
+        failed
+        what={t("pr.failedWhat")}
+        titleClass={h2}
+      />
     );
   }
 
@@ -214,7 +213,12 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
           )}
           <div className="min-w-0">
             {n !== null ? (
-              <RunPane key={n} token={token} n={n} />
+              <RunPane
+                key={n}
+                token={token}
+                n={n}
+                shellFailing={failed && updatedAt !== null}
+              />
             ) : d === null ? (
               <div className="skeleton h-24 rounded-ui" />
             ) : shown === "calls" ? (
@@ -253,8 +257,7 @@ function Overview({
 }) {
   const { t } = useTranslation();
   const fixed = d.findings.filter((f) => f.fixed).length;
-  const cost = d.cost_usd !== null ? Number(d.cost_usd) : null;
-  const cap = d.cap_usd !== null ? Number(d.cap_usd) : null;
+  const reading = capReading(d);
   const tokens = d.prompt_tokens + d.completion_tokens;
 
   const counts: Record<Tab, number | null> = {
@@ -262,22 +265,19 @@ function Overview({
     files: d.files.length,
     cost: null,
   };
-  const onTabKey = (e: KeyboardEvent, i: number) => {
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (step === 0) return;
-    e.preventDefault();
-    const n = TABS[(i + step + TABS.length) % TABS.length];
-    pick(n);
-    document.getElementById(`pr-tab-${n}`)?.focus();
+  const labels: Record<Tab, string> = {
+    findings: t("pr.tab.findings"),
+    files: t("pr.tab.files"),
+    cost: t("pr.tab.cost"),
   };
 
   return (
     <>
       <Tiles>
         <Tile label={t("pr.cost")} value={money(d.cost_usd)}>
-          {cost !== null && cap !== null && cap > 0 && (
+          {reading && reading.cost !== null && (
             <>
-              <CapMeter cost={cost} cap={cap} />
+              <CapMeter cost={reading.cost} cap={reading.cap} />
               <div className="mt-1 text-[12px] text-faint">
                 {t("pr.ofCap", { cap: money(d.cap_usd) })}
               </div>
@@ -335,48 +335,19 @@ function Overview({
         </Tile>
       </Tiles>
 
-      <div
-        role="tablist"
-        aria-label={t("pr.tabsLabel")}
-        className="sticky top-0 z-10 mt-6 mb-4 flex gap-0.5 overflow-x-auto border-b border-border bg-bg [scrollbar-width:none]"
-      >
-        {TABS.map((k, i) => (
-          <button
-            key={k}
-            id={`pr-tab-${k}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === k}
-            aria-controls={`pr-panel-${k}`}
-            tabIndex={tab === k ? 0 : -1}
-            onClick={() => pick(k)}
-            onKeyDown={(e) => onTabKey(e, i)}
-            className={
-              "-mb-px inline-flex items-baseline gap-1.5 border-b-2 px-3 pt-2 pb-2.5 text-sm whitespace-nowrap transition-colors " +
-              (tab === k
-                ? "border-accent-strong text-ink"
-                : "border-transparent text-muted hover:text-ink")
-            }
-          >
-            {t(`pr.tab.${k}`)}
-            {counts[k] !== null && (
-              <span className="rounded-full bg-active px-1.5 font-mono text-[12px] text-ink-dim">
-                {counts[k]}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      <div
-        role="tabpanel"
-        id={`pr-panel-${tab}`}
-        aria-labelledby={`pr-tab-${tab}`}
+      <Tabs
+        tabs={TABS}
+        value={tab}
+        onPick={pick}
+        idPrefix="pr"
+        label={t("pr.tabsLabel")}
+        labels={labels}
+        counts={counts}
       >
         {tab === "findings" && <FindingsTab d={d} pr={pr} token={token} />}
         {tab === "files" && <FilesTab d={d} token={token} />}
         {tab === "cost" && <CostTab d={d} />}
-      </div>
+      </Tabs>
     </>
   );
 }
@@ -440,7 +411,7 @@ function FindingsTab({
   );
   return (
     <Card title={t("pr.findingsTitle")}>
-      <div className="overflow-x-auto overscroll-x-contain">
+      <TableScroll>
         <table className={table}>
           <thead>
             <tr>
@@ -452,62 +423,47 @@ function FindingsTab({
             </tr>
           </thead>
           <tbody>
-            {rows.map((f: PRFinding, i) => {
-              const href = commentUrl(pr, f);
-              return (
-                <tr key={`${f.file}:${f.line}:${i}`}>
-                  <td className={td}>
-                    <Pill tone={severityTone(f.severity)}>
-                      {severityWord(f.severity)}
-                    </Pill>
-                  </td>
-                  <td className={tdTag}>
-                    {href ? (
-                      <a
-                        href={href}
-                        rel="noopener"
-                        className="hover:text-ink hover:underline"
-                      >
-                        {f.file}:{f.line} ↗
-                      </a>
-                    ) : (
-                      `${f.file}:${f.line}`
-                    )}
-                  </td>
-                  {/* The headline only: the full text is on the PR. */}
-                  <td className={td}>
-                    <FindingText headline={f.headline} />
-                  </td>
-                  <td className={td + " whitespace-nowrap text-[12.5px]"}>
-                    {f.posted_in !== null ? (
-                      <RunLink token={token} n={f.posted_in} />
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className={td + " whitespace-nowrap text-[12.5px]"}>
-                    {f.fixed ? (
-                      <>
-                        <span className="text-online">{t("pr.fixed")}</span>
-                        {f.fixed_in !== null && (
-                          <div>
-                            <RunLink token={token} n={f.fixed_in} />
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <span className="text-ochre">{t("pr.open")}</span>
-                    )}
-                    {f.replied && (
-                      <div className="text-faint">{t("run.replied")}</div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            {rows.map((f: PRFinding, i) => (
+              <tr key={`${f.file}:${f.line}:${i}`}>
+                <SeverityCell severity={f.severity} />
+                <WhereCell
+                  file={f.file}
+                  line={f.line}
+                  href={commentUrl(pr, f)}
+                />
+                {/* The headline only: the full text is on the PR. */}
+                <td className={td}>
+                  <FindingText headline={f.headline} />
+                </td>
+                <td className={td + " whitespace-nowrap text-[12.5px]"}>
+                  {f.posted_in !== null ? (
+                    <RunLink token={token} n={f.posted_in} />
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td className={td + " whitespace-nowrap text-[12.5px]"}>
+                  {f.fixed ? (
+                    <>
+                      <span className="text-online">{t("pr.fixed")}</span>
+                      {f.fixed_in !== null && (
+                        <div>
+                          <RunLink token={token} n={f.fixed_in} />
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-ochre">{t("pr.open")}</span>
+                  )}
+                  {f.replied && (
+                    <div className="text-faint">{t("run.replied")}</div>
+                  )}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <Note>{t("pr.findingsNote2")}</Note>
     </Card>
   );
@@ -526,7 +482,7 @@ function CallsCard({ d, pr }: { d: PRPageData; pr: string | null }) {
   }
   return (
     <Card title={t("pr.callsTitle")} note={t("pr.callsSub")}>
-      <div className="overflow-x-auto overscroll-x-contain">
+      <TableScroll>
         <table className={table}>
           <thead>
             <tr>
@@ -583,7 +539,7 @@ function CallsCard({ d, pr }: { d: PRPageData; pr: string | null }) {
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
@@ -612,7 +568,7 @@ function FilesTab({ d, token }: { d: PRPageData; token: string }) {
   }
   return (
     <Card title={t("pr.filesTitle")}>
-      <div className="overflow-x-auto overscroll-x-contain">
+      <TableScroll>
         <table className={table}>
           <thead>
             <tr>
@@ -646,7 +602,7 @@ function FilesTab({ d, token }: { d: PRPageData; token: string }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
@@ -665,15 +621,14 @@ function CostTab({ d }: { d: PRPageData }) {
       usd: r.cost_usd,
     }));
   const scale = Math.max(0, ...rows.map((r) => r.v));
-  const cost = d.cost_usd !== null ? Number(d.cost_usd) : null;
-  const cap = d.cap_usd !== null ? Number(d.cap_usd) : null;
+  const reading = capReading(d);
   const uncached = d.prompt_tokens - d.cached_tokens;
   return (
     <>
       <Card
         title={t("pr.costTitle")}
         // The cap row below carries the total; without a cap, the header.
-        note={cap !== null && cap > 0 ? undefined : money(d.cost_usd)}
+        note={reading ? undefined : money(d.cost_usd)}
       >
         {rows.length === 0 ? (
           <Empty>{t("pr.noCost")}</Empty>
@@ -698,10 +653,14 @@ function CostTab({ d }: { d: PRPageData }) {
             </div>
           ))
         )}
-        {cost !== null && cap !== null && cap > 0 && (
+        {reading && reading.cost !== null && (
           <div className="mt-4 grid grid-cols-[80px_1fr_150px] items-center gap-3 text-[13px]">
             <span className="text-faint">{t("run.prCap")}</span>
-            <CapMeter cost={cost} cap={cap} className="h-2.5 rounded-[5px]" />
+            <CapMeter
+              cost={reading.cost}
+              cap={reading.cap}
+              className="h-2.5 rounded-[5px]"
+            />
 
             <span className="text-right font-mono text-[12.5px] text-ink-dim">
               {t("run.prOf", {
@@ -714,7 +673,7 @@ function CostTab({ d }: { d: PRPageData }) {
         <Note>{t("pr.costNote")}</Note>
       </Card>
       <Card title={t("pr.tokensTitle")}>
-        <div className="overflow-x-auto overscroll-x-contain">
+        <TableScroll>
           <table className={table}>
             <tbody>
               <tr>
@@ -739,7 +698,7 @@ function CostTab({ d }: { d: PRPageData }) {
               </tr>
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
     </>
   );

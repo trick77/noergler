@@ -25,20 +25,21 @@ import {
   windowTitle,
 } from "./format";
 import { usePoll, useNow } from "./usePoll";
+import { readParam, writeParam } from "./urlState";
 import {
   Card,
   Empty,
-  Failed,
   Footer,
+  PageLoading,
   RefreshFailing,
   Sep,
+  TableScroll,
   Tile,
   Tiles,
   column,
   eyebrow,
   h2,
   page,
-  pageTitle,
   FilterTrack,
   table,
   td,
@@ -61,6 +62,13 @@ const SERIES_COLORS = [
   "var(--color-s4)",
 ];
 
+/** noSpend is a totals row with nothing spent and no run unpriced: its cost
+ *  is a dash, never "unpriced", which would claim a call the gateway did not
+ *  price. A row with run-less spend (priced replies) has a cost. */
+function noSpend(t: { cost_usd: string | null; unpriced_runs: number }) {
+  return t.cost_usd === null && t.unpriced_runs === 0;
+}
+
 /** days lists every date in [since, until), so a day with no runs is a zero
  *  rather than a gap the chart closes over. The API returns only days that
  *  have rows, deliberately: filling them is the caller's job, and only the
@@ -78,13 +86,6 @@ const SERIES_COLORS = [
  *  UTC arithmetic in the middle, because Date.UTC has no DST: stepping a
  *  local date across a spring-forward boundary can land on the same day
  *  twice. */
-/** noSpend is a totals row with nothing spent and no run unpriced: its cost
- *  is a dash, never "unpriced", which would claim a call the gateway did not
- *  price. A row with run-less spend (priced replies) has a cost. */
-function noSpend(t: { cost_usd: string | null; unpriced_runs: number }) {
-  return t.cost_usd === null && t.unpriced_runs === 0;
-}
-
 function days(since: string, until: string): string[] {
   const start = calendarDay(since);
   const end = calendarDay(until);
@@ -106,20 +107,8 @@ function days(since: string, until: string): string[] {
 const SPANS = [7, 30, 90] as const;
 type Span = (typeof SPANS)[number];
 function readSpan(): Span {
-  const raw = Number(new URLSearchParams(window.location.search).get("days"));
+  const raw = Number(readParam("days"));
   return SPANS.find((s) => s === raw) ?? 30;
-}
-/** writeSpan puts the span in the URL, touching only ?days=: 30 is its
- *  absence, and any other parameter stays as it was. */
-function writeSpan(span: Span) {
-  const params = new URLSearchParams(window.location.search);
-  if (span === 30) params.delete("days");
-  else params.set("days", String(span));
-  const search = params.toString();
-  const url = window.location.pathname + (search ? `?${search}` : "");
-  if (window.location.pathname + window.location.search !== url) {
-    window.history.replaceState({}, "", url);
-  }
 }
 
 /** The Activity card's kinds, one view each (user, 2026-11-17): a new
@@ -128,19 +117,8 @@ function writeSpan(span: Span) {
 const KINDS = ["findings", "tasks", "fixes", "engagements"] as const;
 type Kind = (typeof KINDS)[number];
 function readKind(): Kind {
-  const raw = new URLSearchParams(window.location.search).get("activity");
+  const raw = readParam("activity");
   return KINDS.find((k) => k === raw) ?? "findings";
-}
-/** writeKind puts the kind in the URL, touching only ?activity=. */
-function writeKind(kind: Kind) {
-  const params = new URLSearchParams(window.location.search);
-  if (kind === "findings") params.delete("activity");
-  else params.set("activity", kind);
-  const search = params.toString();
-  const url = window.location.pathname + (search ? `?${search}` : "");
-  if (window.location.pathname + window.location.search !== url) {
-    window.history.replaceState({}, "", url);
-  }
 }
 /** The server's kinds behind each view. */
 const SERVER_KINDS: Record<Kind, string[]> = {
@@ -193,13 +171,12 @@ export function MetricsPage() {
     60000,
   );
   const wall = useNow(10000);
-  const pick = setSpan;
   // The URL follows the span. A link naming a window not on offer (?days=14) shows 30; the address
   // bar says so too, or a copied link would name a window the page never
   // showed. An effect, not the state initializer: render stays pure.
-  useEffect(() => writeSpan(span), [span]);
+  useEffect(() => writeParam("days", String(span), "30"), [span]);
   const [kind, setKind] = useState<Kind>(readKind);
-  useEffect(() => writeKind(kind), [kind]);
+  useEffect(() => writeParam("activity", kind, "findings"), [kind]);
   const [hover, setHover] = useState<Hover>(null);
   // A series id (a team's slug, or the folded tail) the legends and the
   // team table bring forward in every chart that draws it.
@@ -207,22 +184,23 @@ export function MetricsPage() {
 
   if (!data) {
     return (
-      <div className={page}>
-        <div className={column}>
-          <h2 className={pageTitle}>{t("metrics.title")}</h2>
-          {failed ? (
-            <Failed what={t("metrics.failedWhat")} />
-          ) : (
-            <div className="skeleton h-24 rounded-ui" />
-          )}
-        </div>
-        <Footer />
-      </div>
+      <PageLoading
+        title={t("metrics.title")}
+        failed={failed}
+        what={t("metrics.failedWhat")}
+      />
     );
   }
 
   const windowDays = days(data.since, data.until);
   const title = windowTitle(data);
+  // A new span that failed to load leaves the old span's data on screen:
+  // the active pill names the span that data is for, as the title does,
+  // never the one asked for.
+  const shownSpan =
+    stale && failed
+      ? (SPANS.find((s) => s === windowDays.length) ?? span)
+      : span;
   // A new window is a new chart: keyed by it, the charts draw in afresh
   // when the span's data arrives, rather than reusing day 1-7's bars for
   // other days and growing only the rest. A poll of the same window keeps
@@ -234,16 +212,15 @@ export function MetricsPage() {
   // 30, 3, 7: the first label and the first of each new month carry the
   // month name.
   //
-  // A rolling window's last day is today, still filling: drawn as such
-  // (outlined bars, a dashed last segment) and labelled "today", with no
-  // date label crowding it.
-  const partial = data.window === "rolling";
+  // The window's last day is today, still filling: drawn as such (outlined
+  // bars, a dashed last segment) and labelled "today", with no date label
+  // crowding it.
   const labels = (width: number) => {
     const step = labelEvery(width, windowDays.length);
     return windowDays.map((day, i) => {
       const last = windowDays.length - 1;
-      if (partial && i === last) return t("metrics.today");
-      if (i % step !== 0 || (partial && last - i < step)) return "";
+      if (i === last) return t("metrics.today");
+      if (i % step !== 0 || last - i < step) return "";
       const prev = i - step;
       if (prev < 0 || windowDays[prev].slice(0, 7) !== day.slice(0, 7))
         return dayMonth(day);
@@ -255,7 +232,7 @@ export function MetricsPage() {
    *  crosshair's day and the focused team. */
   const shared = (chart: string) => ({
     bands: weekends,
-    partialLast: partial,
+    partialLast: true,
     // Every chart keeps the trend label's room, trend or not, so two
     // stacked in a column put each day at the same x.
     reserveTrend: true,
@@ -426,7 +403,7 @@ export function MetricsPage() {
   // (user, 2026-11-20). The trend ends on yesterday, the last whole day.
   const ofWindow = (values: number[]) => {
     const trend = trailingMean(values).slice(lead.length);
-    if (partial && trend.length > 0) trend[trend.length - 1] = null;
+    if (trend.length > 0) trend[trend.length - 1] = null;
     return trend;
   };
   const trendColor = "var(--color-ink)";
@@ -645,7 +622,7 @@ export function MetricsPage() {
               value: opts.trend.format(tv),
             });
           }
-          const today = partial && i === windowDays.length - 1;
+          const today = i === windowDays.length - 1;
           return (
             <ChartTip
               day={
@@ -690,8 +667,8 @@ export function MetricsPage() {
               value: s,
               label: t("metrics.spanDays", { count: s }),
             }))}
-            value={span}
-            onChange={pick}
+            value={shownSpan}
+            onChange={setSpan}
           />
         </div>
 
@@ -728,7 +705,7 @@ export function MetricsPage() {
               {costTop > 0 && (
                 <div className="mt-2">
                   <Sparkline
-                    partial={partial}
+                    partial
                     values={costTotals}
                     label={t("metrics.costTrend")}
                   />
@@ -765,7 +742,7 @@ export function MetricsPage() {
               {hasTrend(runSeries[0].values) && (
                 <div className="mt-2">
                   <Sparkline
-                    partial={partial}
+                    partial
                     values={runSeries[0].values}
                     label={t("metrics.reviewedTrend")}
                   />
@@ -780,7 +757,7 @@ export function MetricsPage() {
               {hasTrend(findingsDaily) && (
                 <div className="mt-2">
                   <Sparkline
-                    partial={partial}
+                    partial
                     values={findingsDaily}
                     label={t("metrics.findingsTrend")}
                   />
@@ -813,7 +790,7 @@ export function MetricsPage() {
               {hasTrend(linesDaily) && (
                 <div className="mt-2">
                   <Sparkline
-                    partial={partial}
+                    partial
                     values={linesDaily}
                     label={t("metrics.linesTrend")}
                   />
@@ -994,7 +971,7 @@ export function MetricsPage() {
             {data.by_team.length === 0 ? (
               <Empty>{t("metrics.nothingReviewed")}</Empty>
             ) : (
-              <div className="overflow-x-auto overscroll-x-contain">
+              <TableScroll>
                 <table className={table}>
                   <thead>
                     <tr>
@@ -1137,7 +1114,7 @@ export function MetricsPage() {
                     </tfoot>
                   )}
                 </table>
-              </div>
+              </TableScroll>
             )}
           </Card>
 
@@ -1260,7 +1237,7 @@ export function FindingOutcomes({ rows }: { rows: FindingOutcome[] }) {
     </tr>
   );
   return (
-    <div className="overflow-x-auto overscroll-x-contain">
+    <TableScroll>
       <table className={table}>
         <thead>
           <tr>
@@ -1280,7 +1257,7 @@ export function FindingOutcomes({ rows }: { rows: FindingOutcome[] }) {
           {row("", t("metrics.allBands"))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 

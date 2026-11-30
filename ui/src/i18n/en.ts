@@ -142,7 +142,6 @@ export const en = {
     pullRequest: "Pull request",
     team: "Team",
     outcome: "Outcome",
-    findings: "Findings",
     details: "Details",
     detailFindings_one: "{{count}} finding",
     detailFindings_other: "{{count}} findings",

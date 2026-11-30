@@ -9,6 +9,7 @@ import {
   outcomeTone,
   outcomeTitle,
   outcomeWord,
+  pollClock,
   reasonLabel,
   type Tone,
 } from "./format";
@@ -19,12 +20,13 @@ import { usePoll, useNow } from "./usePoll";
 import {
   Card,
   Empty,
-  Failed,
+  PageLoading,
   Pill,
   PrTag,
   FilterTrack,
   Footer,
   RefreshFailing,
+  TableScroll,
   TeamPill,
   Tile,
   Tiles,
@@ -93,9 +95,10 @@ function counts(runs: Run[]): Counts {
     if (isFailure(r)) c.failed++;
     if (act === "engagement") c.engagements++;
     else if (act === "fix") c.fixes++;
-    else if (act !== "review") continue;
-    else if (r.outcome === "ok") c.reviewed++;
-    else if (r.outcome === "skipped") c.skipped++;
+    else if (act === "review") {
+      if (r.outcome === "ok") c.reviewed++;
+      else if (r.outcome === "skipped") c.skipped++;
+    }
   }
   return c;
 }
@@ -179,29 +182,21 @@ export function RunsPage() {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<Filter>("");
   const [act, setAct] = useState<Act>("");
-  const { data, failed, updatedAt, asleep } = usePoll<Runs>(
-    `runs?limit=${RUNS_LIMIT}`,
-    10000,
-  );
+  const poll = usePoll<Runs>(`runs?limit=${RUNS_LIMIT}`, 10000);
+  const { data, failed, updatedAt } = poll;
   const wall = useNow(10000);
   // A failing refresh freezes the "when" column at the last reading, as on
   // Live: ages counting on beside stale rows read as a live page. So does a
   // tab coming back, until its first refresh lands.
-  const now = (failed || asleep) && updatedAt !== null ? updatedAt : wall;
+  const now = pollClock(poll, wall);
 
   if (!data) {
     return (
-      <div className={page}>
-        <div className={column}>
-          <h2 className={pageTitle}>{t("nav.runs")}</h2>
-          {failed ? (
-            <Failed what={t("runs.failedWhat")} />
-          ) : (
-            <div className="skeleton h-24 rounded-ui" />
-          )}
-        </div>
-        <Footer />
-      </div>
+      <PageLoading
+        title={t("nav.runs")}
+        failed={failed}
+        what={t("runs.failedWhat")}
+      />
     );
   }
 
@@ -301,7 +296,7 @@ export function RunsPage() {
                     : t("runs.emptyAct", { n: RUNS_LIMIT })}
             </Empty>
           ) : (
-            <div className="overflow-x-auto overscroll-x-contain">
+            <TableScroll>
               <table className={table}>
                 <thead>
                   <tr>
@@ -375,7 +370,7 @@ export function RunsPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </Card>
 

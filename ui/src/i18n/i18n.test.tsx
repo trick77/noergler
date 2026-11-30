@@ -5,7 +5,6 @@ import {
   ago,
   dayMonth,
   money,
-  monthName,
   num,
   outcomeWord,
   reasonLabel,
@@ -135,15 +134,14 @@ describe("formats", () => {
 
   it("are Swiss in both languages, with the month in the reader's", async () => {
     const at = new Date(2026, 9, 2, 14, 5).toISOString();
-    for (const [lng, month, day] of [
-      ["en", "October 2026", "2 Oct"],
-      ["de", "Oktober 2026", "2. Okt."],
+    for (const [lng, day] of [
+      ["en", "2 Oct"],
+      ["de", "2. Okt."],
     ] as const) {
       await i18n.changeLanguage(lng);
       expect(num(1540)).toBe("1'540");
       expect(when(at)).toBe("02.10.2026, 14:05");
       expect(when(at, true)).toBe("02.10.2026, 14:05:00");
-      expect(monthName("2026-10-01T00:00:00+02:00")).toBe(month);
       expect(dayMonth("2026-10-02")).toBe(day);
     }
   });

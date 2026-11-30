@@ -4,19 +4,15 @@
 // Headlines only, like everything on the page.
 import { useTranslation } from "react-i18next";
 import type { RunPipeline } from "./api";
-import {
-  duration,
-  known,
-  num,
-  severityTone,
-  severityWord,
-  sourceUrl,
-} from "./format";
+import { duration, known, num, sourceUrl } from "./format";
 import {
   Card,
   Empty,
   KV,
   Pill,
+  SeverityCell,
+  TableScroll,
+  WhereCell,
   table,
   td,
   tdNum,
@@ -239,7 +235,7 @@ export function InputTab({ p }: { p: RunPipeline | null }) {
           budget: num(p.prompt.budget),
         })}
       >
-        <div className="overflow-x-auto overscroll-x-contain">
+        <TableScroll>
           <table className={table}>
             <thead>
               <tr>
@@ -279,14 +275,14 @@ export function InputTab({ p }: { p: RunPipeline | null }) {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </Card>
 
       <Card title={t("run.filesTitle")}>
         {p.files.length === 0 ? (
           <Empty>{t("run.noFiles")}</Empty>
         ) : (
-          <div className="overflow-x-auto overscroll-x-contain">
+          <TableScroll>
             <table className={table}>
               <thead>
                 <tr>
@@ -327,7 +323,7 @@ export function InputTab({ p }: { p: RunPipeline | null }) {
                 })}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </Card>
     </>
@@ -390,7 +386,7 @@ export function NotPostedCard({ p }: { p: RunPipeline }) {
   if (p.decisions.length === 0) return null;
   return (
     <Card title={t("run.notPostedTitle")}>
-      <div className="overflow-x-auto overscroll-x-contain">
+      <TableScroll>
         <table className={table}>
           <thead>
             <tr>
@@ -403,11 +399,7 @@ export function NotPostedCard({ p }: { p: RunPipeline }) {
           <tbody>
             {p.decisions.map((f, i) => (
               <tr key={`${f.file}:${f.line}:${i}`}>
-                <td className={td}>
-                  <Pill tone={severityTone(f.severity)}>
-                    {severityWord(f.severity)}
-                  </Pill>
-                </td>
+                <SeverityCell severity={f.severity} />
                 <td className={tdTag + " text-muted"}>
                   {f.file}:{f.line}
                 </td>
@@ -441,7 +433,7 @@ export function NotPostedCard({ p }: { p: RunPipeline }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
@@ -465,7 +457,7 @@ export function PreExistingCard({
     <Card title={t("run.preExistingTitle")}>
       {/* The same table as the posted findings: where, linked to the line
           at the reviewed commit, and the finding in full. */}
-      <div className="overflow-x-auto overscroll-x-contain">
+      <TableScroll>
         <table className={table}>
           <thead>
             <tr>
@@ -476,23 +468,9 @@ export function PreExistingCard({
           <tbody>
             {bugs.map((b, i) => {
               const href = sourceUrl(tag, base, b.file, b.line, p.commit);
-              const where = `${b.file}:${b.line}`;
               return (
-                <tr key={`${where}:${i}`}>
-                  <td className={tdTag}>
-                    {href ? (
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:text-ink hover:underline"
-                      >
-                        {where} ↗
-                      </a>
-                    ) : (
-                      where
-                    )}
-                  </td>
+                <tr key={`${b.file}:${b.line}:${i}`}>
+                  <WhereCell file={b.file} line={b.line} href={href} newTab />
                   <td className={td}>
                     <FindingText
                       headline={b.headline}
@@ -505,7 +483,7 @@ export function PreExistingCard({
             })}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
@@ -520,7 +498,7 @@ export function ComplianceCard({ p }: { p: RunPipeline }) {
   if (reqs.length === 0) return null;
   return (
     <Card title={t("run.complianceTitle")}>
-      <div className="overflow-x-auto overscroll-x-contain">
+      <TableScroll>
         <table className={table}>
           <thead>
             <tr>
@@ -556,7 +534,7 @@ export function ComplianceCard({ p }: { p: RunPipeline }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }

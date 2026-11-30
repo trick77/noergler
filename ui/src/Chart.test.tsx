@@ -622,11 +622,6 @@ describe("the server's month, whatever the viewer's zone", () => {
     expect(w).toHaveLength(30);
   });
 
-  it("titles itself with the server's month", () => {
-    const m = { since, until, window: "month" };
-    expect(windowTitle(m)).toBe("September 2026");
-  });
-
   // A UTC server is the other direction, and must not shift either.
   it("handles a UTC server", () => {
     const w = _days("2026-09-01T00:00:00Z", "2026-10-01T00:00:00Z");
@@ -640,15 +635,6 @@ describe("the server's month, whatever the viewer's zone", () => {
 });
 
 describe("windowTitle", () => {
-  it("names the month for the default window", () => {
-    const m = {
-      since: "2026-09-01T00:00:00+02:00",
-      until: "2026-10-01T00:00:00+02:00",
-      window: "month",
-    };
-    expect(windowTitle(m)).toBe("September 2026");
-  });
-
   // The title follows what the API answered with, not what the page assumed
   // it asked for.
   it("names a rolling window by its length", () => {

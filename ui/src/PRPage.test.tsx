@@ -398,4 +398,41 @@ describe("PRPage", () => {
       vi.useRealTimers();
     }
   });
+
+  // On a run's page both the shell and the pane poll. A dead instance fails
+  // both: one note, the shell's. The pane says so only while the shell's
+  // own poll is fine.
+  it("says so once when the shell and the run both fail", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let dead = false;
+      let runDead = false;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          const path = url.replace("/api/dashboard/", "");
+          const down = path === PR ? dead : runDead;
+          if (down) return { ok: false, status: 503, json: async () => ({}) };
+          return {
+            ok: true,
+            status: 200,
+            json: async () => (path === PR ? pr : run3),
+          };
+        }),
+      );
+      render(<PRPage token={TOK} n={3} />);
+      await screen.findByRole("heading", { name: "Run 3" });
+
+      runDead = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await screen.findAllByText(/Refresh failing/)).toHaveLength(1);
+
+      dead = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await screen.findAllByText(/Refresh failing/)).toHaveLength(1);
+      expect(screen.getByRole("heading", { name: "Run 3" })).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

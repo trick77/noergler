@@ -1,9 +1,9 @@
 // The small shared vocabulary. Class strings are hoisted to named consts
 // rather than wrapped in components where a component would add nothing: the
 // page reads as markup, and a change lands in one place.
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ago, prUrl, type Tone } from "./format";
+import { ago, prUrl, severityTone, severityWord, type Tone } from "./format";
 import { setLanguage, type UiLanguage } from "./i18n";
 
 /** LanguageSwitch is the header's globe and the active language's code; a
@@ -138,7 +138,8 @@ const toneClass: Record<Tone, string> = {
   // header (5.0:1).
   quiet: "text-muted ring-1 ring-inset ring-elevated-border",
 };
-const dotClass: Record<Tone, string> = {
+/** dotClass is a tone's dot: the Pill's, and the Teams rail's state dots. */
+export const dotClass: Record<Tone, string> = {
   ok: "bg-online",
   skip: "bg-ochre",
   fail: "bg-danger",
@@ -434,6 +435,134 @@ export const tdTag = td + " font-mono text-[12.5px] whitespace-nowrap";
 export const hint =
   " underline decoration-dotted decoration-faint underline-offset-3";
 
+/** TableScroll lets a wide table scroll sideways inside its card rather
+ *  than widen the page; the scroll stays in it, never chained to the page. */
+export function TableScroll({ children }: { children: ReactNode }) {
+  return <div className="overflow-x-auto overscroll-x-contain">{children}</div>;
+}
+
+/** SeverityCell is a finding's severity, as a pill in its own cell. */
+export function SeverityCell({ severity }: { severity: string }) {
+  return (
+    <td className={td}>
+      <Pill tone={severityTone(severity)}>{severityWord(severity)}</Pill>
+    </td>
+  );
+}
+
+/** WhereCell is a finding's file:line, linked to where it can be read when
+ *  there is a link: its comment on the PR, or the line at the reviewed
+ *  commit (newTab). */
+export function WhereCell({
+  file,
+  line,
+  href,
+  newTab = false,
+}: {
+  file: string;
+  line: number;
+  href: string | null;
+  newTab?: boolean;
+}) {
+  const where = `${file}:${line}`;
+  return (
+    <td className={tdTag}>
+      {href ? (
+        <a
+          href={href}
+          {...(newTab
+            ? { target: "_blank", rel: "noreferrer" }
+            : { rel: "noopener" })}
+          className="hover:text-ink hover:underline"
+        >
+          {where} ↗
+        </a>
+      ) : (
+        where
+      )}
+    </td>
+  );
+}
+
+/** Tabs is a pane's tab strip and the panel under it. The active tab rides
+ *  the hash (hashValue, writeHash), so the caller owns it. Arrow keys move
+ *  between tabs, wrapping, and take the focus along. idPrefix keeps two
+ *  strips' ids apart. */
+export function Tabs<T extends string>({
+  tabs,
+  value,
+  onPick,
+  idPrefix,
+  label,
+  labels,
+  counts,
+  children,
+}: {
+  tabs: readonly T[];
+  value: T;
+  onPick: (next: T) => void;
+  idPrefix: string;
+  /** The strip's name for a screen reader. */
+  label: string;
+  labels: Record<T, string>;
+  /** A count beside a tab's label; null for none. */
+  counts: Record<T, ReactNode>;
+  children: ReactNode;
+}) {
+  const onKey = (e: KeyboardEvent, i: number) => {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (step === 0) return;
+    e.preventDefault();
+    const n = tabs[(i + step + tabs.length) % tabs.length];
+    onPick(n);
+    document.getElementById(`${idPrefix}-tab-${n}`)?.focus();
+  };
+  return (
+    <>
+      <div
+        role="tablist"
+        aria-label={label}
+        className="sticky top-0 z-10 mt-6 mb-4 flex gap-0.5 overflow-x-auto border-b border-border bg-bg [scrollbar-width:none]"
+      >
+        {tabs.map((k, i) => (
+          <button
+            key={k}
+            id={`${idPrefix}-tab-${k}`}
+            type="button"
+            role="tab"
+            aria-selected={value === k}
+            aria-controls={`${idPrefix}-panel-${k}`}
+            tabIndex={value === k ? 0 : -1}
+            onClick={() => onPick(k)}
+            onKeyDown={(e) => onKey(e, i)}
+            className={
+              "-mb-px inline-flex items-baseline gap-1.5 border-b-2 px-3 pt-2 pb-2.5 text-sm whitespace-nowrap transition-colors " +
+              (value === k
+                ? "border-accent-strong text-ink"
+                : "border-transparent text-muted hover:text-ink")
+            }
+          >
+            {labels[k]}
+            {counts[k] !== null && (
+              <span className="rounded-full bg-active px-1.5 font-mono text-[12px] text-ink-dim">
+                {counts[k]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <div
+        role="tabpanel"
+        id={`${idPrefix}-panel-${value}`}
+        aria-labelledby={`${idPrefix}-tab-${value}`}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
 /** KV is a label/value pair in a two-column key list (run pane, pipeline). */
 export function KV({
   k,
@@ -479,6 +608,36 @@ export function RefreshFailing({ at, now }: { at: number; now: number }) {
       {t("common.refreshFailing", {
         ago: ago(new Date(at).toISOString(), now),
       })}
+    </div>
+  );
+}
+
+/** PageLoading is a polled page before its first reading: the page's title
+ *  over a skeleton, or over Failed once the first fetch has failed.
+ *  titleClass is the title's own class where the page uses another. */
+export function PageLoading({
+  title,
+  failed,
+  what,
+  titleClass = pageTitle,
+}: {
+  title: string;
+  failed: boolean;
+  /** Failed's `what`, already translated. */
+  what: string;
+  titleClass?: string;
+}) {
+  return (
+    <div className={page}>
+      <div className={column}>
+        <h2 className={titleClass}>{title}</h2>
+        {failed ? (
+          <Failed what={what} />
+        ) : (
+          <div className="skeleton h-24 rounded-ui" />
+        )}
+      </div>
+      <Footer />
     </div>
   );
 }

@@ -7,13 +7,14 @@ import {
   outcomeTone,
   outcomeWord,
   outcomeTitle,
+  pollClock,
 } from "./format";
 import { usePoll, useNow } from "./usePoll";
 import {
   Card,
   Empty,
-  Failed,
   Footer,
+  PageLoading,
   Pill,
   PrTag,
   RefreshFailing,
@@ -60,26 +61,21 @@ export function LivePage() {
   // 3s: fast enough that a review starting is visible while you watch,
   // slow enough that the access log stays quiet (these paths are silenced
   // server-side for exactly this reason).
-  const { data, failed, updatedAt, asleep } = usePoll<Live>("live", 3000);
+  const poll = usePoll<Live>("live", 3000);
+  const { data, failed, updatedAt } = poll;
   const wall = useNow(1000);
   // A failing refresh freezes the clocks at the last reading: counting on
   // against frozen rows showed a dead instance as a review stuck for ages.
   // So does a tab coming back, until its first refresh lands.
-  const now = (failed || asleep) && updatedAt !== null ? updatedAt : wall;
+  const now = pollClock(poll, wall);
 
   if (!data) {
     return (
-      <div className={page}>
-        <div className={column}>
-          <h2 className={pageTitle}>{t("nav.live")}</h2>
-          {failed ? (
-            <Failed what={t("live.failedWhat")} />
-          ) : (
-            <div className="skeleton h-24 rounded-ui" />
-          )}
-        </div>
-        <Footer />
-      </div>
+      <PageLoading
+        title={t("nav.live")}
+        failed={failed}
+        what={t("live.failedWhat")}
+      />
     );
   }
 

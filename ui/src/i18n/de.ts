@@ -131,7 +131,6 @@ export const de = {
     pullRequest: "Pull Request",
     team: "Team",
     outcome: "Ergebnis",
-    findings: "Findings",
     details: "Details",
     detailFindings_one: "{{count}} Finding",
     detailFindings_other: "{{count}} Findings",

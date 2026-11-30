@@ -16,6 +16,7 @@ import {
   outcomeTitle,
   outcomeTone,
   outcomeWord,
+  runKindWord,
   when,
 } from "./format";
 import type { PRView } from "./PRPage";
@@ -176,7 +177,7 @@ function RunEntry({
         </span>
       </div>
       <div className={sub}>
-        {r.kind === "mention" ? t("run.mention") : t("run.auto")}
+        {runKindWord(r.kind)}
         <Sep />
         {r.run ? (
           <>
