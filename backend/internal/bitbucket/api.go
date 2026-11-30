@@ -284,15 +284,18 @@ func shortSHA(s string) string {
 // FetchFileContent returns one file at one commit. Unlike the diff endpoints
 // this goes out with the default JSON Accept.
 func (c *Client) FetchFileContent(ctx context.Context, project, repo, commit, path string) (string, error) {
-	raw := fmt.Sprintf("%s/projects/%s/repos/%s/raw/%s", apiBase, project, repo, path)
-	return c.getTextCapped(ctx, raw, url.Values{"at": {commit}}, "", path, c.maxFileBytes)
+	return c.getTextCapped(ctx, rawPath(project, repo, path), url.Values{"at": {commit}}, "", path, c.maxFileBytes)
 }
 
 // FetchFileBytes is FetchFileContent for a binary file: the bytes as served,
 // under the same cap.
 func (c *Client) FetchFileBytes(ctx context.Context, project, repo, commit, path string) ([]byte, error) {
-	raw := fmt.Sprintf("%s/projects/%s/repos/%s/raw/%s", apiBase, project, repo, path)
-	return c.getCapped(ctx, raw, url.Values{"at": {commit}}, "", path, c.maxFileBytes)
+	return c.getCapped(ctx, rawPath(project, repo, path), url.Values{"at": {commit}}, "", path, c.maxFileBytes)
+}
+
+// rawPath addresses one file's raw content in a repo.
+func rawPath(project, repo, path string) string {
+	return fmt.Sprintf("%s/projects/%s/repos/%s/raw/%s", apiBase, project, repo, path)
 }
 
 // PostInlineComment anchors a finished comment body to one line of one file.
@@ -453,20 +456,7 @@ func (c *Client) UpdatePRComment(ctx context.Context, project, repo string, prID
 // it first. The version is read fresh, and a 409 (a reply or edit landed in
 // between) is retried once with the version read again.
 func (c *Client) ResolveCommentThread(ctx context.Context, project, repo string, prID, commentID int) error {
-	path := fmt.Sprintf("%s/comments/%d", prPath(project, repo, prID), commentID)
-	var err error
-	for range 2 {
-		var cur *Comment
-		if cur, err = c.FetchPRComment(ctx, project, repo, prID, commentID); err != nil {
-			return err
-		}
-		err = c.do(ctx, http.MethodPut, path, nil,
-			map[string]any{"version": cur.Version, "threadResolved": true}, nil)
-		if Status(err) != http.StatusConflict {
-			break
-		}
-	}
-	if err != nil {
+	if err := c.putWithFreshVersion(ctx, project, repo, prID, commentID, map[string]any{"threadResolved": true}); err != nil {
 		return err
 	}
 	c.log.InfoContext(ctx, fmt.Sprintf("Resolved comment thread %d on PR %d", commentID, prID))
@@ -493,29 +483,30 @@ func (c *Client) PostPRTask(ctx context.Context, project, repo string, prID int,
 // author included.
 func (c *Client) OpenTasks(ctx context.Context, project, repo string, prID int) ([]Comment, error) {
 	var out []Comment
-	start := 0
-	for {
-		var p struct {
-			Values        []Comment `json:"values"`
-			IsLastPage    *bool     `json:"isLastPage"`
-			NextPageStart *int      `json:"nextPageStart"`
-		}
-		query := url.Values{"state": {"OPEN"}, "start": {strconv.Itoa(start)}, "limit": {strconv.Itoa(pageLimit)}}
-		if err := c.do(ctx, http.MethodGet, prPath(project, repo, prID)+"/blocker-comments", query, nil, &p); err != nil {
-			return nil, err
-		}
+	err := walkPages(ctx, c, prPath(project, repo, prID)+"/blocker-comments", url.Values{"state": {"OPEN"}}, func(p pageOf[Comment]) bool {
 		out = append(out, p.Values...)
-		if p.IsLastPage == nil || *p.IsLastPage || p.NextPageStart == nil || *p.NextPageStart <= start {
-			return out, nil
-		}
-		start = *p.NextPageStart
+		return false
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
 }
 
 // ResolveTask marks a task done: PUT the comment with its version and state
 // RESOLVED, which the comment's author (noergler) may do. The version is
 // read fresh, a 409 retried once, as ResolveCommentThread does.
 func (c *Client) ResolveTask(ctx context.Context, project, repo string, prID, commentID int) error {
+	if err := c.putWithFreshVersion(ctx, project, repo, prID, commentID, map[string]any{"state": "RESOLVED"}); err != nil {
+		return err
+	}
+	c.log.InfoContext(ctx, fmt.Sprintf("Resolved task %d on PR %d", commentID, prID))
+	return nil
+}
+
+// putWithFreshVersion PUTs fields onto a comment with its version read
+// fresh, retrying once with the version read again on a 409.
+func (c *Client) putWithFreshVersion(ctx context.Context, project, repo string, prID, commentID int, fields map[string]any) error {
 	path := fmt.Sprintf("%s/comments/%d", prPath(project, repo, prID), commentID)
 	var err error
 	for range 2 {
@@ -523,16 +514,16 @@ func (c *Client) ResolveTask(ctx context.Context, project, repo string, prID, co
 		if cur, err = c.FetchPRComment(ctx, project, repo, prID, commentID); err != nil {
 			return err
 		}
-		err = c.do(ctx, http.MethodPut, path, nil, map[string]any{"version": cur.Version, "state": "RESOLVED"}, nil)
+		body := map[string]any{"version": cur.Version}
+		for k, v := range fields {
+			body[k] = v
+		}
+		err = c.do(ctx, http.MethodPut, path, nil, body, nil)
 		if Status(err) != http.StatusConflict {
 			break
 		}
 	}
-	if err != nil {
-		return err
-	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Resolved task %d on PR %d", commentID, prID))
-	return nil
+	return err
 }
 
 // DefaultBranch is the repo's configured default branch as a ref id
@@ -561,15 +552,18 @@ func targetPath(project, repo string) string {
 	return base + "/repos/" + repo
 }
 
-// page is one page of a paged collection.
-type page struct {
-	Values        []map[string]any `json:"values"`
-	IsLastPage    *bool            `json:"isLastPage"`
-	NextPageStart *int             `json:"nextPageStart"`
+// pageOf is one page of a paged collection of V.
+type pageOf[V any] struct {
+	Values        []V   `json:"values"`
+	IsLastPage    *bool `json:"isLastPage"`
+	NextPageStart *int  `json:"nextPageStart"`
 	// FromHash and ToHash: a PR changes page only.
 	FromHash string `json:"fromHash"`
 	ToHash   string `json:"toHash"`
 }
+
+// page is one page of an untyped collection.
+type page = pageOf[map[string]any]
 
 // paged walks every page of a collection.
 func (c *Client) paged(ctx context.Context, path string) ([]map[string]any, error) {
@@ -602,10 +596,19 @@ func (c *Client) scan(ctx context.Context, path string, found func(map[string]an
 // pages is scan a page at a time, for a caller that reads the page's own
 // fields too (a PR's changes carry its base and head there). done stops it.
 func (c *Client) pages(ctx context.Context, path string, done func(page) bool) error {
+	return walkPages(ctx, c, path, nil, done)
+}
+
+// walkPages is pages for a typed collection; filter adds its own query
+// parameters to every page's request.
+func walkPages[V any](ctx context.Context, c *Client, path string, filter url.Values, done func(pageOf[V]) bool) error {
 	start := 0
 	for {
-		var p page
+		var p pageOf[V]
 		query := url.Values{"start": {strconv.Itoa(start)}, "limit": {strconv.Itoa(pageLimit)}}
+		for k, v := range filter {
+			query[k] = v
+		}
 		if err := c.do(ctx, http.MethodGet, path, query, nil, &p); err != nil {
 			return err
 		}
