@@ -25,6 +25,7 @@ import {
   Empty,
   Failed,
   Footer,
+  RefreshFailing,
   Note,
   Pill,
   Sep,
@@ -646,7 +647,10 @@ function writeQuery(path: string, q: string) {
 
 export function TeamsPage() {
   const { t } = useTranslation();
-  const { data, failed } = usePoll<{ teams: Team[] }>("teams", 30000);
+  const { data, failed, updatedAt } = usePoll<{ teams: Team[] }>(
+    "teams",
+    30000,
+  );
   const now = useNow(30000);
   const [q, setQuery] = useState(readQuery);
   // The team the path names: scrolled to, ringed, its configuration open.
@@ -815,6 +819,12 @@ export function TeamsPage() {
     >
       <div className={column}>
         <h2 className={h2}>{t("nav.teams")}</h2>
+
+        {failed && updatedAt !== null && (
+          <div className="mt-5">
+            <RefreshFailing at={updatedAt} now={now} />
+          </div>
+        )}
 
         {teams.length === 0 ? (
           <Empty>{t("teams.none")}</Empty>

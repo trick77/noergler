@@ -361,4 +361,41 @@ describe("PRPage", () => {
     expect(screen.getByText("Input, uncached")).toBeDefined();
     expect(screen.getByText("64'000")).toBeDefined();
   });
+
+  // Null is unpriced, never a dash: the same word as on the runs feed.
+  it("keeps an unpriced reply unpriced", async () => {
+    serve({ [PR]: { ...pr, calls: [{ ...pr.calls[0], cost_usd: null }] } });
+    render(<PRPage token={TOK} n={null} />);
+    await screen.findByText("Retry captures on gateway timeout");
+    fireEvent.click(entry("Replies and answers"));
+    const row = screen.getByText("reply to a finding ↗").closest("tr");
+    expect(row?.lastElementChild?.textContent).toBe("unpriced");
+  });
+
+  it("says so when the refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let calls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          calls += 1;
+          if (calls > 1)
+            return { ok: false, status: 503, json: async () => ({}) };
+          return { ok: true, status: 200, json: async () => pr };
+        }),
+      );
+      render(<PRPage token={TOK} n={null} />);
+      await screen.findByText("Retry captures on gateway timeout");
+      expect(screen.queryByText(/Refresh failing/)).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await screen.findByText(/Refresh failing/)).toBeDefined();
+      expect(
+        screen.getByText("Retry captures on gateway timeout"),
+      ).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

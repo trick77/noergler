@@ -31,12 +31,13 @@ import {
   PreExistingCard,
   StageTimeline,
 } from "./RunPipeline";
-import { usePoll } from "./usePoll";
+import { usePoll, useNow } from "./usePoll";
 import {
   Card,
   Empty,
   Failed,
   KV,
+  RefreshFailing,
   Note,
   Pill,
   Sep,
@@ -78,7 +79,11 @@ export function RunPane({ token, n }: { token: string; n: number }) {
   const { t } = useTranslation();
   // A finished run does not change; the slow poll only picks up a run that
   // was still being recorded when the page opened.
-  const { data, failed } = usePoll<RunDetail>(`prs/${token}/runs/${n}`, 60000);
+  const { data, failed, updatedAt } = usePoll<RunDetail>(
+    `prs/${token}/runs/${n}`,
+    60000,
+  );
+  const wall = useNow(10000);
   const [tab, setTab] = useState<Tab>(tabFromHash);
 
   useEffect(() => {
@@ -135,6 +140,9 @@ export function RunPane({ token, n }: { token: string; n: number }) {
 
   return (
     <>
+      {failed && updatedAt !== null && (
+        <RefreshFailing at={updatedAt} now={wall} />
+      )}
       <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
         <h3 className="font-serif text-[20px] leading-tight font-medium tracking-tight text-ink">
           {t("run.crumb", { n: d.n })}

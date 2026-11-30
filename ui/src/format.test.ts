@@ -178,6 +178,15 @@ describe("duration", () => {
       expect(duration(ms)).not.toMatch(/ 60s$/);
     }
   });
+
+  // Under a minute but printing as one: the minute branch takes it.
+  it("never prints 60.0s", () => {
+    expect(duration(59940)).toBe("59.9s");
+    expect(duration(59960)).toBe("1m 0s");
+    for (let ms = 1000; ms < 60000; ms += 7) {
+      expect(duration(ms)).not.toBe("60.0s");
+    }
+  });
 });
 
 describe("ago", () => {

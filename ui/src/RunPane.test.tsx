@@ -524,4 +524,29 @@ describe("RunPane", () => {
       "unpriced",
     );
   });
+
+  it("says so when the refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let calls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          calls += 1;
+          if (calls > 1)
+            return { ok: false, status: 503, json: async () => ({}) };
+          return { ok: true, status: 200, json: async () => detail };
+        }),
+      );
+      render(<RunPane token={TOK} n={2} />);
+      await screen.findByRole("heading", { name: "Run 2" });
+      expect(screen.queryByText(/Refresh failing/)).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await screen.findByText(/Refresh failing/)).toBeDefined();
+      expect(screen.getByRole("heading", { name: "Run 2" })).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
