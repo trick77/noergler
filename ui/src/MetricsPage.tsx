@@ -29,6 +29,7 @@ import {
   Card,
   Empty,
   Failed,
+  Footer,
   Sep,
   Tile,
   Tiles,
@@ -213,6 +214,7 @@ export function MetricsPage() {
             <div className="skeleton h-24 rounded-ui" />
           )}
         </div>
+        <Footer />
       </div>
     );
   }
@@ -1126,6 +1128,7 @@ export function MetricsPage() {
           </Card>
         </div>
       </div>
+      <Footer />
     </div>
   );
 }

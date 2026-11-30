@@ -9,7 +9,7 @@
 import { Trans, useTranslation } from "react-i18next";
 import { reasonLabel } from "./format";
 import { RUNS_LIMIT } from "./runsLimit";
-import { Card, Note, column, page, pageTitle } from "./ui";
+import { Card, Footer, Note, column, page, pageTitle } from "./ui";
 
 function Q({ q, children }: { q: string; children: React.ReactNode }) {
   return (
@@ -152,6 +152,7 @@ export function FaqPage() {
           </p>
         </Q>
       </div>
+      <Footer />
     </div>
   );
 }

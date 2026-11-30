@@ -172,6 +172,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("LivePage", () => {
@@ -2202,5 +2203,35 @@ describe("FaqPage", () => {
     const { container } = render(<FaqPage />);
     expect(container.textContent).not.toMatch(/REVIEW_[A-Z_]+/);
     expect(container.textContent).not.toMatch(/BITBUCKET_[A-Z_]+/);
+  });
+
+  // The footer names the build. A bundle without a stamp has no release to
+  // link to: the repo is the only link.
+  it("closes with the build's name and the repo, no release link", () => {
+    vi.stubEnv("VITE_VERSION", "dev");
+    const { container } = render(<FaqPage />);
+
+    const footer = container.querySelector("footer");
+    expect(footer?.textContent).toContain("noergler dev");
+    expect(footer?.textContent).toContain("Source on GitHub");
+    const links = Array.from(footer?.querySelectorAll("a") ?? []);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://github.com/trick77/noergler",
+    ]);
+  });
+
+  // A stamped build links the tag it was built from, so the footer and the
+  // release it names are one thing.
+  it("links a release build's tag to its release", () => {
+    vi.stubEnv("VITE_VERSION", "0.3.76");
+    const { container } = render(<FaqPage />);
+
+    const footer = container.querySelector("footer");
+    expect(footer?.textContent).toContain("noergler 0.3.76");
+    const links = Array.from(footer?.querySelectorAll("a") ?? []);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://github.com/trick77/noergler/releases/tag/0.3.76",
+      "https://github.com/trick77/noergler",
+    ]);
   });
 });

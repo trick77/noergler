@@ -41,8 +41,8 @@ export function LanguageSwitch() {
   );
 }
 
-/** The project's own GitHub page. One const because the header links it and
- *  the footer next to it will: a second literal would drift. */
+/** The project's own GitHub page. One const because the header and the footer
+ *  both link it: a second literal would drift. */
 export const REPO_URL = "https://github.com/trick77/noergler";
 
 /** GitHubMark is the header's way into the repo: the mark needs no word, so
@@ -61,6 +61,34 @@ export function GitHubMark({ size }: { size: number }) {
     >
       <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
     </svg>
+  );
+}
+
+/** Footer closes every page with what this build is: "noergler", the release
+ *  tag the image was stamped with (VITE_VERSION, set by the Containerfile),
+ *  and the way to the source. Only a release tag gets a link, to that
+ *  release's page: "dev" names no release, so a link on it would go nowhere. */
+export function Footer() {
+  const { t } = useTranslation();
+  // ?? keeps an empty stamp empty, as kit/version does: a broken release
+  // stamp has to stay visible, never pass as "dev".
+  const v = import.meta.env.VITE_VERSION ?? "dev";
+  const link = "text-muted hover:text-ink hover:underline";
+  return (
+    <footer className="mx-auto max-w-[1400px] px-4 pb-7 text-center text-[12px] text-faint sm:px-6 lg:px-10">
+      noergler{" "}
+      {/^\d+\.\d+\.\d+$/.test(v) ? (
+        <a href={`${REPO_URL}/releases/tag/${v}`} className={link}>
+          {v}
+        </a>
+      ) : (
+        v
+      )}
+      <Sep />
+      <a href={REPO_URL} className={link}>
+        {t("nav.source")}
+      </a>
+    </footer>
   );
 }
 

@@ -33,7 +33,7 @@ lint:
 # earlier build would otherwise accumulate in the binary.
 fe-build:
 	find backend/web/dist -mindepth 1 ! -name '.gitkeep' -delete
-	cd ui && npm ci && npm run build
+	cd ui && npm ci && VITE_VERSION=$(VERSION) npm run build
 
 # npm run test does not typecheck on its own; npm run build is `tsc -b &&
 # vite build`, which is where the gate gets its typecheck from.

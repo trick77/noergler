@@ -24,6 +24,7 @@ import {
   Card,
   Empty,
   Failed,
+  Footer,
   Note,
   Pill,
   Sep,
@@ -793,6 +794,7 @@ export function TeamsPage() {
             <div className="skeleton h-24 rounded-ui" />
           )}
         </div>
+        <Footer />
       </div>
     );
   }
@@ -867,6 +869,7 @@ export function TeamsPage() {
           </div>
         )}
       </div>
+      <Footer />
     </div>
   );
 }
