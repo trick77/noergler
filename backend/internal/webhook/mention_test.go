@@ -52,9 +52,17 @@ func TestMentionsBot(t *testing.T) {
 		{`@"noergler" warum?`, true},
 		{"hi @noergler, was meinst du?", true},
 		{"`@noergler` zählt auch im Code", true},
+		{"_@noergler_ schau mal", true},
+		{`"@noergler review"`, true},
+		{"ok.@noergler", true},
+		{"(@noergler)", true},
 		{"@noergler-teamb warum?", false},
 		{"@noergler2 warum?", false},
+		{"@noergler_x warum?", false},
+		{"@noergler.lead warum?", false},
+		{"@noerglerü frage", false},
 		{"mail foo@noergler.ch", false},
+		{"ü@noergler frage", false},
 		{"noergler ohne at", false},
 		{"", false},
 	}
@@ -62,6 +70,18 @@ func TestMentionsBot(t *testing.T) {
 		if got := MentionsBot(c.text, "noergler"); got != c.want {
 			t.Errorf("MentionsBot(%q) = %v, want %v", c.text, got, c.want)
 		}
+	}
+}
+
+// The ranges cover the @ and the name, quotes included, nothing around.
+func TestBotMentionsRanges(t *testing.T) {
+	text := `@noergler-teamb hat recht, @noergler warum? _@"Noergler"_`
+	var got []string
+	for _, r := range BotMentions(text, "noergler") {
+		got = append(got, text[r[0]:r[1]])
+	}
+	if len(got) != 2 || got[0] != "@noergler" || got[1] != `@"Noergler"` {
+		t.Errorf("BotMentions = %q, want [@noergler @\"Noergler\"]", got)
 	}
 }
 

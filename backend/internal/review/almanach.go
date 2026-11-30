@@ -145,13 +145,14 @@ func (r *Reviewer) almanachSchemaTokens() int {
 // the rounds by run id. Its HTTP count is its own: the review's totals
 // line is already out.
 func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
-	// The count drops below, before the status read; this catches a panic
-	// before that line (the pool recovers it), or every later merge of the
-	// PR would wait for a round that never comes.
-	removed := false
+	// A panic before the landing (the pool recovers it) still lands: else
+	// the count stays up, every later merge of the PR waits for a round
+	// that never comes, and a merge that already deferred its emit to this
+	// round never sends the note this round may have written.
+	landed := false
 	defer func() {
-		if !removed {
-			r.almanachInflight.remove(job.key)
+		if !landed {
+			r.almanachLand(ctx, job)
 		}
 	}()
 	ctx, counter := httpstats.WithScope(ctx)
@@ -191,13 +192,20 @@ func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
 	})
 	r.log.InfoContext(ctx, fmt.Sprintf("%s: almanach note %s (run %d)", job.prTag, status, job.runID))
 
-	// The merge may have come and gone while the call ran: finalize then
-	// left the row for this round to fill, and the emit is this round's.
-	// The count drops before the status read: a merge landing between the
-	// two sees no flight and emits itself, and if both paths then send the
-	// same note, Almanach dedupes it. The other order would lose the note.
+	// Set first: a panic inside the landing must not land it twice (a
+	// second remove would take another round's count).
+	landed = true
+	r.almanachLand(ctx, job)
+}
+
+// almanachLand ends a round's flight. The merge may have come and gone
+// while the call ran: finalize then left the row for this round to fill,
+// and the emit is this round's. The count drops before the status read: a
+// merge landing between the two sees no flight and emits itself, and if
+// both paths then send the same note, Almanach dedupes it. The other order
+// would lose the note.
+func (r *Reviewer) almanachLand(ctx context.Context, job almanachJob) {
 	r.almanachInflight.remove(job.key)
-	removed = true
 	st := safeDB(ctx, r.log, "AlmanachNoteStatus", func() (store.AlmanachNoteState, error) {
 		st, _, err := r.store.AlmanachNoteStatus(ctx, job.key)
 		return st, err

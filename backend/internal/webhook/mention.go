@@ -3,6 +3,8 @@ package webhook
 import (
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/trick77/noergler/internal/lang"
 )
@@ -22,40 +24,62 @@ var userMention = regexp.MustCompile(`(?:^|[^\pL\pN_.@"/])@(?:"([^"\n]+)"|([\pL\
 // annotation in prose ("@Override fehlt") does, accepted: whoever means the
 // bot writes its name.
 func MentionsOther(text, bot string) bool {
-	for _, name := range mentionedNames(lang.WithoutCode(text)) {
-		if !strings.EqualFold(name, bot) {
-			return true
-		}
-	}
-	return false
-}
-
-// MentionsBot reports whether text tags bot: a whole mention of its name,
-// any case, so "@noergler-teamb", "@noergler2" and "foo@noergler.ch" do not.
-// Code counts here, unlike MentionsOther: whoever writes the bot's name
-// means it.
-func MentionsBot(text, bot string) bool {
-	for _, name := range mentionedNames(text) {
-		if strings.EqualFold(name, bot) {
-			return true
-		}
-	}
-	return false
-}
-
-// mentionedNames lists the names text mentions, in order, empty ones left
-// out.
-func mentionedNames(text string) []string {
-	var names []string
-	for _, m := range userMention.FindAllStringSubmatch(text, -1) {
+	for _, m := range userMention.FindAllStringSubmatch(lang.WithoutCode(text), -1) {
 		name := m[1]
 		if name == "" {
 			// A sentence may end right after the name: "frag @sjh."
 			name = strings.TrimRight(m[2], ".-")
 		}
-		if name != "" {
-			names = append(names, name)
+		if name != "" && !strings.EqualFold(name, bot) {
+			return true
 		}
 	}
-	return names
+	return false
 }
+
+// MentionsBot reports whether text tags bot, by BotMentions' rule. Code
+// counts here, unlike MentionsOther: whoever writes the bot's name means it.
+func MentionsBot(text, bot string) bool {
+	return len(BotMentions(text, bot)) > 0
+}
+
+// BotMentions is where text tags bot: the byte range of each `@bot` or
+// `@"bot"`, any case. Looser before the @ than userMention, so markdown and
+// quotes around it still count ("_@noergler_", "(@noergler)", `"@noergler`,
+// "ok.@noergler"): only a letter or digit there makes it an address part
+// ("foo@noergler.ch"). The bare name ends at a boundary: no letter, digit,
+// "_" or "-" after it, and no "." followed by one, so "@noergler." ends a
+// sentence while "@noergler-teamb", "@noergler2" and "@noergler.lead" are
+// someone else. The routing gate and the question's stripping both read
+// this, so they never drift apart.
+func BotMentions(text, bot string) [][2]int {
+	if bot == "" {
+		return nil
+	}
+	q := regexp.QuoteMeta(bot)
+	re := regexp.MustCompile(`(?i)@(?:"` + q + `"|` + q + `)`)
+	var out [][2]int
+	for _, m := range re.FindAllStringIndex(text, -1) {
+		start, end := m[0], m[1]
+		if before, _ := utf8.DecodeLastRuneInString(text[:start]); start > 0 && isAlnum(before) {
+			continue
+		}
+		if quoted := text[start+1] == '"'; !quoted && !nameEnds(text[end:]) {
+			continue
+		}
+		out = append(out, [2]int{start, end})
+	}
+	return out
+}
+
+// nameEnds reports whether a bare name followed by rest ends there. A run
+// of "." and "_" continues the name only when a letter, digit or "-"
+// follows it ("@noergler.lead", "@noergler_x"); otherwise it is a sentence
+// end or markdown ("@noergler.", "_@noergler_").
+func nameEnds(rest string) bool {
+	run := strings.TrimLeft(rest, "._")
+	r, _ := utf8.DecodeRuneInString(run)
+	return run == "" || !isAlnum(r) && r != '-'
+}
+
+func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }

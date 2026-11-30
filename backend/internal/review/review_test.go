@@ -1187,7 +1187,12 @@ func TestExtractQuestionUnicodeBoundary(t *testing.T) {
 	if got := extractQuestion("@noerglerü frage", "noergler"); got != "@noerglerü frage" {
 		t.Errorf("= %q: a trailing letter means no boundary, so nothing is stripped", got)
 	}
-	if got := extractQuestion("@noergler-bot something", "noergler"); got != "-bot something" {
-		t.Errorf("= %q: a hyphen IS a boundary", got)
+	// A hyphen continues the name: another account, left alone.
+	if got := extractQuestion("@noergler-bot something", "noergler"); got != "@noergler-bot something" {
+		t.Errorf("= %q: another account's name must stay whole", got)
+	}
+	if got, want := extractQuestion("@noergler-teamb hat recht, @noergler warum?", "noergler"),
+		"@noergler-teamb hat recht,  warum?"; got != want {
+		t.Errorf("= %q, want %q", got, want)
 	}
 }
