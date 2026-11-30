@@ -25,6 +25,11 @@ func httpDetail(err error) string {
 	return fmt.Sprintf("HTTP %d: %s", se.Status, lang.TruncateRunes(se.Body, httpDetailCap))
 }
 
+// failed is a failed row for target with msg as its detail.
+func failed(target Target, msg string) TargetResult {
+	return TargetResult{target, "failed", msg, []string{}}
+}
+
 // Status reports one target: owned, readable by the bot, and the state of its
 // webhook. It only returns an error for a transport failure in the
 // project-hook guard; Run turns that into a row.
@@ -107,7 +112,7 @@ func (o *Onboarder) Onboard(ctx context.Context, target Target) (TargetResult, e
 	refused, err := o.refuseRepoTarget(ctx, target, claim)
 	if err != nil {
 		if bitbucket.Status(err) != 0 {
-			return TargetResult{target, "failed", "project hook check " + httpDetail(err), []string{}}, nil
+			return failed(target, "project hook check "+httpDetail(err)), nil
 		}
 		return TargetResult{}, err
 	}
@@ -126,8 +131,8 @@ func (o *Onboarder) Onboard(ctx context.Context, target Target) (TargetResult, e
 		if !o.opts.DryRun {
 			if err := o.admin.GrantUserPermission(ctx, target.Project, target.Repo, bot, target.BotPermission()); err != nil {
 				if bitbucket.Status(err) != 0 {
-					return TargetResult{target, "failed", fmt.Sprintf(
-						"grant %s to %s: %s", target.BotPermission(), bot, httpDetail(err)), []string{}}, nil
+					return failed(target, fmt.Sprintf(
+						"grant %s to %s: %s", target.BotPermission(), bot, httpDetail(err))), nil
 				}
 				return TargetResult{}, err
 			}
@@ -141,11 +146,11 @@ func (o *Onboarder) Onboard(ctx context.Context, target Target) (TargetResult, e
 		var fh *ForeignHook
 		switch {
 		case errors.As(err, &fh):
-			return TargetResult{target, "failed", fh.Msg, []string{}}, nil
+			return failed(target, fh.Msg), nil
 		case bitbucket.Status(err) != 0:
-			return TargetResult{target, "failed", "upsert webhook " + httpDetail(err), []string{}}, nil
+			return failed(target, "upsert webhook "+httpDetail(err)), nil
 		default:
-			return TargetResult{target, "failed", fmt.Sprintf("upsert webhook: %v", err), []string{}}, nil
+			return failed(target, fmt.Sprintf("upsert webhook: %v", err)), nil
 		}
 	}
 
@@ -181,9 +186,9 @@ func (o *Onboarder) Remove(ctx context.Context, target Target) (TargetResult, er
 	hooks, err := o.admin.ListWebhooks(ctx, target.Project, target.Repo)
 	if err != nil {
 		if bitbucket.Status(err) != 0 {
-			return TargetResult{target, "failed", "list webhooks " + httpDetail(err), []string{}}, nil
+			return failed(target, "list webhooks "+httpDetail(err)), nil
 		}
-		return TargetResult{target, "failed", fmt.Sprintf("list webhooks: %v", err), []string{}}, nil
+		return failed(target, fmt.Sprintf("list webhooks: %v", err)), nil
 	}
 	existing := hookNamed(hooks, o.opts.WebhookName)
 	if existing == nil {
@@ -205,9 +210,9 @@ func (o *Onboarder) Remove(ctx context.Context, target Target) (TargetResult, er
 	}
 	if err := o.admin.DeleteWebhook(ctx, target.Project, target.Repo, webhookID); err != nil {
 		if bitbucket.Status(err) != 0 {
-			return TargetResult{target, "failed", "delete webhook " + httpDetail(err), []string{}}, nil
+			return failed(target, "delete webhook "+httpDetail(err)), nil
 		}
-		return TargetResult{target, "failed", fmt.Sprintf("delete webhook: %v", err), []string{}}, nil
+		return failed(target, fmt.Sprintf("delete webhook: %v", err)), nil
 	}
 	o.log.InfoContext(ctx, fmt.Sprintf("[%s] removed webhook id=%d", target.Key(), webhookID))
 	return TargetResult{target, "ok", fmt.Sprintf("webhook removed: id=%d", webhookID), []string{}}, nil
@@ -244,7 +249,7 @@ func Run(ctx context.Context, o *Onboarder, action Action, targets []Target) (ro
 		res, err := step(ctx, target)
 		if err != nil {
 			o.log.ErrorContext(ctx, fmt.Sprintf("[%s] unexpected error: %v", target.Key(), err))
-			res = TargetResult{target, "failed", fmt.Sprintf("unexpected error: %v", err), []string{}}
+			res = failed(target, fmt.Sprintf("unexpected error: %v", err))
 		}
 		results = append(results, res)
 	}
