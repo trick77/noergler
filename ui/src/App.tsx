@@ -6,7 +6,7 @@ import { MetricsPage } from "./MetricsPage";
 import { PRPage } from "./PRPage";
 import { RunsPage } from "./RunsPage";
 import { TeamsPage } from "./TeamsPage";
-import { LanguageSwitch } from "./ui";
+import { GitHubMark, LanguageSwitch, REPO_URL } from "./ui";
 import {
   PAGES,
   navigate,
@@ -101,6 +101,17 @@ export default function App() {
           </a>
         </nav>
         <LanguageSwitch />
+        {/* Same tab, as ../ovh-restock links its source.
+            shrink-0 so the scrolling nav can never squeeze it away; the gap
+            to the switch is the header's own. */}
+        <a
+          href={REPO_URL}
+          title={t("nav.source")}
+          aria-label={t("nav.source")}
+          className="inline-flex shrink-0 text-muted transition-colors hover:text-ink"
+        >
+          <GitHubMark size={18} />
+        </a>
       </header>
 
       <main className="min-h-0 min-w-0">
