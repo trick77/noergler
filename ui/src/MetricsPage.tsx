@@ -24,12 +24,13 @@ import {
   weekdayDay,
   windowTitle,
 } from "./format";
-import { usePoll } from "./usePoll";
+import { usePoll, useNow } from "./usePoll";
 import {
   Card,
   Empty,
   Failed,
   Footer,
+  RefreshFailing,
   Sep,
   Tile,
   Tiles,
@@ -187,10 +188,11 @@ export function MetricsPage() {
   // Rolling days, today included (user's call): the trend reads the same on
   // the 1st as on the 30th. The cost no longer matches the monthly bill.
   const [span, setSpan] = useState<Span>(readSpan);
-  const { data, failed, stale } = usePoll<Metrics>(
+  const { data, failed, stale, updatedAt } = usePoll<Metrics>(
     `metrics?days=${span}`,
     60000,
   );
+  const wall = useNow(10000);
   const pick = setSpan;
   // The URL follows the span. A link naming a window not on offer (?days=14) shows 30; the address
   // bar says so too, or a copied link would name a window the page never
@@ -219,7 +221,7 @@ export function MetricsPage() {
     );
   }
 
-  const window = days(data.since, data.until);
+  const windowDays = days(data.since, data.until);
   const title = windowTitle(data);
   // A new window is a new chart: keyed by it, the charts draw in afresh
   // when the span's data arrives, rather than reusing day 1-7's bars for
@@ -237,18 +239,18 @@ export function MetricsPage() {
   // date label crowding it.
   const partial = data.window === "rolling";
   const labels = (width: number) => {
-    const step = labelEvery(width, window.length);
-    return window.map((day, i) => {
-      const last = window.length - 1;
+    const step = labelEvery(width, windowDays.length);
+    return windowDays.map((day, i) => {
+      const last = windowDays.length - 1;
       if (partial && i === last) return t("metrics.today");
       if (i % step !== 0 || (partial && last - i < step)) return "";
       const prev = i - step;
-      if (prev < 0 || window[prev].slice(0, 7) !== day.slice(0, 7))
+      if (prev < 0 || windowDays[prev].slice(0, 7) !== day.slice(0, 7))
         return dayMonth(day);
       return String(Number(day.slice(-2)));
     });
   };
-  const weekends = window.map(isWeekend);
+  const weekends = windowDays.map(isWeekend);
   /** What every chart on the page shares: the weekend bands, today, the
    *  crosshair's day and the focused team. */
   const shared = (chart: string) => ({
@@ -304,7 +306,7 @@ export function MetricsPage() {
     rows: R[],
     count: (r: R) => number,
     keep?: (r: R) => boolean,
-  ) => perDayIn(window, rows, count, keep);
+  ) => perDayIn(windowDays, rows, count, keep);
   const spend = (r: Metrics["daily"][number]) =>
     r.cost_usd ? Number(r.cost_usd) : 0;
 
@@ -329,9 +331,18 @@ export function MetricsPage() {
     // showing the server's full, non-zero total. Every team past the
     // charted ones, a team the ranking does not know included; named by
     // the teams it holds.
+    // Named only by teams with a row inside the window: rows start at
+    // lead_since, and a team that spent only in the lead days draws nothing
+    // in this band.
     const inTail = (r: R) => keep(r) && !charted.includes(r.team);
+    const inWindow = new Set(windowDays);
     const tailTeams = [
-      ...new Set([...rest, ...rows.filter(inTail).map((r) => r.team)]),
+      ...new Set([
+        ...rest,
+        ...rows
+          .filter((r) => inTail(r) && inWindow.has(r.day))
+          .map((r) => r.team),
+      ]),
     ];
     const tail = perDay(rows, count, inTail);
     if (rest.length > 0 || tail.some((v) => v > 0)) {
@@ -353,7 +364,7 @@ export function MetricsPage() {
   const costSeries = teamSeries(spend);
   const linesSeries = teamSeries(lineOf);
   const costTop = Math.max(
-    ...window.map((_, i) =>
+    ...windowDays.map((_, i) =>
       costSeries.reduce((sum, s) => sum + s.values[i], 0),
     ),
     0,
@@ -389,13 +400,15 @@ export function MetricsPage() {
       values: bucket((o) => o !== "ok" && o !== "skipped"),
     },
   ];
-  const runTotals = window.map((_, i) =>
+  const runTotals = windowDays.map((_, i) =>
     runSeries.reduce((sum, s) => sum + s.values[i], 0),
   );
   const runTop = Math.max(...runTotals, 0);
 
   const costTotals = costSeries.length
-    ? window.map((_, i) => costSeries.reduce((sum, s) => sum + s.values[i], 0))
+    ? windowDays.map((_, i) =>
+        costSeries.reduce((sum, s) => sum + s.values[i], 0),
+      )
     : [];
 
   // Cost trends its TOTAL, every team summed: a trend of one team would
@@ -407,7 +420,7 @@ export function MetricsPage() {
   // a team that spent only in the lead days is in no series, and its spend
   // still belongs in the week the window's first days average over.
   const lead = days(data.lead_since, data.since);
-  const trended = [...lead, ...window];
+  const trended = [...lead, ...windowDays];
   // Today gets no trend point: its few hours replace a whole day at the
   // week's far end, so the line dropped at the right edge on every load
   // (user, 2026-11-20). The trend ends on yesterday, the last whole day.
@@ -568,7 +581,7 @@ export function MetricsPage() {
     return (
       <span
         className={hue}
-        title={t("metrics.changeTitle", { count: window.length })}
+        title={t("metrics.changeTitle", { count: windowDays.length })}
       >
         {change(pct)}
       </span>
@@ -632,11 +645,12 @@ export function MetricsPage() {
               value: opts.trend.format(tv),
             });
           }
-          const today = partial && i === window.length - 1;
+          const today = partial && i === windowDays.length - 1;
           return (
             <ChartTip
               day={
-                weekdayDay(window[i]) + (today ? ` ${t("metrics.soFar")}` : "")
+                weekdayDay(windowDays[i]) +
+                (today ? ` ${t("metrics.soFar")}` : "")
               }
               rows={rows}
             />
@@ -681,7 +695,15 @@ export function MetricsPage() {
           />
         </div>
 
-        <div className={stale ? "opacity-40 transition-opacity" : ""}>
+        {failed && updatedAt !== null && (
+          <RefreshFailing at={updatedAt} now={wall} />
+        )}
+
+        {/* Dimmed while the new span loads; once its fetch has failed the
+            old figures stay readable, and the note above says they are old. */}
+        <div
+          className={stale && !failed ? "opacity-40 transition-opacity" : ""}
+        >
           <Tiles cols={4}>
             {/* On an instance that has spent nothing yet, "unpriced" would
               claim the gateway declined to price something; that is a

@@ -1304,6 +1304,46 @@ describe("MetricsPage", () => {
     expect(window.location.search).toBe("");
   });
 
+  // A new span that fails to load kept the old span's figures dimmed under
+  // the new pill, with nothing saying so, for good.
+  it("says so when a new window fails to load, and stops dimming", async () => {
+    window.history.replaceState({}, "", "/metrics");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        /days=90/.test(url)
+          ? { ok: false, status: 500, json: async () => ({}) }
+          : { ok: true, status: 200, json: async () => metrics },
+      ),
+    );
+    const { container } = render(<MetricsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "90 days" }));
+
+    expect(await screen.findByText(/Refresh failing/)).toBeDefined();
+    expect(container.querySelector(".opacity-40")).toBeNull();
+    window.history.replaceState({}, "", "/metrics");
+  });
+
+  // Rows start six lead days before the window: a team that spent only
+  // there is in no band, and the folded tail is not named after it.
+  it("names the folded tail by teams inside the window only", async () => {
+    serve({
+      metrics: {
+        ...metrics,
+        daily: [
+          ...metrics.daily,
+          { ...metrics.daily[0], team: "orphan" },
+          { ...metrics.daily[0], team: "ghost", day: "2026-08-28" },
+        ],
+      },
+    });
+    render(<MetricsPage />);
+
+    expect((await screen.findAllByText("orphan")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("2 more")).toBeNull();
+    expect(screen.queryByText("ghost")).toBeNull();
+  });
+
   it("opens on the window the URL names", async () => {
     window.history.replaceState({}, "", "/metrics?days=90");
     serve({ metrics });
@@ -1636,6 +1676,26 @@ describe("TeamsPage", () => {
   // the server's fixed word. Not the bot's name: whether the team runs on its
   // own account is what matters (user, 2026-10-26). The same pills sit in
   // the collapsed summary and in the open list, hence two of each.
+  it("says so when the refresh fails", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        if (calls > 1)
+          return { ok: false, status: 503, json: async () => ({}) };
+        return { ok: true, status: 200, json: async () => ({ teams }) };
+      }),
+    );
+    render(<TeamsPage />);
+    await screen.findAllByText("Zahlungen");
+    expect(screen.queryByText(/Refresh failing/)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await screen.findByText(/Refresh failing/)).toBeDefined();
+    expect(screen.getAllByText("Zahlungen").length).toBeGreaterThan(0);
+  });
+
   it("tags a team's own accounts and their health", async () => {
     serve({ teams: { teams } });
     render(<TeamsPage />);

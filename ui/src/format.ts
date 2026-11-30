@@ -181,7 +181,10 @@ export function duration(ms: number | null): string {
   if (ms === null) return "—";
   if (ms < 1000) return `${ms}ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
+  // Compared after rounding to the tenth it prints with: 59960ms is 59.96s,
+  // under a minute, and printed "60.0s".
+  const tenths = Math.round(ms / 100) / 10;
+  if (tenths < 60) return `${tenths.toFixed(1)}s`;
   // Round to whole seconds FIRST, then split. Rounding the remainder
   // independently of the minutes prints "1m 60s" for 119500ms: the minutes
   // floor to 1 while the 59.5s remainder rounds up to 60.

@@ -25,12 +25,13 @@ import { onNav, prPath } from "./routing";
 import { RunPane } from "./RunPane";
 import { RunRail } from "./RunRail";
 import { FindingText } from "./RunPipeline";
-import { usePoll } from "./usePoll";
+import { usePoll, useNow } from "./usePoll";
 import {
   Card,
   Empty,
   Failed,
   Footer,
+  RefreshFailing,
   Note,
   Pill,
   Sep,
@@ -68,7 +69,11 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
   // A PR page changes with every run; the slow poll picks up the next one.
   // The shell is keyed by the token alone, so the rail keeps its data while
   // the pane switches between the PR and its runs.
-  const { data, failed } = usePoll<PRPageData>(`prs/${token}`, 60000);
+  const { data, failed, updatedAt } = usePoll<PRPageData>(
+    `prs/${token}`,
+    60000,
+  );
+  const wall = useNow(10000);
   const [view, setView] = useState<PRView>(viewFromHash);
 
   // The hash is the view. Read again whenever the path under the shell
@@ -185,6 +190,12 @@ export function PRPage({ token, n }: { token: string; n: number | null }) {
               </span>
             </div>
           </>
+        )}
+
+        {failed && updatedAt !== null && (
+          <div className="mt-6">
+            <RefreshFailing at={updatedAt} now={wall} />
+          </div>
         )}
 
         {/* The rail is a strip above the pane until there is room for a
@@ -556,9 +567,7 @@ function CallsCard({ d, pr }: { d: PRPageData; pr: string | null }) {
                     )}
                   </td>
                   <td className={tdTag + " text-muted"}>{c.model}</td>
-                  <td className={tdNum}>
-                    {c.cost_usd === null ? "—" : money(c.cost_usd)}
-                  </td>
+                  <td className={tdNum}>{money(c.cost_usd)}</td>
                 </tr>
               );
             })}
