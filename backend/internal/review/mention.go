@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/trick77/noergler/internal/bitbucket"
@@ -716,15 +715,17 @@ func (r *Reviewer) recordFindingBotReply(ctx context.Context, key store.PRKey, c
 	})
 }
 
-// extractQuestion strips the @trigger from a comment and trims the rest.
-//
-// The trailing word boundary must be Unicode-aware, the same rule the ticket
-// pattern needs: RE2's \b is ASCII and sees a boundary before a letter like
-// ü, so "@noerglerü frage" would be stripped down to "ü frage" instead of
-// being left alone. This one substitutes rather than searches, so the
-// trailing boundary character is captured and written back
+// extractQuestion strips the mentions of bot from a comment and trims the
+// rest. Exactly the mentions the routing gate counts (webhook.BotMentions):
+// "@noergler-teamb" is someone else and stays, so does "@noerglerü"
 // (TestExtractQuestionUnicodeBoundary).
-func extractQuestion(text, trigger string) string {
-	re := regexp.MustCompile(`(?i)@` + regexp.QuoteMeta(trigger) + `(?:$|([^\pL\pN_]))`)
-	return strings.TrimSpace(re.ReplaceAllString(text, "$1"))
+func extractQuestion(text, bot string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range webhook.BotMentions(text, bot) {
+		b.WriteString(text[last:m[0]])
+		last = m[1]
+	}
+	b.WriteString(text[last:])
+	return strings.TrimSpace(b.String())
 }

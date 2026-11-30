@@ -214,36 +214,60 @@ func (panickingNoteLLM) AlmanachNote(context.Context, inference.AlmanachNoteRequ
 	panic("gateway blew up")
 }
 
-// A round that panics on the pool (which recovers it) still leaves the
-// flight: else every later merge would defer its emit to it forever.
-func TestPanickedRoundLeavesTheFlight(t *testing.T) {
-	h := newHarness(t, withAlmanach)
-	h.llm.review.Raw = "x"
-	sched := &deferredScheduler{}
-	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, sched)
-	sched.finish()
-	if len(sched.spawned) != 1 {
-		t.Fatalf("spawned = %+v, want one almanach note", sched.spawned)
-	}
-	h.r.llm = panickingNoteLLM{h.llm}
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("the note call did not panic")
-			}
-		}()
-		sched.spawned[0].fn(sched.spawned[0].ctx)
-	}()
+// panickingCallStore is the fake store with a call ledger write that
+// panics: the note row is already there.
+type panickingCallStore struct{ *fakeStore }
 
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-	if len(h.st.Finalized) != 1 {
-		t.Fatal("the merge did not finalize")
-	}
-	h.r.almanachInflight.mu.Lock()
-	left := len(h.r.almanachInflight.keys)
-	h.r.almanachInflight.mu.Unlock()
-	if left != 0 {
-		t.Errorf("%d PRs still in flight after the round panicked", left)
+func (panickingCallStore) InsertAlmanachCall(context.Context, store.AlmanachCall) error {
+	panic("ledger blew up")
+}
+
+// A round that panics on the pool (which recovers it) still lands: it
+// leaves the flight, else every later merge would defer its emit to it
+// forever, and it sends the note a merge already deferred to it.
+func TestPanickedRoundStillLands(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		panic func(*harness)
+		emits int
+	}{
+		{"before the note row", func(h *harness) { h.r.llm = panickingNoteLLM{h.llm} }, 0},
+		{"after the note row", func(h *harness) { h.r.store = panickingCallStore{h.st} }, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, withAlmanach)
+			h.llm.review.Raw = "x"
+			sched := &deferredScheduler{}
+			h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, sched)
+			sched.finish()
+			if len(sched.spawned) != 1 {
+				t.Fatalf("spawned = %+v, want one almanach note", sched.spawned)
+			}
+			h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
+			if len(h.st.Finalized) != 1 || len(h.al.Emitted) != 0 {
+				t.Fatal("the merge did not finalize and defer its emit to the round")
+			}
+
+			c.panic(h)
+			func() {
+				defer func() {
+					if recover() == nil {
+						t.Fatal("the note round did not panic")
+					}
+				}()
+				sched.spawned[0].fn(sched.spawned[0].ctx)
+			}()
+
+			if len(h.al.Emitted) != c.emits {
+				t.Errorf("emitted %d notes, want %d", len(h.al.Emitted), c.emits)
+			}
+			h.r.almanachInflight.mu.Lock()
+			left := len(h.r.almanachInflight.keys)
+			h.r.almanachInflight.mu.Unlock()
+			if left != 0 {
+				t.Errorf("%d PRs still in flight after the round panicked", left)
+			}
+		})
 	}
 }
 

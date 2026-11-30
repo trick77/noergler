@@ -1347,7 +1347,8 @@ func sortAndLimit(findings []inference.ReviewFinding, maxComments int) (kept, cu
 	// for a plain finding (blocking.go).
 	slices.SortStableFunc(sorted, inference.CompareFindings)
 	if len(sorted) > maxComments {
-		return sorted[:maxComments], sorted[maxComments:]
+		// Capped: an append to kept must not write into cut.
+		return sorted[:maxComments:maxComments], sorted[maxComments:]
 	}
 	return sorted, nil
 }
