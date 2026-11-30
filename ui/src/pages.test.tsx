@@ -2189,6 +2189,12 @@ describe("FaqPage", () => {
     expect(screen.getByText("AGENTS.md missing")).toBeDefined();
     expect(screen.getByText("HEAD unchanged since last review")).toBeDefined();
     expect(screen.getByText("PR cost cap reached")).toBeDefined();
+    expect(
+      screen.getByText("PR ignored: too large for the AI model"),
+    ).toBeDefined();
+    expect(
+      screen.getByText("Why does noergler ignore my PR for good?"),
+    ).toBeDefined();
   });
 
   it("names the opt-out keyword", () => {

@@ -41,12 +41,14 @@ export const de = {
     timed_out: "Zeitüberschreitung",
     unparseable: "Unlesbar",
     too_large: "Modell-Limit überschritten",
+    rate_limited: "Modell ausgelastet",
     error: "Fehler",
   },
   skipWord: {
     not_auto_review_author: "Nicht auf der Liste",
     ignored_author: "Ignoriert",
     pr_ignored: "PR ignoriert",
+    pr_rate_limited: "Ignoriert (zu gross)",
     pr_stopped: "Gestoppt",
     branch_opt_out: "Opt-out im Branch",
     agents_md_missing: "Kein AGENTS.md",
@@ -62,6 +64,7 @@ export const de = {
     not_auto_review_author: "Autor nicht in den Auto-Review-Autoren",
     ignored_author: "Ignorierter Autor",
     pr_ignored: "PR ignoriert (Zusammenfassung gelöscht)",
+    pr_rate_limited: "PR ignoriert: zu gross für das KI-Modell",
     pr_stopped: "Reviews per Befehl gestoppt",
     branch_opt_out: "Opt-out-Wort im Branch",
     agents_md_missing: "AGENTS.md fehlt",
@@ -665,6 +668,8 @@ export const de = {
         "Jemand hat die Zusammenfassung gelöscht. Nur eine @Erwähnung holt noergler auf diesen PR zurück.",
       pr_stopped:
         "Jemand hat noergler gesagt, diesen PR nicht mehr zu prüfen. Fragen beantwortet er weiterhin; eine Erwähnung mit review oder weiter nimmt die Reviews wieder auf.",
+      pr_rate_limited:
+        "Der Prompt war zweimal zu gross für das KI-Modell; noergler ignoriert den PR dauerhaft. Wenn möglich in kleinere PRs aufteilen.",
       pr_cost_cap: "Auf diesem PR läuft nichts mehr, auch keine Erwähnung.",
       no_reviewable_files:
         "Nur Lock-Files, Vendor-Code, generierte Dateien oder Binaries haben sich geändert.",
@@ -705,6 +710,9 @@ export const de = {
     stoppedQ: "Warum haben die Reviews mitten in meinem PR aufgehört?",
     stoppedA:
       "Der PR hat sein Kostenlimit erreicht; der laufende Betrag steht in der Zusammenfassung. Reviews und Antworten zählen alle dazu.",
+    rateLimitedQ: "Warum ignoriert noergler meinen PR dauerhaft?",
+    rateLimitedA:
+      "Wenn der Prompt eines PR zweimal zu gross für das KI-Modell war (Token-Limit überschritten), ignoriert noergler den PR: keine Reviews mehr, auch nicht nach neuen Pushes, und keine Antworten auf Fragen darin. Teile die Änderung wenn möglich in kleinere PRs auf; ein neuer PR wird wie gewohnt geprüft. Sehr grosse Upgrades, etwa ein Versionssprung eines Frameworks, der Hunderte Dateien berührt, können das auslösen.",
     filesQ: "Welche Dateien werden geprüft?",
     filesA1:
       "Quelldateien, die sich im PR geändert haben. Lock-Files, Vendor-Verzeichnisse, generierte Dateien und Binaries werden übersprungen.",

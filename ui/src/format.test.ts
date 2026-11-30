@@ -213,6 +213,7 @@ describe("outcomeTone", () => {
     expect(outcomeTone("timed_out")).toBe("fail");
     expect(outcomeTone("unparseable")).toBe("fail");
     expect(outcomeTone("too_large")).toBe("fail");
+    expect(outcomeTone("rate_limited")).toBe("fail");
     expect(outcomeTone("error")).toBe("fail");
     expect(outcomeTone("invented_later")).toBe("fail");
   });
@@ -224,6 +225,9 @@ describe("outcomeWord", () => {
   it("names a skip by its reason", () => {
     expect(outcomeWord("skipped", "ignored_author")).toBe("Ignored");
     expect(outcomeWord("skipped", "head_unchanged")).toBe("Unchanged");
+    expect(outcomeWord("skipped", "pr_rate_limited")).toBe(
+      "Ignored (too large)",
+    );
     expect(outcomeWord("skipped", "not_auto_review_author")).toBe(
       "Not opted in",
     );
@@ -238,8 +242,9 @@ describe("outcomeWord", () => {
   it("words every other outcome for a reader, not as its code", () => {
     expect(outcomeWord("ok")).toBe("OK");
     expect(outcomeWord("timed_out")).toBe("Timed out");
+    expect(outcomeWord("rate_limited")).toBe("Model busy");
     // Written by a newer binary: its code, readable.
-    expect(outcomeWord("rate_limited")).toBe("Rate limited");
+    expect(outcomeWord("invented_later")).toBe("Invented later");
   });
 
   // The pill shows a reader's word; the stored code an operator greps the
