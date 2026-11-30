@@ -73,9 +73,10 @@ export function Footer() {
   // ?? keeps an empty stamp empty, as kit/version does: a broken release
   // stamp has to stay visible, never pass as "dev".
   const v = import.meta.env.VITE_VERSION ?? "dev";
-  const link = "text-muted hover:text-ink hover:underline";
+  const link =
+    "hover:underline focus-visible:outline-2 focus-visible:outline-accent";
   return (
-    <footer className="mx-auto max-w-[1400px] px-4 pb-7 text-center text-[12px] text-faint sm:px-6 lg:px-10">
+    <footer className="mx-auto max-w-[1400px] px-4 pb-7 text-[12px] text-faint sm:px-6 lg:px-10">
       noergler{" "}
       {/^\d+\.\d+\.\d+$/.test(v) ? (
         <a href={`${REPO_URL}/releases/tag/${v}`} className={link}>
