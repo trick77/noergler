@@ -19,6 +19,7 @@ export const en = {
     teams: "Teams",
     faq: "FAQ",
     api: "API",
+    source: "Source on GitHub",
   },
   // The header's switch: the active language's code, and where a click goes.
   lang: {

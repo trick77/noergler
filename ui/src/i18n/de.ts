@@ -14,6 +14,7 @@ export const de = {
     teams: "Teams",
     faq: "FAQ",
     api: "API",
+    source: "Quellcode auf GitHub",
   },
   lang: {
     code: "DE",
