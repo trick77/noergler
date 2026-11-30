@@ -445,14 +445,20 @@ func renderChange(in SummaryInput) string {
 	return wrapParagraph(line)
 }
 
+// oneLine is model text as one list item holds it: every run of
+// whitespace, newlines included, one space.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 func renderStrengths(in SummaryInput) string {
 	p := in.Lang.Pick
 	heading := p("### Stärken", "### Strengths")
 	var b strings.Builder
 	b.WriteString(heading)
 	for _, s := range in.Summary.Strengths {
-		if s = strings.TrimSpace(s); s != "" && !IsNoneSentinel(s) {
-			b.WriteString("\n- " + s)
+		if s = oneLine(s); s != "" && !IsNoneSentinel(s) {
+			b.WriteString("\n" + WrapProse("- "+s))
 		}
 	}
 	if b.Len() == len(heading) {
@@ -601,13 +607,13 @@ func renderIssues(in SummaryInput) string {
 	for i, f := range shown {
 		headline := ""
 		if f.Headline != nil {
-			headline = strings.TrimSpace(*f.Headline)
+			headline = oneLine(*f.Headline)
 		}
 		if headline == "" {
 			headline = p("(keine Beschreibung)", "(no description)")
 			if f.Comment != "" {
 				first, _, _ := strings.Cut(f.Comment, "\n")
-				headline = strings.TrimSpace(first)
+				headline = oneLine(first)
 			}
 		}
 		if f.IsTask() {
