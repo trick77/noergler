@@ -11,9 +11,9 @@ import (
 	"path"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/trick77/noergler/internal/diff"
+	"github.com/trick77/noergler/internal/lang"
 )
 
 // suffixRE is -SNAPSHOT on a version, not running on into a word, `_` or
@@ -85,14 +85,7 @@ func (h Hit) Key() string {
 	return fmt.Sprintf("%s %s %d", h.Path, noSpace(h.Text), h.Seq)
 }
 
-func noSpace(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
+var noSpace = lang.NoSpace
 
 // FilePart is a per-file diff response's part for path: only that part
 // counts, whatever else the response carries; a response with one part, or

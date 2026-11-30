@@ -4,7 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"unicode"
+
+	"github.com/trick77/noergler/internal/lang"
 )
 
 // The bounds of a simple merge. Constants, never settings: a conflict past
@@ -92,14 +93,7 @@ func (c *Conflict) Trivial() bool {
 }
 
 // noSpace is a line without any whitespace.
-func noSpace(l string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, l)
-}
+var noSpace = lang.NoSpace
 
 // lineKey is what a line sets: its text before the first ':' or '=',
 // without whitespace, "" for a line that sets nothing that way. Blunt on

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/trick77/noergler/internal/lang"
 )
 
 // A changed signature breaks callers the PR does not touch, and the review
@@ -358,16 +360,7 @@ func isCommentLine(s string) bool {
 // with a space when it starts or ends with a backtick (CommonMark), so a
 // backtick in the line never closes the span early.
 func codeSpan(s string) string {
-	longest, run := 0, 0
-	for _, r := range s {
-		if r == '`' {
-			run++
-			longest = max(longest, run)
-			continue
-		}
-		run = 0
-	}
-	fence := strings.Repeat("`", longest+1)
+	fence := strings.Repeat("`", lang.BacktickRun(s)+1)
 	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
 		return fence + " " + s + " " + fence
 	}
