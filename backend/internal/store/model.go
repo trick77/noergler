@@ -331,8 +331,8 @@ func (k PRKey) Tag() string { return fmt.Sprintf("%s/%s#%d", k.Project, k.Repo, 
 type SkipState struct {
 	ID        int64
 	IgnoredAt *time.Time
-	// IgnoreReason is IgnoreSummaryDeleted or IgnoreStopped while IgnoredAt
-	// is set, "" otherwise.
+	// IgnoreReason is IgnoreSummaryDeleted, IgnoreStopped or
+	// IgnoreRateLimited while IgnoredAt is set, "" otherwise.
 	IgnoreReason string
 	// StoppedBy is who stopped the PR, "" unless stopped.
 	StoppedBy string
@@ -349,7 +349,14 @@ func (st *SkipState) Stopped() bool {
 // deleted: left alone entirely, unlike a stopped one, whose questions and
 // replies are still answered.
 func (st *SkipState) SummaryDeleted() bool {
-	return st != nil && st.IgnoredAt != nil && !st.Stopped()
+	return st != nil && st.IgnoredAt != nil && st.IgnoreReason != IgnoreStopped && st.IgnoreReason != IgnoreRateLimited
+}
+
+// RateLimitIgnored reports whether the PR is ignored for good because a
+// large prompt hit the rate limit twice: every mention and reply gets a
+// fixed text, never inference.
+func (st *SkipState) RateLimitIgnored() bool {
+	return st != nil && st.IgnoredAt != nil && st.IgnoreReason == IgnoreRateLimited
 }
 
 // Finding is one posted inline comment.

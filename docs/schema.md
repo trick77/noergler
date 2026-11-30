@@ -371,6 +371,7 @@ Go types:
 | `conflict_offer_comment_id` | integer | yes |  |  |
 | `snapshot_tasks` | jsonb | no | `'[]'::jsonb` |  |
 | `conflict_choice` | jsonb | yes |  |  |
+| `rate_limit_failures` | integer | no | `0` |  |
 
 Indexes:
 
@@ -381,7 +382,7 @@ Indexes:
 
 Checks:
 
-- `CONSTRAINT pull_requests_ignore_reason_check CHECK (ignore_reason = ANY (ARRAY['summary_deleted'::text, 'stopped'::text]))`
+- `CONSTRAINT pull_requests_ignore_reason_check CHECK (ignore_reason = ANY (ARRAY['summary_deleted'::text, 'stopped'::text, 'rate_limited'::text]))`
 - `CONSTRAINT pull_requests_ignore_reason_set CHECK ((ignored_at IS NULL) = (ignore_reason IS NULL))`
 
 ## review_attempts
@@ -425,7 +426,7 @@ Indexes:
 Checks:
 
 - `CONSTRAINT review_attempts_kind_check CHECK (kind = ANY (ARRAY['auto'::text, 'mention'::text]))`
-- `CONSTRAINT review_attempts_outcome_check CHECK (outcome = ANY (ARRAY['ok'::text, 'timed_out'::text, 'unparseable'::text, 'too_large'::text, 'error'::text, 'skipped'::text]))`
+- `CONSTRAINT review_attempts_outcome_check CHECK (outcome = ANY (ARRAY['ok'::text, 'timed_out'::text, 'unparseable'::text, 'too_large'::text, 'error'::text, 'rate_limited'::text, 'skipped'::text]))`
 
 ## review_runs
 
@@ -967,6 +968,7 @@ erDiagram
         integer conflict_offer_comment_id
         jsonb snapshot_tasks
         jsonb conflict_choice
+        integer rate_limit_failures
     }
     review_attempts {
         bigint id PK

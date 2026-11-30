@@ -958,6 +958,18 @@ deleted case (§12), where any mention brings it back with a fresh summary;
 a stop after the summary was deleted makes it stopped, and the resume
 posts a fresh summary.
 
+### Ignored after the rate limit
+
+A review whose prompt is above `trust.threshold` (256k tokens) and that hits
+the gateway's rate limit twice on the same PR makes noergler ignore that PR
+for good. The second failure puts a banner on the summary (or posts it as the
+summary) saying the PR is too large for the AI model and suggesting smaller
+PRs. From then on no push is reviewed (`pr_rate_limited` on the dashboard),
+and every mention, review request, resume word, question or finding-thread
+reply gets a fixed text instead of an answer; nothing brings the PR back.
+Smaller prompts never count. A question or finding reply that hits the rate
+limit, on any PR, gets a short "the model is busy" reply instead of silence.
+
 ## 13. Terminal events and the riptide rollup
 
 `pr:merged`, `pr:declined` and `pr:deleted` close the PR out. Except for a

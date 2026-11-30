@@ -783,6 +783,9 @@ func TestTerminalOutcomes(t *testing.T) {
 		{"unparseable", inference.OutcomeUnparseable, "could not be processed", true, true},
 		{"too large", inference.OutcomeTooLarge, "too large to review", true, true},
 		{"error", inference.OutcomeError, "", false, false},
+		// A prompt under the trust threshold: as error. Above it,
+		// ratelimit_test.go.
+		{"rate limited", inference.OutcomeRateLimited, "", false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

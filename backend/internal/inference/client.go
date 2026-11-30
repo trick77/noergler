@@ -339,6 +339,11 @@ func (c *Client) InputTokenBudget() int {
 	return UsableContextBudget(c.window, c.headroom, c.threshold, c.tail)
 }
 
+// TrustThreshold is the configured trust.threshold in tokens: where the
+// budget curve starts to distrust the window, and above which a prompt
+// that hits the rate limit counts toward ignoring the PR.
+func (c *Client) TrustThreshold() int { return c.threshold }
+
 // FitCeiling is the most the assembled prompt may occupy: the whole context
 // window less the reply reserve.
 //

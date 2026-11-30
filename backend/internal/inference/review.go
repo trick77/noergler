@@ -28,6 +28,9 @@ const (
 	OutcomeUnparseable
 	// OutcomeError is anything else: a dial failure, a 5xx, a 401.
 	OutcomeError
+	// OutcomeRateLimited is the gateway's rate limit: a 429, or the same
+	// refusal as an error frame inside an open stream.
+	OutcomeRateLimited
 )
 
 func (o Outcome) String() string {
@@ -40,6 +43,8 @@ func (o Outcome) String() string {
 		return "too_large"
 	case OutcomeUnparseable:
 		return "unparseable"
+	case OutcomeRateLimited:
+		return "rate_limited"
 	default:
 		return "error"
 	}
@@ -354,6 +359,9 @@ func classifyCallError(ctx context.Context, err error) Outcome {
 	if isOverflow(err) {
 		return OutcomeTooLarge
 	}
+	if isRateLimited(err) {
+		return OutcomeRateLimited
+	}
 	if errors.Is(err, llmwire.ErrCallCap) || errors.Is(err, llmwire.ErrNoResponseHeaders) ||
 		errors.Is(err, llmwire.ErrStreamIdle) {
 		return OutcomeTimedOut
@@ -363,6 +371,48 @@ func classifyCallError(ctx context.Context, err error) Outcome {
 		return OutcomeTimedOut
 	}
 	return OutcomeError
+}
+
+// rateLimitCode is the provider's code for a rate limit sent inside a 2xx
+// stream. llmwire classifies such a frame (status 0) as ErrUpstream; only
+// APIError.Code tells it apart.
+const rateLimitCode = "rate_limit_exceeded"
+
+// The LiteLLM proxy's spelling of a rate limit inside a 2xx stream:
+// {"code":"429","type":"throttling_error"}.
+const (
+	rateLimitInBandCode = "429"
+	rateLimitInBandType = "throttling_error"
+)
+
+// isRateLimited reports whether an error is the gateway's rate limit: a 429
+// (llmwire.ErrRateLimited, a *llmwire.RateLimitError), an error frame
+// carrying rateLimitCode, or an in-band (status 0) frame in the LiteLLM
+// proxy's spelling. A LiteLLM budget cap also arrives as a 429
+// (type "budget_exceeded", "Budget has been exceeded"): it is excluded by its
+// marker and stays OutcomeError, so it can never ignore a PR.
+func isRateLimited(err error) bool {
+	var api *llmwire.APIError
+	if errors.As(err, &api) && isBudgetCap(api) {
+		return false
+	}
+	if errors.Is(err, llmwire.ErrRateLimited) {
+		return true
+	}
+	if api == nil {
+		return false
+	}
+	if api.Code == rateLimitCode {
+		return true
+	}
+	return api.StatusCode == 0 && (api.Code == rateLimitInBandCode || api.Type == rateLimitInBandType)
+}
+
+// isBudgetCap reports whether an API error is a key's budget cap: "budget"
+// in its code, type or message, any case.
+func isBudgetCap(api *llmwire.APIError) bool {
+	body := strings.ToLower(api.Code + " " + api.Type + " " + api.Message)
+	return strings.Contains(body, "budget")
 }
 
 // isOverflow reports whether an error is a context-window overflow: a 413, or

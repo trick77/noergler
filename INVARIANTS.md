@@ -372,10 +372,25 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   never a code verb ("checks", "prüft"): statements about code say "no
   longer" as often; stop word and target at most 3 words apart (resume: 1),
   quoted code (`stop()`) never counts. Banner order is fixed: cost and
-  stale, stopped, handoff (the cost and stale strippers read the top
-  only). The stopped banner is removed on resume, before the review,
+  stale, rate-limit, stopped, handoff (the cost and stale strippers read
+  the top only). The stopped banner is removed on resume, before the review,
   so a failed review's stale banner cannot leave it standing; the resume's
   summary fetch is the deletion check the push guard skips on a stopped PR.
+- Third `ignore_reason`, `rate_limited` (user, 2026-11-30): a review whose
+  prompt is above `trust.threshold` hit the rate limit twice in a row on
+  the PR (`rate_limit_failures`: consecutive failures above the threshold,
+  reset to 0 by a successful review). Never lifted: no command, no push, no
+  mention; `Reactivate` refuses it, a stop or a deleted summary never
+  overwrites it, only SQL. The banner is posted on the failure that
+  reaches 2, after `MarkRateLimited` succeeded (a failed mark posts
+  nothing), never from the counter alone; a later push re-places it when
+  the summary lacks it. It sits with cost and stale, above stopped and
+  handoff. On such a PR every mention, and every plain finding reply that
+  would reach the model (author lists and the fix-only second pass still
+  filter first), gets a fixed text, no model call, no review (the
+  author-only answer stays). A Q&A or finding reply that hits the rate
+  limit, on any PR, says the model is busy where an answer was owed (never
+  on a fix-only pass) and never counts.
 - Q&A on a reply: the immediate parent goes into the prompt as untrusted
   data, below the diff (prefix cache), capped; never the stored summary
   (the `pr_findings` tool reads finding rows, headlines capped, no dispute,
@@ -625,6 +640,12 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   spawned call is the documented cost of the piggyback.
 - `OutcomeError` posts no notice and writes no run row (its attempt and run
   detail are written).
+- `OutcomeRateLimited` (a 429, a frame with code `rate_limit_exceeded`,
+  or an in-stream frame with code `429` or type `throttling_error`, the
+  LiteLLM proxy's spelling, which llmwire files as upstream; never one
+  naming a budget) is its own
+  outcome: as `OutcomeError` at or below `trust.threshold`; above it, the
+  `rate_limited` ignore (Prompt and findings).
 
 ## Almanach
 
@@ -657,7 +678,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 ## Store
 
 - `review_runs` = successes only; failures and skips are `review_attempts`,
-  written fail-open. A mention writes no attempt.
+  written fail-open. A mention writes no attempt. `rate_limited` is an
+  attempt outcome of its own, never folded into `error`.
+- `ignore_reason = 'rate_limited'` is terminal: every UPDATE that clears or
+  rewrites the ignore (`Reactivate`, `MarkStopped`, `MarkIgnored`) excludes
+  it in its WHERE.
 - A post is a finding or a blocking task, never both, in every count (user,
   2026-11-17: "entweder is es ein finding oder ein blocking task"):
   `findings_posted` leaves the run's tasks out, `tasks_posted` holds them.

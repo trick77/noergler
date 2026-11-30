@@ -80,6 +80,29 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		return false
 	}
 
+	// The PR's state, read once, here, for the rate-limit gate, the offer,
+	// the cap and the reactivation below.
+	state := r.skipState(ctx, key)
+
+	// A PR ignored for good after its prompt hit the rate limit twice:
+	// every mention gets the fixed text, no model, no review, never a
+	// reactivation (user, 2026-11-30). An order to change it from anyone
+	// but its author is still told that only the author may.
+	if state.RateLimitIgnored() {
+		asker := r.languageFor(ctx, comment.Author.Name)
+		if pr.Author.User.Name != "" && !strings.EqualFold(comment.Author.Name, pr.Author.User.Name) &&
+			(changeRequest(question) || conflictRequest(question)) {
+			r.log.InfoContext(ctx, prTag+": change asked by someone other than the PR's author: told only the author may")
+			r.reply(ctx, project, repo, pr.ID, comment.ID, authorOnlyReply(asker))
+			engaged(store.EngagementAuthorOnly)
+			return false
+		}
+		r.log.InfoContext(ctx, prTag+": mention not answered: PR ignored after the rate limit on a large prompt")
+		r.reply(ctx, project, repo, pr.ID, comment.ID, rateLimitIgnoredReply(asker))
+		engaged(store.EngagementRefused)
+		return false
+	}
+
 	// "@bot stop monitoring" stops reviews on the PR: decided by code, no
 	// model call, so before the cap (a stop costs nothing and must work
 	// there too).
@@ -97,9 +120,6 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		staged = r.handleConflict(ctx, payload, key, prTag, team, sched, httpCounter, nil)
 		return staged
 	}
-	// The PR's state, read once, here, for the offer, the cap and the
-	// reactivation below.
-	state := r.skipState(ctx, key)
 	// Directly under the open offer or question: the table's code rows
 	// (conflictreply.go), before the cap. Anyone's: handleConflict tells
 	// others only the author may. What code leaves goes on to the Q&A with
@@ -373,6 +393,11 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 			"⚠️ No response from the model within %d minutes. Please try again, or simplify the question "+
 				"if it requires a lot of context."), timeoutMinutes(timeout)))
 		engaged(store.EngagementFailed)
+	case inference.OutcomeRateLimited:
+		// Never counted toward ignoring the PR: that is a review's.
+		r.log.WarnContext(ctx, fmt.Sprintf("Mention Q&A on %s rate limited: %v", prTag, result.Err))
+		r.replyNotice(ctx, j, modelBusyReply(l))
+		engaged(store.EngagementFailed)
 	case inference.OutcomeTooLarge:
 		r.log.WarnContext(ctx, prTag+": mention prompt too large for the model's context window")
 		reply := inference.MentionTooLargeReply(l)
@@ -462,6 +487,21 @@ func costTotal(c inference.CallCost) string {
 	return "$" + inference.FormatUSD3(*c.NanoUSD)
 }
 
+// rateLimitIgnoredReply is the fixed answer to every mention and finding
+// reply on a PR ignored for good after the rate limit: no model call.
+func rateLimitIgnoredReply(l lang.Lang) string {
+	return l.Pick(
+		"Dieser PR wird ignoriert: Er ist zu gross für das KI-Modell. noergler reviewt ihn nicht mehr und beantwortet hier keine Fragen mehr. Bitte den Change wenn möglich in kleinere PRs aufteilen, ein neuer PR wird wieder normal reviewt.",
+		"This PR is ignored: it is too large for the AI model. noergler no longer reviews it and no longer answers questions here. If possible, split the change into smaller PRs; a new PR is reviewed as usual.")
+}
+
+// modelBusyReply answers a question or a finding reply whose call hit the
+// rate limit, instead of silence.
+func modelBusyReply(l lang.Lang) string {
+	return l.Pick("Das KI-Modell ist gerade ausgelastet, bitte später nochmals fragen.",
+		"The AI model is busy right now, please ask again later.")
+}
+
 // skipState is the PR's skip state, nil when unread, no row or no store.
 func (r *Reviewer) skipState(ctx context.Context, key store.PRKey) *store.SkipState {
 	if r.store == nil {
@@ -484,6 +524,10 @@ func (r *Reviewer) reactivateIfIgnored(ctx context.Context, key store.PRKey, prT
 // unread.
 func (r *Reviewer) reactivate(ctx context.Context, key store.PRKey, prTag string, resume bool, state *store.SkipState) {
 	if state == nil || state.IgnoredAt == nil {
+		return
+	}
+	// Ignored for good: nothing brings it back (the store refuses too).
+	if state.RateLimitIgnored() {
 		return
 	}
 	if state.Stopped() {

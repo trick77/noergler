@@ -202,6 +202,14 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		r.recordEngagement(ctx, key, comment.ID, trigger, store.EngagementAnswered)
 		return true, false
 	}
+	// A PR ignored for good after its prompt hit the rate limit twice: a
+	// mention goes on to the mention path, which answers it with the fixed
+	// text, no model, nothing reactivated (user, 2026-11-30). A plain reply
+	// is gated below, once the author lists and the second pass had their
+	// say.
+	if mentioned && r.skipState(ctx, key).RateLimitIgnored() {
+		return false, false
+	}
 	// "@bot stop reviewing" under a finding is the stop, not a dispute of
 	// it. Only with the mention: a plain reply there is the author's case.
 	if mentioned && stopRequest(text) {
@@ -252,6 +260,17 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		// a mention brings it back. st was read above, on this same path.
 		// A stopped PR still answers: the stop is about reviews.
 		return notAnswered("PR is ignored")
+	} else if st.RateLimitIgnored() {
+		// Only a reply the model would answer gets the fixed text: on a
+		// thread answered already a plain reply is heard for a fix request
+		// only, and everything else there stays unanswered by design.
+		if fixOnly {
+			return notAnswered("PR ignored after the rate limit on a large prompt, thread answered already")
+		}
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on finding %s not answered: PR ignored after the rate limit on a large prompt", prTag, where))
+		r.reply(ctx, key.Project, key.Repo, pr.ID, comment.ID, rateLimitIgnoredReply(r.languageFor(ctx, comment.Author.Name)))
+		r.recordEngagement(ctx, key, comment.ID, trigger, store.EngagementRefused)
+		return true, false
 	}
 	// A plain reply at the cap: the banner, no answer. Fail open.
 	if !mentioned {
@@ -423,6 +442,13 @@ func (r *Reviewer) postFindingReply(ctx context.Context, j *replyJob) {
 	engaged := func(outcome string) { r.recordEngagement(ctx, j.key, j.replyTo, j.trigger, outcome) }
 	if res.Outcome != inference.OutcomeOK {
 		r.log.WarnContext(ctx, fmt.Sprintf("%s: reply on finding %s not answered: %s %v", j.prTag, j.where, res.Outcome, res.Err))
+		// A rate limit gets a short reply instead of silence, where an
+		// answer was owed: never on a fix-only pass, which leaves anything
+		// but a fix request unanswered by design. It never counts toward
+		// ignoring the PR, that is a review's.
+		if res.Outcome == inference.OutcomeRateLimited && !j.fixOnly {
+			r.reply(ctx, j.project, j.repo, j.prID, j.replyTo, modelBusyReply(j.lang))
+		}
 		engaged(store.EngagementFailed)
 		return
 	}

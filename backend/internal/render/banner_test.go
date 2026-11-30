@@ -1,6 +1,7 @@
 package render
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/trick77/noergler/internal/lang"
@@ -178,5 +179,61 @@ func TestCostBannerSaysBlocked(t *testing.T) {
 	quoted := CostLimitBanner(lang.EN, 6, 5, false) + "\n\nsomeone wrote: The latest commit was **not** reviewed."
 	if CostBannerSaysBlocked(quoted) {
 		t.Error("the sentence below a plain banner is not the banner's")
+	}
+}
+
+func TestRateLimitIgnoreBanner(t *testing.T) {
+	en := RateLimitIgnoreBanner(lang.EN, "0123456789abcdef")
+	wantEN := RateLimitIgnoreBannerSentinel + "\n⛔ **PR ignored**: This PR is too large for the AI model " +
+		"(token limit exceeded twice, last at commit `0123456`). noergler no longer reviews it, not even after new pushes, " +
+		"and no longer answers questions here.\n\n**Suggestion:** If possible, split the change into smaller PRs. " +
+		"A new PR is reviewed as usual."
+	if en != wantEN {
+		t.Errorf("EN =\n%s\nwant\n%s", en, wantEN)
+	}
+	de := RateLimitIgnoreBanner(lang.DE, "0123456789abcdef")
+	wantDE := RateLimitIgnoreBannerSentinel + "\n⛔ **PR wird ignoriert**: Dieser PR ist zu gross für das KI-Modell " +
+		"(Token-Limit zweimal überschritten, zuletzt Commit `0123456`). noergler reviewt ihn nicht mehr, auch nicht nach neuen Pushes, " +
+		"und beantwortet hier keine Fragen mehr.\n\n**Vorschlag:** Den Change wenn möglich in kleinere PRs aufteilen. " +
+		"Ein neuer PR wird wieder normal reviewt."
+	if de != wantDE {
+		t.Errorf("DE =\n%s\nwant\n%s", de, wantDE)
+	}
+	for _, s := range []string{en, de} {
+		for _, banned := range []string{"Gateway", "Azure", "Rate-Limit", "gesperrt", "blocked", "ß"} {
+			if strings.Contains(s, banned) {
+				t.Errorf("banner says %q: %s", banned, s)
+			}
+		}
+	}
+}
+
+// Both paragraphs go, by sentinel and by the visible rows; a second strip
+// leaves the summary alone.
+func TestStripRateLimitIgnoreBanner(t *testing.T) {
+	body := "## Summary\n\n**Suggestion:** keep this, it is the summary's."
+	for _, l := range []lang.Lang{lang.EN, lang.DE} {
+		banner := RateLimitIgnoreBanner(l, "abcdef0123")
+		got := StripRateLimitIgnoreBanner(banner + "\n\n" + body)
+		if got != body {
+			t.Errorf("%s with sentinel: %q", l, got)
+		}
+		if again := StripRateLimitIgnoreBanner(got); again != body {
+			t.Errorf("%s second strip: %q", l, again)
+		}
+		row := strings.TrimPrefix(banner, RateLimitIgnoreBannerSentinel+"\n")
+		if got := StripRateLimitIgnoreBanner(row + "\n\n" + body); got != body {
+			t.Errorf("%s without sentinel: %q", l, got)
+		}
+		if got := StripRateLimitIgnoreBanner(banner); got != "" {
+			t.Errorf("%s banner alone: %q", l, got)
+		}
+		// Wrapped, as a fresh summary is.
+		if got := StripRateLimitIgnoreBanner(WrapProse(banner)); got != "" {
+			t.Errorf("%s wrapped banner alone: %q", l, got)
+		}
+	}
+	if got := StripRateLimitIgnoreBanner(body); got != body {
+		t.Errorf("no banner: %q", got)
 	}
 }

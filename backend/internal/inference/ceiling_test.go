@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/trick77/toolkit/llmwire"
@@ -106,6 +107,65 @@ func TestClassifyCallError(t *testing.T) {
 	overflow := &llmwire.APIError{StatusCode: 413}
 	if got := classifyCallError(context.Background(), overflow); got != OutcomeTooLarge {
 		t.Errorf("a 413 = %v, want too_large", got)
+	}
+}
+
+// A rate limit is its own outcome, whether a 429 or an error frame inside an
+// open stream (status 0, which llmwire files as ErrUpstream: only the code
+// tells it apart). An overflow stays too_large.
+func TestRateLimitIsItsOwnOutcome(t *testing.T) {
+	var status429 error = &llmwire.RateLimitError{APIError: &llmwire.APIError{StatusCode: 429, Class: llmwire.ErrRateLimited}}
+	if got := classifyCallError(context.Background(), status429); got != OutcomeRateLimited {
+		t.Errorf("a 429 = %v, want rate_limited", got)
+	}
+	wrapped := fmt.Errorf("chat: %w", status429)
+	if got := classifyCallError(context.Background(), wrapped); got != OutcomeRateLimited {
+		t.Errorf("a wrapped 429 = %v, want rate_limited", got)
+	}
+	frame := &llmwire.APIError{Code: "rate_limit_exceeded", Class: llmwire.ErrUpstream, Message: "slow down"}
+	if got := classifyCallError(context.Background(), frame); got != OutcomeRateLimited {
+		t.Errorf("an in-stream rate limit = %v, want rate_limited", got)
+	}
+	overflow := &llmwire.APIError{Code: "context_length_exceeded", Message: "too long"}
+	if got := classifyCallError(context.Background(), overflow); got != OutcomeTooLarge {
+		t.Errorf("an in-stream overflow = %v, want too_large", got)
+	}
+	// A LiteLLM budget cap is a 429 too, but never a rate limit: it must
+	// never ignore a PR.
+	var budget error = &llmwire.RateLimitError{APIError: &llmwire.APIError{StatusCode: 429, Class: llmwire.ErrRateLimited,
+		Type: "budget_exceeded", Message: "Budget has been exceeded! Current cost: 12.5, Max budget: 10.0"}}
+	if got := classifyCallError(context.Background(), budget); got != OutcomeError {
+		t.Errorf("a budget 429 = %v, want error", got)
+	}
+	// The LiteLLM proxy's in-band frame, and its budget variant.
+	proxy := &llmwire.APIError{Code: "429", Type: "throttling_error", Class: llmwire.ErrUpstream, Message: "rate limit reached"}
+	if got := classifyCallError(context.Background(), proxy); got != OutcomeRateLimited {
+		t.Errorf("an in-stream LiteLLM throttling frame = %v, want rate_limited", got)
+	}
+	byType := &llmwire.APIError{Type: "throttling_error", Class: llmwire.ErrUpstream}
+	if got := classifyCallError(context.Background(), byType); got != OutcomeRateLimited {
+		t.Errorf("an in-stream throttling_error = %v, want rate_limited", got)
+	}
+	proxyBudget := &llmwire.APIError{Code: "429", Type: "budget_exceeded", Class: llmwire.ErrUpstream,
+		Message: "Budget has been exceeded"}
+	if got := classifyCallError(context.Background(), proxyBudget); got != OutcomeError {
+		t.Errorf("an in-stream budget frame = %v, want error", got)
+	}
+	// Code "429" on a real status is not the in-band spelling.
+	status500 := &llmwire.APIError{StatusCode: 500, Code: "429", Class: llmwire.ErrUpstream}
+	if got := classifyCallError(context.Background(), status500); got != OutcomeError {
+		t.Errorf("a 500 with code 429 = %v, want error", got)
+	}
+	byMessage := &llmwire.APIError{StatusCode: 429, Class: llmwire.ErrRateLimited, Message: "BUDGET has been exceeded"}
+	if got := classifyCallError(context.Background(), byMessage); got != OutcomeError {
+		t.Errorf("a 429 naming the budget = %v, want error", got)
+	}
+	if got := OutcomeRateLimited.String(); got != "rate_limited" {
+		t.Errorf("String = %q, want rate_limited", got)
+	}
+	// Appended: the values before it keep their meaning.
+	if OutcomeRateLimited <= OutcomeError {
+		t.Error("OutcomeRateLimited must come after OutcomeError")
 	}
 }
 

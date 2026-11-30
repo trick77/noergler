@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -438,6 +439,13 @@ type fakeStore struct {
 	Findings  []store.Finding
 	Ignored   int
 	Reactived int
+	// RateLimitFailures is the PR's counter, RateLimitResets the
+	// ResetRateLimitFailures calls, RateLimited the MarkRateLimited calls;
+	// markRateLimitedErr fails MarkRateLimited alone.
+	RateLimitFailures  int
+	RateLimitResets    int
+	RateLimited        int
+	markRateLimitedErr error
 	// Stops is every MarkStopped call's commenter.
 	Stops     []string
 	Merged    int
@@ -759,6 +767,10 @@ func (f *fakeStore) Reactivate(context.Context, store.PRKey) error {
 		return err
 	}
 	f.Reactived++
+	if f.skipState.RateLimitIgnored() {
+		// Never lifted, as the real WHERE refuses it.
+		return nil
+	}
 	if f.skipState.Stopped() {
 		// A stopped PR keeps its summary, as the real store's CASE does.
 		f.skipState = &store.SkipState{ID: f.skipState.ID, Summary: f.skipState.Summary}
@@ -766,6 +778,52 @@ func (f *fakeStore) Reactivate(context.Context, store.PRKey) error {
 	}
 	f.skipState = nil
 	f.summary = nil
+	return nil
+}
+
+// IncRateLimitFailures counts as the real UPDATE does: no row, no count.
+func (f *fakeStore) IncRateLimitFailures(context.Context, store.PRKey) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.err(); err != nil {
+		return 0, err
+	}
+	if f.skipState == nil && len(f.Upserts) == 0 {
+		return 0, nil
+	}
+	f.RateLimitFailures++
+	return f.RateLimitFailures, nil
+}
+
+// ResetRateLimitFailures zeroes the counter, as the real UPDATE does.
+func (f *fakeStore) ResetRateLimitFailures(context.Context, store.PRKey) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.err(); err != nil {
+		return err
+	}
+	f.RateLimitResets++
+	f.RateLimitFailures = 0
+	return nil
+}
+
+// MarkRateLimited ignores the PR for good, its summary kept.
+func (f *fakeStore) MarkRateLimited(context.Context, store.PRKey) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.err(); err != nil {
+		return err
+	}
+	if f.markRateLimitedErr != nil {
+		return f.markRateLimitedErr
+	}
+	f.RateLimited++
+	now := time.Now()
+	st := &store.SkipState{ID: 1, Summary: f.summary, IgnoredAt: &now, IgnoreReason: store.IgnoreRateLimited}
+	if f.skipState != nil {
+		st.ID, st.Summary = f.skipState.ID, f.skipState.Summary
+	}
+	f.skipState = st
 	return nil
 }
 
@@ -1167,6 +1225,8 @@ type fakeLLM struct {
 	vision bool
 	window int
 	budget int
+	// threshold is TrustThreshold; 0 is the production default 256000.
+	threshold int
 	// timeout is what CallTimeout reports; 0 is the production default.
 	timeout time.Duration
 	review  inference.ReviewResult
@@ -1215,6 +1275,8 @@ func (f *fakeLLM) Label() string         { return config.ModelLabel(f.model, f.e
 func (f *fakeLLM) Ready() bool           { return f.ready }
 func (f *fakeLLM) ContextWindow() int    { return f.window }
 func (f *fakeLLM) InputTokenBudget() int { return f.budget }
+
+func (f *fakeLLM) TrustThreshold() int { return cmp.Or(f.threshold, 256_000) }
 
 // TimeoutOf is the production client's rule: the call cap when its sentinel
 // is in err, else a stream bound when its sentinel is, else the call cap, the
