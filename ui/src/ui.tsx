@@ -79,7 +79,7 @@ export function Footer({ inset = false }: { inset?: boolean } = {}) {
     "hover:underline focus-visible:outline-2 focus-visible:outline-accent";
   return (
     <footer className="mx-auto max-w-[1400px] px-4 pb-7 text-[12px] text-faint sm:px-6 lg:px-10">
-      <div className={inset ? "lg:pl-[268px]" : undefined}>
+      <div className={inset ? "lg:pl-[calc(240px+--spacing(7))]" : undefined}>
         noergler{" "}
         {/^\d+\.\d+\.\d+$/.test(v) ? (
           <a href={`${REPO_URL}/releases/tag/${v}`} className={link}>
