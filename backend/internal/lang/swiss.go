@@ -48,7 +48,7 @@ func mapProse(s string, prose, code func(string) string) string {
 			b.WriteString(code(line))
 			continue
 		}
-		if f := fenceOf(trimmed); f != "" {
+		if f := fenceOf(trimmed); f != "" && !inlineSpan(trimmed, f) {
 			fence = f
 			b.WriteString(code(line))
 			continue
@@ -94,7 +94,7 @@ func OpenFence(s string) string {
 		switch {
 		case f == "":
 		case open == "":
-			if f[0] == '`' && strings.Contains(trimmed[len(f):], "`") {
+			if inlineSpan(trimmed, f) {
 				continue
 			}
 			open = f
@@ -103,6 +103,12 @@ func OpenFence(s string) string {
 		}
 	}
 	return open
+}
+
+// inlineSpan reports whether a line starting with fence f opens an inline
+// code span, not a block: a backtick opener whose rest holds a backtick.
+func inlineSpan(trimmed, f string) bool {
+	return f[0] == '`' && strings.Contains(trimmed[len(f):], "`")
 }
 
 // fenceOf is the opening fence of a line ("```", "~~~~", ...), or "".
