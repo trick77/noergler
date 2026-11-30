@@ -25,8 +25,10 @@ export function writeParam(
   const search = [...params]
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join("&");
-  const url = path + (search ? `?${search}` : "");
-  if (window.location.pathname + window.location.search !== url) {
+  // The hash (a tab) is another piece of view state: it stays.
+  const url = path + (search ? `?${search}` : "") + window.location.hash;
+  const { pathname, search: was, hash } = window.location;
+  if (pathname + was + hash !== url) {
     window.history.replaceState({}, "", url);
   }
 }
@@ -37,11 +39,13 @@ export function hashValue<T extends string>(options: readonly T[], dflt: T): T {
   return (options as readonly string[]).includes(h) ? (h as T) : dflt;
 }
 
-/** writeHash puts `next` in the hash; the default is the bare path. */
+/** writeHash puts `next` in the hash; the default is no hash. The path and
+ *  the query (a span, a search) stay as they are. */
 export function writeHash(next: string, dflt: string) {
+  const { pathname, search } = window.location;
   window.history.replaceState(
     {},
     "",
-    next === dflt ? window.location.pathname : `#${next}`,
+    pathname + search + (next === dflt ? "" : `#${next}`),
   );
 }

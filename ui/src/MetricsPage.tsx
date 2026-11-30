@@ -24,7 +24,7 @@ import {
   weekdayDay,
   windowTitle,
 } from "./format";
-import { usePoll, useNow } from "./usePoll";
+import { usePoll } from "./usePoll";
 import { readParam, writeParam } from "./urlState";
 import {
   Card,
@@ -170,11 +170,19 @@ export function MetricsPage() {
     `metrics?days=${span}`,
     60000,
   );
-  const wall = useNow(10000);
-  // The URL follows the span. A link naming a window not on offer (?days=14) shows 30; the address
-  // bar says so too, or a copied link would name a window the page never
-  // showed. An effect, not the state initializer: render stays pure.
-  useEffect(() => writeParam("days", String(span), "30"), [span]);
+  // The span on screen. A new span that failed to load leaves the old
+  // span's data there: the pill and the address bar name the span that
+  // data is for, as the title does, never the one asked for. While the new
+  // span loads (dimmed, not failed) they name the new one.
+  const shownSpan =
+    data !== null && stale && failed
+      ? (SPANS.find((s) => s === days(data.since, data.until).length) ?? span)
+      : span;
+  // The URL follows the span shown. A link naming a window not on offer
+  // (?days=14) shows 30; the address bar says so too, or a copied link would
+  // name a window the page never showed. An effect, not the state
+  // initializer: render stays pure.
+  useEffect(() => writeParam("days", String(shownSpan), "30"), [shownSpan]);
   const [kind, setKind] = useState<Kind>(readKind);
   useEffect(() => writeParam("activity", kind, "findings"), [kind]);
   const [hover, setHover] = useState<Hover>(null);
@@ -194,13 +202,6 @@ export function MetricsPage() {
 
   const windowDays = days(data.since, data.until);
   const title = windowTitle(data);
-  // A new span that failed to load leaves the old span's data on screen:
-  // the active pill names the span that data is for, as the title does,
-  // never the one asked for.
-  const shownSpan =
-    stale && failed
-      ? (SPANS.find((s) => s === windowDays.length) ?? span)
-      : span;
   // A new window is a new chart: keyed by it, the charts draw in afresh
   // when the span's data arrives, rather than reusing day 1-7's bars for
   // other days and growing only the rest. A poll of the same window keeps
@@ -672,9 +673,7 @@ export function MetricsPage() {
           />
         </div>
 
-        {failed && updatedAt !== null && (
-          <RefreshFailing at={updatedAt} now={wall} />
-        )}
+        {failed && updatedAt !== null && <RefreshFailing at={updatedAt} />}
 
         {/* Dimmed while the new span loads; once its fetch has failed the
             old figures stay readable, and the note above says they are old. */}

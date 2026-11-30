@@ -3,6 +3,8 @@ import { get } from "./api";
 
 export interface Poll<T> {
   data: T | null;
+  /** The last request for the CURRENT path failed. A failure of a path the
+   *  caller has since changed away from is not this one's. */
   failed: boolean;
   /** True while data belongs to a path the caller has since changed away
    *  from, so the caller can show it as on its way out rather than as the
@@ -30,7 +32,12 @@ export interface Poll<T> {
  *  response cannot land after the component is gone or overwrite a newer one. */
 export function usePoll<T>(path: string, intervalMs?: number): Poll<T> {
   const [data, setData] = useState<T | null>(null);
-  const [failed, setFailed] = useState(false);
+  // Which path's last request failed, null when it succeeded. Tied to the
+  // path, not a bare flag: a flag set by the old path read as the new
+  // path's failure on every path change until a request landed, so a page
+  // showed a stale note (and took back its pill) for a span still loading.
+  const [failedPath, setFailedPath] = useState<string | null>(null);
+  const failed = failedPath === path;
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [asleep, setAsleep] = useState(false);
   // Held in a ref so the effect does not re-run when data arrives, which
@@ -69,11 +76,11 @@ export function usePoll<T>(path: string, intervalMs?: number): Poll<T> {
         setData(next);
         setDataPath(path);
         setUpdatedAt(Date.now());
-        setFailed(false);
+        setFailedPath(null);
         setAsleep(false);
       } catch (err) {
         if ((err as Error).name === "AbortError" || !alive.current) return;
-        setFailed(true);
+        setFailedPath(path);
       } finally {
         inFlight = false;
       }

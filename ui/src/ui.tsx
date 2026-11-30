@@ -5,6 +5,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ago, prUrl, severityTone, severityWord, type Tone } from "./format";
 import { setLanguage, type UiLanguage } from "./i18n";
+import { useNow } from "./usePoll";
 
 /** LanguageSwitch is the header's globe and the active language's code; a
  *  click switches to the other one and keeps the choice (setLanguage). Same
@@ -600,13 +601,18 @@ export function Note({ children }: { children: ReactNode }) {
 
 /** RefreshFailing is a polled page's last reading going stale: the rows
  *  stay, and this says how old they are, so a dead instance does not read
- *  as a live one. */
-export function RefreshFailing({ at, now }: { at: number; now: number }) {
+ *  as a live one.
+ *
+ *  It keeps its own clock, so only the note ticks, and only while it is
+ *  shown: a page clock just for this note re-rendered a healthy page every
+ *  10 s. A page that runs a clock anyway (Live, Runs) passes it as `now`. */
+export function RefreshFailing({ at, now }: { at: number; now?: number }) {
   const { t } = useTranslation();
+  const own = useNow(10000);
   return (
     <div className="mb-3.5 rounded-ui border border-border bg-panel px-3.5 py-3 text-[13.5px] text-muted">
       {t("common.refreshFailing", {
-        ago: ago(new Date(at).toISOString(), now),
+        ago: ago(new Date(at).toISOString(), now ?? own),
       })}
     </div>
   );
