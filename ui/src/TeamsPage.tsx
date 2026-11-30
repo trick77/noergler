@@ -819,6 +819,7 @@ export function TeamsPage() {
         {teams.length === 0 ? (
           <Empty>{t("teams.none")}</Empty>
         ) : (
+          // 240px + gap-7 is mirrored by Footer's inset (lg:pl-[268px]).
           <div className="mt-5 flex flex-col gap-3 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-7">
             <Rail
               teams={teams}
@@ -869,7 +870,7 @@ export function TeamsPage() {
           </div>
         )}
       </div>
-      <Footer />
+      <Footer inset={teams.length > 0} />
     </div>
   );
 }

@@ -67,8 +67,10 @@ export function GitHubMark({ size }: { size: number }) {
 /** Footer closes every page with what this build is: "noergler", the release
  *  tag the image was stamped with (VITE_VERSION, set by the Containerfile),
  *  and the way to the source. Only a release tag gets a link, to that
- *  release's page: "dev" names no release, so a link on it would go nowhere. */
-export function Footer() {
+ *  release's page: "dev" names no release, so a link on it would go nowhere.
+ *  inset lines it up with a page's right-hand column when a left rail sits
+ *  beside it (Teams). */
+export function Footer({ inset = false }: { inset?: boolean } = {}) {
   const { t } = useTranslation();
   // ?? keeps an empty stamp empty, as kit/version does: a broken release
   // stamp has to stay visible, never pass as "dev".
@@ -77,18 +79,20 @@ export function Footer() {
     "hover:underline focus-visible:outline-2 focus-visible:outline-accent";
   return (
     <footer className="mx-auto max-w-[1400px] px-4 pb-7 text-[12px] text-faint sm:px-6 lg:px-10">
-      noergler{" "}
-      {/^\d+\.\d+\.\d+$/.test(v) ? (
-        <a href={`${REPO_URL}/releases/tag/${v}`} className={link}>
-          {v}
+      <div className={inset ? "lg:pl-[268px]" : undefined}>
+        noergler{" "}
+        {/^\d+\.\d+\.\d+$/.test(v) ? (
+          <a href={`${REPO_URL}/releases/tag/${v}`} className={link}>
+            {v}
+          </a>
+        ) : (
+          v
+        )}
+        <Sep />
+        <a href={REPO_URL} className={link}>
+          {t("nav.source")}
         </a>
-      ) : (
-        v
-      )}
-      <Sep />
-      <a href={REPO_URL} className={link}>
-        {t("nav.source")}
-      </a>
+      </div>
     </footer>
   );
 }
