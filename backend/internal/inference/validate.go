@@ -106,9 +106,9 @@ func ValidateFindings(findings []ReviewFinding, idx diff.AnchorIndex) Validation
 // only for the drops, since a list that could not be read argues for
 // nothing and the prompt showed the model no earlier finding to argue from.
 func SettleVerdict(s ReviewSummary, earlier, current, dropped []ReviewFinding, earlierKnown bool, l lang.Lang) ReviewSummary {
-	want := supportedVerdict(slices.Concat(earlier, current))
+	want := VerdictOf(slices.Concat(earlier, current))
 	was := verdictRank(s.VerdictDecision)
-	dropsCarry := verdictRank(supportedVerdict(dropped)) >= was
+	dropsCarry := verdictRank(VerdictOf(dropped)) >= was
 	if want == s.VerdictDecision {
 		// The decision holds, but a rationale argued beside a dropped finding
 		// that could carry it may name that finding, which is not on the PR:
@@ -133,7 +133,7 @@ func SettleVerdict(s ReviewSummary, earlier, current, dropped []ReviewFinding, e
 		// Named are the drops that could have carried it, not every one.
 		n := 0
 		for _, f := range dropped {
-			if verdictRank(supportedVerdict([]ReviewFinding{f})) >= was {
+			if verdictRank(VerdictOf([]ReviewFinding{f})) >= was {
 				n++
 			}
 		}
@@ -157,7 +157,7 @@ func SettleVerdict(s ReviewSummary, earlier, current, dropped []ReviewFinding, e
 }
 
 // demanding counts the findings that demand decision, not every one: six
-// suggestions beside the issue do not request changes. As supportedVerdict
+// suggestions beside the issue do not request changes. As VerdictOf
 // reads them: an issue requests changes, any other severity (an empty one
 // included) asks for follow-ups.
 func demanding(findings []ReviewFinding, decision string) int {
@@ -178,13 +178,10 @@ func pluralRationale(l lang.Lang, n int, deOne, deMany, enOne, enMany string) st
 	return fmt.Sprintf(l.Pick(deMany, enMany), n)
 }
 
-// VerdictOf is the decision a list of open findings supports, as
-// SettleVerdict sets it.
-func VerdictOf(findings []ReviewFinding) string { return supportedVerdict(findings) }
-
-// supportedVerdict is the decision the prompt ties to findings: any `issue`
-// requests changes, only suggestions approve with follow-ups, none approves.
-func supportedVerdict(findings []ReviewFinding) string {
+// VerdictOf is the decision the prompt ties to findings, as SettleVerdict
+// sets it from the open ones: any `issue` requests changes, only
+// suggestions approve with follow-ups, none approves.
+func VerdictOf(findings []ReviewFinding) string {
 	supported := "approve"
 	for _, f := range findings {
 		if f.Severity == "issue" {
@@ -240,44 +237,32 @@ func validateOne(f ReviewFinding, idx diff.AnchorIndex) (DropReason, int) {
 	// quoted removed line, or a full-file line outside the diff, is valid
 	// evidence, but nothing can be posted on it.
 	var anchors []uint64
-	quoted, inDiff := 0, false
-	for _, e := range f.Evidence {
-		if strings.TrimSpace(e) == "" {
-			continue
-		}
-		h, where := matchEvidence(e, fa)
+	touched := false
+	quoted := quotedLines(f.Evidence, fa)
+	for _, q := range quoted {
 		switch {
-		case where == notFound && isAnnotation(e):
-			// The model's own note or an elision between quoted lines
-			// ("// close is missing here", "..."). Seen in the evals on a
-			// correct finding; it is not code, so it proves nothing either
-			// way. Skipped like a blank line. Before the next case: a note
-			// that happens to read like a comment in another file is still
-			// a note.
-			continue
-		case where == notFound && shownElsewhere(e, idx):
+		case q.where == notFound && shownElsewhere(q.text, idx):
 			// A cross-file finding quotes the contract the diff changed in
 			// one file beside the caller that breaks in this one. The other
 			// file's line is real evidence, but neither an anchor nor a diff
-			// line of this file: the inDiff rule below still wants one of
+			// line of this file: the in-diff rule below still wants one of
 			// those. Seen in the evals: the right bug on the right line,
 			// dropped for quoting the changed signature next to it.
-		case where == notFound:
+		case q.where == notFound:
 			return DropEvidenceNotFound, 0
-		case where == onNewSide:
-			anchors = append(anchors, h)
-			inDiff = true
-		case where == onRemovedSide:
-			inDiff = true
+		case q.where == onNewSide:
+			anchors = append(anchors, q.hash)
+			touched = true
+		case q.where == onRemovedSide:
+			touched = true
 		}
-		quoted++
 	}
-	if quoted == 0 {
+	if len(quoted) == 0 {
 		return DropNoEvidence, 0
 	}
 	// Full-file lines alone tie the finding to nothing the diff changed, and
 	// the line check below would then accept any shown line at all.
-	if !inDiff {
+	if !touched {
 		return DropEvidenceOutsideDiff, 0
 	}
 
@@ -287,18 +272,18 @@ func validateOne(f ReviewFinding, idx diff.AnchorIndex) (DropReason, int) {
 		// Only removed lines (plus, maybe, full-file ones) quoted: the anchor
 		// cannot be checked against them, so it must at least be a line the
 		// diff showed.
-		if _, shown := fa.Shown[line]; !shown {
+		if !inDiff(fa, line) {
 			return DropAnchorMismatch, 0
 		}
 	default:
-		_, shown := fa.Shown[line]
-		if shown && nearAny(line, anchors, fa.Shown) {
-			break
-		}
 		// Near its evidence but on a line the diff did not show (past a
 		// hunk's end, or past EOF): Bitbucket refuses both anchors there,
 		// so the finding moves to the closest evidence line.
-		if n, ok := nearestAnchor(line, anchors, fa.Shown); ok {
+		n, near := nearestAnchor(line, anchors, fa.Shown)
+		if near && inDiff(fa, line) {
+			break
+		}
+		if near {
 			line = n
 			break
 		}
@@ -398,6 +383,35 @@ func matchEvidence(quote string, fa diff.FileAnchors) (uint64, evidenceSource) {
 	return 0, notFound
 }
 
+// quotedLine is one evidence line as matchEvidence found it.
+type quotedLine struct {
+	text  string
+	hash  uint64
+	where evidenceSource
+}
+
+// quotedLines matches every evidence line against fa, in order, leaving out
+// blank lines and the model's own notes: an annotation (isAnnotation) that
+// matches nothing, an elision between quoted lines or a note like "// close
+// is missing here". Seen in the evals on a correct finding; it is not code,
+// so it proves nothing either way. Left out before any caller looks at a
+// line found nowhere: a note that happens to read like a comment in another
+// file is still a note. What a line found nowhere costs is the caller's.
+func quotedLines(evidence []string, fa diff.FileAnchors) []quotedLine {
+	var out []quotedLine
+	for _, e := range evidence {
+		if strings.TrimSpace(e) == "" {
+			continue
+		}
+		h, where := matchEvidence(e, fa)
+		if where == notFound && isAnnotation(e) {
+			continue
+		}
+		out = append(out, quotedLine{text: e, hash: h, where: where})
+	}
+	return out
+}
+
 // evidenceForms is strippedForms, then the quote with a comment marker put
 // back on.
 func evidenceForms(quote string) []string {
@@ -479,21 +493,6 @@ func nearestAnchor(line int, hashes []uint64, shown map[int]diff.ShownLine) (int
 		}
 	}
 	return 0, false
-}
-
-func nearAny(line int, hashes []uint64, shown map[int]diff.ShownLine) bool {
-	for n := line - anchorSlack; n <= line+anchorSlack; n++ {
-		s, ok := shown[n]
-		if !ok {
-			continue
-		}
-		for _, h := range hashes {
-			if s.Hash == h {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func linesWithHash(h uint64, shown map[int]diff.ShownLine) []int {

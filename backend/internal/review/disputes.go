@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/trick77/noergler/internal/inference"
+	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 )
@@ -182,7 +183,9 @@ func (r *Reviewer) disputeStatement(j *replyJob, o *signalOccurrence) string {
 			o.prs, window, list, authors, name),
 		fmt.Sprintf("This is the %s PR within %s disputing this for the same reason (%s%s). Proposed `%s` change, so it is not raised again:",
 			ordinalEN(o.prs), window, list, authors, name))
-	fence := codeFence(o.rule)
+	// Longer than any backtick run in the rule, so model text cannot close
+	// it early and post markdown as the bot's own.
+	fence := lang.Fence(o.rule)
 	return "\n\n" + head + "\n\n" + fence + "markdown\n" + o.rule + "\n" + fence
 }
 

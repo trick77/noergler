@@ -110,22 +110,14 @@ func StaleBanner(line string) string {
 // review was skipped entirely (the latest commit was not reviewed); false is
 // a completed run that overshot the cap, or a reply or question refused.
 func CostLimitBanner(l lang.Lang, cumulativeUSD, limitUSD float64, blocked bool) string {
-	if l != lang.EN {
-		msg := fmt.Sprintf(
-			"%s — PR gesamt **$%.2f**, über dem Limit von **$%.2f**. Reviews und Antworten sind pausiert. "+
-				"Einen Admin bitten, `REVIEW_MAX_PR_COST_USD` zu erhöhen.",
-			costBannerVisibleDE, cumulativeUSD, limitUSD)
-		if blocked {
-			msg += costBlockedDE
-		}
-		return CostBannerSentinel + "\n" + msg
-	}
-	msg := fmt.Sprintf(
+	msg := fmt.Sprintf(l.Pick(
+		"%s — PR gesamt **$%.2f**, über dem Limit von **$%.2f**. Reviews und Antworten sind pausiert. "+
+			"Einen Admin bitten, `REVIEW_MAX_PR_COST_USD` zu erhöhen.",
 		"%s — PR total **$%.2f**, over the **$%.2f** limit. Reviews and answers are paused. "+
-			"Ask an admin to raise `REVIEW_MAX_PR_COST_USD`.",
-		costBannerVisiblePrefix, cumulativeUSD, limitUSD)
+			"Ask an admin to raise `REVIEW_MAX_PR_COST_USD`."),
+		l.Pick(costBannerVisibleDE, costBannerVisiblePrefix), cumulativeUSD, limitUSD)
 	if blocked {
-		msg += costBlockedEN
+		msg += l.Pick(costBlockedDE, costBlockedEN)
 	}
 	return CostBannerSentinel + "\n" + msg
 }

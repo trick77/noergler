@@ -199,21 +199,16 @@ func validatePreExisting(b PreExistingBug, idx diff.AnchorIndex, prAdded map[str
 	}
 	history := prAdded[b.File]
 	var shown []uint64
-	quoted := 0
-	for _, e := range b.Evidence {
-		if strings.TrimSpace(e) == "" {
-			continue
-		}
-		h, where := matchEvidence(e, fa)
+	// quotedLines leaves out the model's own notes, as in ValidateFindings.
+	quoted := quotedLines(b.Evidence, fa)
+	for _, q := range quoted {
+		h, where := q.hash, q.where
 		if where == onRemovedSide && fa.InContent(h) {
 			// The PR removed a line that reads the same, but this one is
 			// still in the file.
 			where = inContentOnly
 		}
 		switch {
-		case where == notFound && isAnnotation(e):
-			// The model's own note or an elision, as in ValidateFindings.
-			continue
 		case where == notFound:
 			return string(DropEvidenceNotFound), 0
 		case where == onRemovedSide:
@@ -224,13 +219,12 @@ func validatePreExisting(b PreExistingBug, idx diff.AnchorIndex, prAdded map[str
 		case where == onNewSide:
 			shown = append(shown, h)
 		}
-		quoted++
 	}
-	if quoted == 0 {
+	if len(quoted) == 0 {
 		return string(DropNoEvidence), 0
 	}
 	line := b.Line
-	if len(shown) > 0 && !nearAny(line, shown, fa.Shown) {
+	if _, near := nearestAnchor(line, shown, fa.Shown); len(shown) > 0 && !near {
 		if at := linesWithHash(shown[0], fa.Shown); len(at) == 1 {
 			line = at[0]
 		}

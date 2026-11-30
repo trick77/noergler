@@ -60,42 +60,11 @@ const maxSnapshotBuildFiles = 50
 
 // hitsMemo is each PR's last hits by the build files' blob ids: a push
 // that changes no build file reads no diff again. Bounded by prMemoMax.
-type hitsMemo struct {
-	mu sync.Mutex
-	m  map[store.PRKey]hitsEntry
-}
+type hitsMemo = boundedMemo[store.PRKey, hitsEntry]
 
 type hitsEntry struct {
 	sig  string
 	hits []snap.Hit
-}
-
-func (c *hitsMemo) get(k store.PRKey, sig string) ([]snap.Hit, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.m[k]
-	if !ok || e.sig != sig {
-		return nil, false
-	}
-	return e.hits, true
-}
-
-func (c *hitsMemo) put(k store.PRKey, sig string, hits []snap.Hit) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Starts over only for a PR it does not hold: updating one never grows
-	// the map, so it never costs the others theirs.
-	if _, held := c.m[k]; c.m == nil || (!held && len(c.m) >= prMemoMax) {
-		c.m = map[store.PRKey]hitsEntry{}
-	}
-	c.m[k] = hitsEntry{sig: sig, hits: hits}
-}
-
-// forget drops a closed PR, so the cap is a backstop, not the eviction.
-func (c *hitsMemo) forget(k store.PRKey) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.m, k)
 }
 
 // buildSig is the build files' identity for hitsMemo, "" when any lacks a
@@ -193,12 +162,8 @@ func (r *Reviewer) snapshotHits(ctx context.Context, pr webhook.PullRequest, key
 	}
 	sig := buildSig(build)
 	atHead := sig + "\x00" + head + "\x00" + cs.FromHash
-	if sig != "" {
-		for _, s := range []string{sig, atHead} {
-			if hits, ok := r.snapshotMemo.get(key, s); ok {
-				return hits, nil
-			}
-		}
+	if e, ok := r.snapshotMemo.get(key); ok && sig != "" && (e.sig == sig || e.sig == atHead) {
+		return e.hits, nil
 	}
 	files := &fileReader{r: r, key: key, head: head, base: cs.FromHash, cache: map[string]fileRead{}, versions: map[string]bool{}}
 	hits, err := r.readHits(ctx, key, files, build)
@@ -212,7 +177,7 @@ func (r *Reviewer) snapshotHits(ctx context.Context, pr webhook.PullRequest, key
 		sig = atHead
 	}
 	if sig != "" {
-		r.snapshotMemo.put(key, sig, hits)
+		r.snapshotMemo.put(key, hitsEntry{sig: sig, hits: hits})
 	}
 	return hits, nil
 }
@@ -690,7 +655,7 @@ func (r *Reviewer) HandleRetargeted(ctx context.Context, p *webhook.Payload) {
 	case r.checkSkipState(ctx, key, prTag) != SkipNone:
 		return
 	}
-	if kw := r.cfg.OptOutBranchKeyword; kw != "" && strings.Contains(strings.ToLower(pr.FromRef.Branch()), strings.ToLower(kw)) {
+	if r.optedOut(pr.FromRef.Branch()) {
 		return
 	}
 	r.log.InfoContext(ctx, fmt.Sprintf("%s: retargeted to %s, checking the snapshot task", prTag, pr.ToRef.Branch()))

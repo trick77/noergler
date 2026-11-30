@@ -25,8 +25,18 @@ func TestHandoffBannerCapsTheLinksAndCountsTheRest(t *testing.T) {
 		t.Errorf("banner =\n%s\nwant\n%s", got, want)
 	}
 	de := HandoffBanner(lang.DE, threads(6))
-	if !strings.HasSuffix(de, " und 1 weitere.") || !strings.Contains(de, "noch 6 offene noergler-Threads: ") {
-		t.Errorf("German banner = %s", de)
+	wantDE := HandoffBannerSentinel + "\n🔎 **Bereit für Reviewer** — noch 6 offene noergler-Threads: " +
+		"[`a.go:1`](https://bb/c1), [`a.go:2`](https://bb/c2), [`a.go:3`](https://bb/c3), " +
+		"[`a.go:4`](https://bb/c4), [`a.go:5`](https://bb/c5) und 1 weitere."
+	if de != wantDE {
+		t.Errorf("German banner =\n%s\nwant\n%s", de, wantDE)
+	}
+	// One thread: the singular, no tail.
+	if got, want := HandoffBanner(lang.EN, threads(1)), HandoffBannerSentinel+"\n🔎 **Ready for review** — 1 noergler thread still open: [`a.go:1`](https://bb/c1)."; got != want {
+		t.Errorf("single banner =\n%s\nwant\n%s", got, want)
+	}
+	if got, want := HandoffBanner(lang.DE, threads(1)), HandoffBannerSentinel+"\n🔎 **Bereit für Reviewer** — noch 1 offener noergler-Thread: [`a.go:1`](https://bb/c1)."; got != want {
+		t.Errorf("German single banner =\n%s\nwant\n%s", got, want)
 	}
 	// A path cannot break the markdown: a backtick widens the fence.
 	odd := HandoffBanner(lang.EN, []HandoffThread{{File: "a`b](x).go", Line: 3, URL: "u"}})

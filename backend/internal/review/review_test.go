@@ -930,8 +930,8 @@ func TestSortAndLimit(t *testing.T) {
 			{File: "s2.go", Severity: "suggestion", Comment: "s2"},
 			{File: "i2.go", Severity: "issue", Comment: "i2"},
 		}
-		got, truncated := sortAndLimit(in, 25)
-		if truncated {
+		got, cut := sortAndLimit(in, 25)
+		if cut != nil {
 			t.Error("must not truncate under the limit")
 		}
 		want := []string{"i1.go", "i2.go", "s1.go", "s2.go"}
@@ -942,14 +942,18 @@ func TestSortAndLimit(t *testing.T) {
 		}
 	})
 
-	t.Run("over the limit truncates and reports it", func(t *testing.T) {
+	t.Run("over the limit truncates and returns the sorted tail", func(t *testing.T) {
 		in := make([]inference.ReviewFinding, 5)
 		for i := range in {
-			in[i] = inference.ReviewFinding{Severity: "issue"}
+			in[i] = inference.ReviewFinding{Severity: "suggestion", Line: i}
 		}
-		got, truncated := sortAndLimit(in, 3)
-		if !truncated || len(got) != 3 {
-			t.Errorf("got %d findings, truncated=%v; want 3, true", len(got), truncated)
+		in[4].Severity = "issue"
+		got, cut := sortAndLimit(in, 3)
+		if len(got) != 3 || len(cut) != 2 {
+			t.Fatalf("got %d findings, %d cut; want 3, 2", len(got), len(cut))
+		}
+		if got[0].Line != 4 || cut[0].Line != 2 || cut[1].Line != 3 {
+			t.Errorf("kept first = %d, cut = %d, %d; want 4, then 2, 3", got[0].Line, cut[0].Line, cut[1].Line)
 		}
 	})
 

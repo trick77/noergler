@@ -170,29 +170,23 @@ func validateFixedOne(c FixedClaim, byID map[int64]PostedFinding, seen map[int64
 	}
 	// A moved line refuses the claim, but only once every line was looked
 	// up: an invented line reports as that, whatever order it came in.
-	quoted, changed, moved := 0, false, false
-	for _, e := range c.Evidence {
-		if strings.TrimSpace(e) == "" {
-			continue
-		}
-		h, where := matchEvidence(e, fa)
+	changed, moved := false, false
+	quoted := quotedLines(c.Evidence, fa)
+	for _, q := range quoted {
 		switch {
-		case where == notFound && isAnnotation(e):
-			continue
-		case where == notFound:
+		case q.where == notFound:
 			return PostedFinding{}, id, FixedEvidenceNotFound
-		case where == onRemovedSide:
+		case q.where == onRemovedSide:
 			// Shown lines match first, so it is not on this file's new side;
 			// added anywhere else, it moved.
-			moved = moved || added[h]
+			moved = moved || added[q.hash]
 			changed = true
-		case where == onNewSide && addedLine(h, fa.Shown):
-			moved = moved || removed[h]
+		case q.where == onNewSide && addedLine(q.hash, fa.Shown):
+			moved = moved || removed[q.hash]
 			changed = true
 		}
-		quoted++
 	}
-	if quoted == 0 {
+	if len(quoted) == 0 {
 		return PostedFinding{}, id, FixedNoEvidence
 	}
 	if moved {

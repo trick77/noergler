@@ -150,6 +150,16 @@ func TestCostLimitBanner(t *testing.T) {
 	if got := CostLimitBanner(lang.EN, 1.2345, 0.5, true); got != blocked {
 		t.Errorf("blocked banner\n got:  %q\n want: %q", got, blocked)
 	}
+
+	const wantDE = CostBannerSentinel + "\n⚠️ **Kostenlimit überschritten** — PR gesamt **$1.23**, über dem Limit von **$0.50**. " +
+		"Reviews und Antworten sind pausiert. Einen Admin bitten, `REVIEW_MAX_PR_COST_USD` zu erhöhen."
+	if got := CostLimitBanner(lang.DE, 1.2345, 0.5, false); got != wantDE {
+		t.Errorf("German completed-run banner\n got:  %q\n want: %q", got, wantDE)
+	}
+	blockedDE := wantDE + " Der neueste Commit wurde **nicht** geprüft."
+	if got := CostLimitBanner(lang.DE, 1.2345, 0.5, true); got != blockedDE {
+		t.Errorf("German blocked banner\n got:  %q\n want: %q", got, blockedDE)
+	}
 }
 
 // The banner a cost notice writes must be strippable by the cost stripper, or

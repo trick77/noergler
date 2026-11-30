@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -459,11 +459,7 @@ func (r *Reviewer) mergeConflict(ctx context.Context, j *conflictJob, overCap bo
 			paths[p] = true
 		}
 	}
-	sorted := make([]string, 0, len(paths))
-	for p := range paths {
-		sorted = append(sorted, p)
-	}
-	sort.Strings(sorted)
+	sorted := slices.Sorted(maps.Keys(paths))
 
 	j.files, j.content = map[string]gitrepo.Entry{}, map[string][]byte{}
 	both := 0
