@@ -536,10 +536,6 @@ func (r *Reviewer) fetchFindingFile(ctx context.Context, project, repo, commit, 
 	return content, path, err
 }
 
-// codeFence is a backtick fence longer than any backtick run in s, so model
-// text cannot close it early and post markdown as the bot's own.
-func codeFence(s string) string { return lang.Fence(s) }
-
 // fileLines splits a file into its lines; a final newline ends the last
 // line, it does not start a phantom one.
 func fileLines(content string) []string {

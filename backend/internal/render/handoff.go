@@ -41,25 +41,14 @@ func HandoffBanner(l lang.Lang, open []HandoffThread) string {
 	}
 	list := strings.Join(links, ", ")
 	more := n - len(links)
-	var msg string
-	if l == lang.EN {
-		threads := "threads"
-		if n == 1 {
-			threads = "thread"
-		}
-		msg = fmt.Sprintf("%s — %d noergler %s still open: %s", handoffVisibleEN, n, threads, list)
-		if more > 0 {
-			msg += fmt.Sprintf(" and %d more", more)
-		}
-	} else {
-		threads := "offene noergler-Threads"
-		if n == 1 {
-			threads = "offener noergler-Thread"
-		}
-		msg = fmt.Sprintf("%s — noch %d %s: %s", handoffVisibleDE, n, threads, list)
-		if more > 0 {
-			msg += fmt.Sprintf(" und %d weitere", more)
-		}
+	threads := l.Pick("offene noergler-Threads", "threads")
+	if n == 1 {
+		threads = l.Pick("offener noergler-Thread", "thread")
+	}
+	msg := fmt.Sprintf(l.Pick("%s — noch %d %s: %s", "%s — %d noergler %s still open: %s"),
+		l.Pick(handoffVisibleDE, handoffVisibleEN), n, threads, list)
+	if more > 0 {
+		msg += fmt.Sprintf(l.Pick(" und %d weitere", " and %d more"), more)
 	}
 	return HandoffBannerSentinel + "\n" + msg + "."
 }

@@ -106,8 +106,9 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 	// resident until the prompt is assembled, after which they are dropped:
 	// the plan handed to the inference stage carries counts, not content.
 	sem := make(chan struct{}, fileFetchConcurrency)
+	// No lock: slog is safe for concurrent use and each goroutine owns
+	// results[i].
 	var wg sync.WaitGroup
-	var mu sync.Mutex
 
 	for i, fd := range reviewable {
 		wg.Add(1)
@@ -120,9 +121,7 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 				if idx := strings.IndexByte(first, '\n'); idx >= 0 {
 					first = first[:idx]
 				}
-				mu.Lock()
 				r.log.WarnContext(ctx, "Could not extract path from diff chunk: "+lang.TruncateRunes(first, 200))
-				mu.Unlock()
 				return
 			}
 
@@ -138,14 +137,10 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 				case err == nil:
 					content, fetched = body, true
 				case errors.As(err, &tooLarge):
-					mu.Lock()
 					r.log.InfoContext(ctx, fmt.Sprintf("Skipping full content for %s (%s)", path, err))
 					results[i].skipped = path
-					mu.Unlock()
 				default:
-					mu.Lock()
 					r.log.WarnContext(ctx, fmt.Sprintf("Failed to fetch content for %s, using diff only", path))
-					mu.Unlock()
 				}
 			}
 
@@ -155,11 +150,9 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 			if fetched {
 				lines := strings.Count(content, "\n") + 1
 				if lines > r.cfg.MaxFileLines {
-					mu.Lock()
 					r.log.InfoContext(ctx, fmt.Sprintf("Skipping full content for %s (%d lines > limit %d)",
 						path, lines, r.cfg.MaxFileLines))
 					results[i].skipped = path
-					mu.Unlock()
 					content, fetched = "", false
 				}
 			}

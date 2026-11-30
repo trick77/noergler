@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"sync"
 
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/lang"
@@ -59,53 +58,14 @@ func offerPROf(pr webhook.PullRequest, key store.PRKey) offerPR {
 		sourceHead: pr.FromRef.LatestCommit, targetHead: pr.ToRef.LatestCommit, fork: conflictFromFork(pr, key)}
 }
 
-// prMemoMax bounds an in-memory per-PR memo (the offer check's, the
-// SNAPSHOT hits'): past it, the memo starts over (a check or a diff read is
-// repeated, nothing more). The process lives for weeks, PRs keep coming.
-const prMemoMax = 1000
-
 // offerCache is each PR's last check, by the heads it ran on: a review on
 // the same two heads fetches nothing again. Memory only; the open comment
 // is in the store.
-type offerCache struct {
-	mu sync.Mutex
-	m  map[store.PRKey]offerEntry
-}
+type offerCache = boundedMemo[store.PRKey, offerEntry]
 
 type offerEntry struct {
 	sourceHead, targetHead string
 	kind                   offerKind
-}
-
-func (c *offerCache) get(k store.PRKey, p offerPR) (offerKind, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.m[k]
-	if !ok || e.sourceHead != p.sourceHead || e.targetHead != p.targetHead {
-		return offerNone, false
-	}
-	return e.kind, true
-}
-
-func (c *offerCache) put(k store.PRKey, p offerPR, kind offerKind) {
-	if p.sourceHead == "" || p.targetHead == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Starts over only for a PR it does not hold: updating one never grows
-	// the map, so it never costs the others theirs.
-	if _, held := c.m[k]; c.m == nil || (!held && len(c.m) >= prMemoMax) {
-		c.m = map[store.PRKey]offerEntry{}
-	}
-	c.m[k] = offerEntry{sourceHead: p.sourceHead, targetHead: p.targetHead, kind: kind}
-}
-
-// forget drops a closed PR, so the cap is a backstop, not the eviction.
-func (c *offerCache) forget(k store.PRKey) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.m, k)
 }
 
 // conflictOffer checks the PR for a conflict noergler could resolve: the
@@ -118,8 +78,8 @@ func (r *Reviewer) conflictOffer(ctx context.Context, key store.PRKey, prTag str
 	if p.fork || p.source == "" || p.target == "" {
 		return offerNone
 	}
-	if kind, ok := r.offers.get(key, p); ok {
-		return kind
+	if e, ok := r.offers.get(key); ok && e.sourceHead == p.sourceHead && e.targetHead == p.targetHead {
+		return e.kind
 	}
 	ctx, cancel := context.WithTimeout(ctx, conflictStageTimeout)
 	defer cancel()
@@ -150,7 +110,9 @@ func (r *Reviewer) conflictOffer(ctx context.Context, key store.PRKey, prTag str
 			kind = offerModel
 		}
 	}
-	r.offers.put(key, p, kind)
+	if p.sourceHead != "" && p.targetHead != "" {
+		r.offers.put(key, offerEntry{sourceHead: p.sourceHead, targetHead: p.targetHead, kind: kind})
+	}
 	return kind
 }
 

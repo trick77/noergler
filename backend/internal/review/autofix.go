@@ -267,12 +267,11 @@ func (r *Reviewer) postFix(ctx context.Context, t *fixTarget) (posted bool) {
 		r.log.WarnContext(ctx, fmt.Sprintf("%s: fix request on %s (%s) not recorded: its PR has no row", t.prTag, t.where, outcome))
 	}
 	posted = r.postFixAnswer(ctx, t, sha, body)
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: fix requested on %s: %s%s", t.prTag, t.where, outcome, func() string {
-		if sha == "" {
-			return ""
-		}
-		return " " + sha
-	}()))
+	suffix := ""
+	if sha != "" {
+		suffix = " " + sha
+	}
+	r.log.InfoContext(ctx, fmt.Sprintf("%s: fix requested on %s: %s%s", t.prTag, t.where, outcome, suffix))
 	return posted
 }
 
@@ -375,11 +374,11 @@ func (r *Reviewer) postFixAnswer(ctx context.Context, t *fixTarget, sha, body st
 	body = t.prefix + lang.TruncateRunes(body, replyPostRunes)
 	posted, err := r.bitbucket.ReplyToComment(ctx, t.project, t.repo, t.prID, t.replyTo, body)
 	if err != nil {
+		msg := fmt.Sprintf("%s: answer to a fix request on %s failed to post: %v", t.prTag, t.where, err)
 		if sha != "" {
-			r.log.ErrorContext(ctx, fmt.Sprintf("%s: fix on %s committed as %s, but its confirmation failed to post: %v", t.prTag, t.where, sha, err))
-			return false
+			msg = fmt.Sprintf("%s: fix on %s committed as %s, but its confirmation failed to post: %v", t.prTag, t.where, sha, err)
 		}
-		r.log.ErrorContext(ctx, fmt.Sprintf("%s: answer to a fix request on %s failed to post: %v", t.prTag, t.where, err))
+		r.log.ErrorContext(ctx, msg)
 		return false
 	}
 	if t.findingID != 0 {

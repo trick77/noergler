@@ -627,7 +627,8 @@ func TestFindingReplyRespectsIgnoreAuthors(t *testing.T) {
 	}
 }
 
-func TestCodeFenceOutlastsTheLine(t *testing.T) {
+// A dispute's proposed rule is fenced with lang.Fence (disputes.go).
+func TestFenceOutlastsTheLine(t *testing.T) {
 	cases := map[string]string{
 		"- plain":                          "```",
 		"- uses `%w`":                      "```",
@@ -635,8 +636,8 @@ func TestCodeFenceOutlastsTheLine(t *testing.T) {
 		"- x ```` y":                       "`````",
 	}
 	for line, want := range cases {
-		if got := codeFence(line); got != want {
-			t.Errorf("codeFence(%q) = %q, want %q", line, got, want)
+		if got := lang.Fence(line); got != want {
+			t.Errorf("lang.Fence(%q) = %q, want %q", line, got, want)
 		}
 	}
 }

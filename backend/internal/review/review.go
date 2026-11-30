@@ -124,8 +124,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	}
 
 	// 5. Opt-out keyword in the branch name.
-	if keyword := r.cfg.OptOutBranchKeyword; keyword != "" &&
-		strings.Contains(strings.ToLower(pr.FromRef.Branch()), strings.ToLower(keyword)) {
+	if keyword := r.cfg.OptOutBranchKeyword; r.optedOut(pr.FromRef.Branch()) {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: branch %q contains opt-out keyword %q, skipping review",
 			prTag, pr.FromRef.Branch(), keyword))
 		// The pointer advances here: an opt-out branch is a stable state of
@@ -143,19 +142,25 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	md := r.fetchRepoInstructions(ctx, project, repo, pr.FromRef.LatestCommit, pr.ToRef.Branch())
 	repoInstructions := md.text
 
+	// tooLarge ends the run on an AGENTS.md of n tokens (guards 6a and 7):
+	// logged as given, the notice posted, the prior commit kept.
+	tooLarge := func(n int, logLine string) (*reviewPlan, context.Context, bool) {
+		r.log.InfoContext(ctx, logLine)
+		prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
+		r.postOrUpdateSummary(ctx, project, repo, pr.ID, prReviewID,
+			render.AgentsMDTooLargeSummary(l, md.name, n, r.cfg.AgentsMDMaxTokens, r.cfg.AgentsMDCustomLink))
+		return nil, ctx, r.abort(ctx, key, kind, SkipAgentsMDTooLarge, prTag, httpCounter)
+	}
+
 	// 6a. AGENTS.md over the file cap: it exists and is far over any token
 	// limit (the cap is 1 MiB, the limit thousands of tokens), so guard 7's
 	// notice, its size estimated at four bytes a token (the notice says ~).
 	// Without a token limit it is merely unreadable: 6b.
 	if repoInstructions == "" && md.oversize > 0 && r.cfg.AgentsMDMaxTokens > 0 {
 		n := md.oversize / 4
-		r.log.InfoContext(ctx, fmt.Sprintf(
+		return tooLarge(n, fmt.Sprintf(
 			"%s: %s over the file cap (%d bytes, ~%d tokens > %d), skipping review",
 			prTag, md.name, md.oversize, n, r.cfg.AgentsMDMaxTokens))
-		prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
-		r.postOrUpdateSummary(ctx, project, repo, pr.ID, prReviewID,
-			render.AgentsMDTooLargeSummary(l, md.name, n, r.cfg.AgentsMDMaxTokens, r.cfg.AgentsMDCustomLink))
-		return nil, ctx, r.abort(ctx, key, kind, SkipAgentsMDTooLarge, prTag, httpCounter)
 	}
 
 	// 6b. AGENTS.md required and unreadable on every branch: a fault, like a
@@ -187,13 +192,9 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// 7. AGENTS.md over the hard token limit.
 	if repoInstructions != "" && r.cfg.AgentsMDMaxTokens > 0 {
 		if n := r.tokens.Count(repoInstructions); n > r.cfg.AgentsMDMaxTokens {
-			r.log.InfoContext(ctx, fmt.Sprintf(
+			return tooLarge(n, fmt.Sprintf(
 				"%s: %s too large (%d > %d tokens), skipping review (set REVIEW_AGENTS_MD_MAX_TOKENS=0 to disable the hard limit)",
 				prTag, md.name, n, r.cfg.AgentsMDMaxTokens))
-			prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
-			r.postOrUpdateSummary(ctx, project, repo, pr.ID, prReviewID,
-				render.AgentsMDTooLargeSummary(l, md.name, n, r.cfg.AgentsMDMaxTokens, r.cfg.AgentsMDCustomLink))
-			return nil, ctx, r.abort(ctx, key, kind, SkipAgentsMDTooLarge, prTag, httpCounter)
 		}
 	}
 
@@ -654,16 +655,14 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	}
 	r.logBlockingNotPosted(ctx, prTag, repeats, "a repeat of an earlier finding")
 	// 21. Sort by severity and cap.
-	findings, truncated := sortAndLimit(deduped, r.cfg.MaxComments)
-	if truncated {
-		// Sorting with no cap gives the same order, so the tail is the cut.
-		all, _ := sortAndLimit(deduped, len(deduped))
-		for _, f := range all[len(findings):] {
+	findings, cut := sortAndLimit(deduped, r.cfg.MaxComments)
+	if len(cut) > 0 {
+		for _, f := range cut {
 			plan.detail.Decisions = append(plan.detail.Decisions, decision(f, "cut", ""))
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: finding on %s:%d (%s) over the %d-comment cap, not posted",
 				prTag, f.File, f.Line, f.Severity, r.cfg.MaxComments))
 		}
-		r.logBlockingNotPosted(ctx, prTag, all[len(findings):], "over the comment cap")
+		r.logBlockingNotPosted(ctx, prTag, cut, "over the comment cap")
 	}
 	// The verdict follows the PR summary's findings, both halves, once. The
 	// new ones uncapped: a finding over the comment cap is still a finding
@@ -1330,21 +1329,27 @@ type dedupeKey struct {
 
 func keyOf(f inference.ReviewFinding) dedupeKey { return dedupeKey{f.File, f.Line, f.Severity} }
 
-// sortAndLimit orders findings by severity and caps them.
+// optedOut reports whether branch carries the opt-out keyword, any case.
+func (r *Reviewer) optedOut(branch string) bool {
+	kw := r.cfg.OptOutBranchKeyword
+	return kw != "" && strings.Contains(strings.ToLower(branch), strings.ToLower(kw))
+}
+
+// sortAndLimit orders findings by severity and caps them; cut is the sorted
+// tail past the cap, nil when nothing was cut.
 //
 // SortStableFunc, not SortFunc: findings of equal severity must keep the
 // model's order or the numbered Issues list shuffles between runs of the
 // same review (TestSortAndLimit).
-func sortAndLimit(findings []inference.ReviewFinding, maxComments int) ([]inference.ReviewFinding, bool) {
+func sortAndLimit(findings []inference.ReviewFinding, maxComments int) (kept, cut []inference.ReviewFinding) {
 	sorted := slices.Clone(findings)
 	// A blocking task first within its severity: the cap must not cut it
 	// for a plain finding (blocking.go).
 	slices.SortStableFunc(sorted, inference.CompareFindings)
-	truncated := len(sorted) > maxComments
-	if truncated {
-		sorted = sorted[:maxComments]
+	if len(sorted) > maxComments {
+		return sorted[:maxComments], sorted[maxComments:]
 	}
-	return sorted, truncated
+	return sorted, nil
 }
 
 // postedTasks counts the findings that reached the PR as a Bitbucket task.
