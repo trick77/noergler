@@ -31,7 +31,7 @@ function Code({ children }: { children?: React.ReactNode }) {
   );
 }
 
-// The twelve pre-flight exits, as review.SkipReason codes, in the order
+// The thirteen pre-flight exits, as review.SkipReason codes, in the order
 // prepare reaches them. The label is the reason catalog's; the why is
 // faq.skipWhy.
 const SKIPS = [
@@ -42,6 +42,7 @@ const SKIPS = [
   "branch_opt_out",
   "pr_ignored",
   "pr_stopped",
+  "pr_rate_limited",
   "pr_cost_cap",
   "no_reviewable_files",
   "empty_diff",
@@ -143,6 +144,10 @@ export function FaqPage() {
 
         <Q q={t("faq.stoppedQ")}>
           <p>{t("faq.stoppedA")}</p>
+        </Q>
+
+        <Q q={t("faq.rateLimitedQ")}>
+          <p>{t("faq.rateLimitedA")}</p>
         </Q>
 
         <Q q={t("faq.filesQ")}>

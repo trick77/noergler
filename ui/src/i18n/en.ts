@@ -48,6 +48,7 @@ export const en = {
     timed_out: "Timed out",
     unparseable: "Unparseable",
     too_large: "Model limit exceeded",
+    rate_limited: "Model busy",
     error: "Error",
   },
   // The pill word per review.SkipReason. Short: the long label beside a pill
@@ -56,6 +57,7 @@ export const en = {
     not_auto_review_author: "Not opted in",
     ignored_author: "Ignored",
     pr_ignored: "PR ignored",
+    pr_rate_limited: "Ignored (too large)",
     pr_stopped: "Stopped",
     branch_opt_out: "Opted out",
     agents_md_missing: "No AGENTS.md",
@@ -73,6 +75,7 @@ export const en = {
     not_auto_review_author: "Author not in auto-review authors",
     ignored_author: "Ignored author",
     pr_ignored: "PR ignored (summary comment removed)",
+    pr_rate_limited: "PR ignored: too large for the AI model",
     pr_stopped: "Reviews stopped by command",
     branch_opt_out: "Branch opt-out keyword",
     agents_md_missing: "AGENTS.md missing",
@@ -679,6 +682,8 @@ export const en = {
         "Somebody deleted the summary comment. Only an @mention brings noergler back to this PR.",
       pr_stopped:
         "Somebody told noergler to stop reviewing this PR. Questions are still answered; a mention with review or resume brings the reviews back.",
+      pr_rate_limited:
+        "Its prompt was too large for the AI model twice; noergler ignores the PR for good. If possible, split it into smaller PRs.",
       pr_cost_cap: "Nothing more runs on this PR, mentions included.",
       no_reviewable_files:
         "Only lockfiles, vendored code, generated output or binaries changed.",
@@ -718,6 +723,9 @@ export const en = {
     stoppedQ: "Why did reviews stop halfway through my PR?",
     stoppedA:
       "The PR hit its cost cap; the running total is on the summary comment. Reviews, replies and answers all count toward it.",
+    rateLimitedQ: "Why does noergler ignore my PR for good?",
+    rateLimitedA:
+      "When a PR's prompt is too large for the AI model twice (token limit exceeded), noergler ignores the PR: no more reviews, not even after new pushes, and no answers to questions on it. If possible, split the change into smaller PRs; a new PR is reviewed as usual. Very large upgrades, such as a framework version bump touching hundreds of files, can hit this.",
     filesQ: "Which files get reviewed?",
     filesA1:
       "Source files that changed in the PR. Lockfiles, vendored directories, generated output and binaries are skipped.",
