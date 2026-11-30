@@ -263,7 +263,7 @@ func (t *Team) Owns(projectKey, repoSlug string) bool {
 // by a whole-project claim. A deliberate per-repo claim wins over exclude_repos globs.
 func (t *Team) ClaimsRepoExplicitly(projectKey, repoSlug string) bool {
 	for _, p := range t.Projects {
-		if p.Key == projectKey && p.Repos != nil && p.Owns(projectKey, repoSlug) {
+		if p.Repos != nil && p.Owns(projectKey, repoSlug) {
 			return true
 		}
 	}
@@ -298,21 +298,20 @@ func (t *Team) ExcludedBranch(fromBranch, toBranch string) string {
 }
 
 func matchesBranch(patterns []string, branch string) bool {
-	branch = strings.ToLower(branch)
-	for _, p := range patterns {
-		if FnMatch(strings.TrimPrefix(strings.ToLower(p), "refs/heads/"), branch) {
-			return true
-		}
-	}
-	return false
+	return matchesTrimmed(patterns, branch, "refs/heads/")
 }
 
 // MatchesAny reports whether any glob matches the name, both lower-cased,
 // with FnMatch: `*` crosses `/`, so a pattern needs no path segments.
 func MatchesAny(patterns []string, name string) bool {
+	return matchesTrimmed(patterns, name, "")
+}
+
+// matchesTrimmed is MatchesAny with prefix cut off each lower-cased pattern.
+func matchesTrimmed(patterns []string, name, prefix string) bool {
 	name = strings.ToLower(name)
 	for _, p := range patterns {
-		if FnMatch(strings.ToLower(p), name) {
+		if FnMatch(strings.TrimPrefix(strings.ToLower(p), prefix), name) {
 			return true
 		}
 	}

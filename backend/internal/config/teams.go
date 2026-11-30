@@ -78,20 +78,11 @@ func mappingGet(m *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// rawSlug is the block's slug as written, or "" when absent or not a scalar.
-func rawSlug(block *yaml.Node) string {
-	n := mappingGet(block, "slug")
-	if n == nil || n.Kind != yaml.ScalarNode {
-		return ""
-	}
-	return n.Value
-}
-
-// rawName is the block's display name as written, or "" when absent or not a
-// scalar. Read off the raw block so a team that fails validation keeps its
-// name: the dashboard lists disabled teams too.
-func rawName(block *yaml.Node) string {
-	n := mappingGet(block, "name")
+// rawScalar is the block's value under key as written, or "" when absent or
+// not a scalar. The display name is read this way so a team that fails
+// validation keeps its name: the dashboard lists disabled teams too.
+func rawScalar(block *yaml.Node, key string) string {
+	n := mappingGet(block, key)
 	if n == nil || n.Kind != yaml.ScalarNode {
 		return ""
 	}
@@ -112,7 +103,7 @@ func LoadTeams(path string, instance *App, lookup func(string) (string, bool)) (
 	}
 	counts := map[string]int{}
 	for _, b := range blocks {
-		if s := rawSlug(b); s != "" {
+		if s := rawScalar(b, "slug"); s != "" {
 			counts[s]++
 		}
 	}
@@ -132,11 +123,11 @@ func LoadTeams(path string, instance *App, lookup func(string) (string, bool)) (
 	names = map[string]string{}
 	var disabledOrder []string
 	for i, b := range blocks {
-		slug := rawSlug(b)
+		slug := rawScalar(b, "slug")
 		if slug == "" {
 			slug = fmt.Sprintf("teams[%d]", i)
 		}
-		if name := rawName(b); name != "" {
+		if name := rawScalar(b, "name"); name != "" {
 			names[slug] = name
 		}
 		team, err := ResolveTeam(b, instance, lookup)
