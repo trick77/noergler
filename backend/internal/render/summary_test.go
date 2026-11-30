@@ -791,3 +791,37 @@ func TestSummarySaysNestedLookupIncomplete(t *testing.T) {
 		t.Errorf("complete lookup, no line:\n%s", got)
 	}
 }
+
+// A strength is model prose: one line, hard-wrapped at the list width like
+// every other list item.
+func TestSummaryStrengthsAreWrapped(t *testing.T) {
+	in := base()
+	in.Summary.Strengths = []string{"Small\nchange " + strings.Repeat("with a long tail ", 12)}
+	got := renderStrengths(in)
+	lines := strings.Split(got, "\n")
+	if len(lines) < 3 || !strings.HasPrefix(lines[1], "- Small change with a long tail") ||
+		!strings.HasPrefix(lines[2], "  ") {
+		t.Fatalf("strength not flattened and wrapped:\n%s", got)
+	}
+	for _, l := range lines[1:] {
+		if len([]rune(l)) > ListWrapWidth {
+			t.Errorf("line over the list width: %q", l)
+		}
+	}
+}
+
+// A headline or the comment's first line carrying a newline stays one item
+// of the numbered list.
+func TestSummaryIssueHeadlineIsOneLine(t *testing.T) {
+	in := base()
+	in.Findings = []inference.ReviewFinding{
+		finding("issue", "c", ptrs("Null\nderef  here")),
+		finding("issue", "First \t line\nsecond", nil),
+	}
+	got := Summary(in)
+	for _, want := range []string{"\n1. Null deref here\n", "\n2. First line"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
