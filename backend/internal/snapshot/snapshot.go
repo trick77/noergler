@@ -82,10 +82,8 @@ type Hit struct {
 // whitespace and Seq, blanks between (the text has none). No line number:
 // a line the PR moves is the same hit.
 func (h Hit) Key() string {
-	return fmt.Sprintf("%s %s %d", h.Path, noSpace(h.Text), h.Seq)
+	return fmt.Sprintf("%s %s %d", h.Path, lang.NoSpace(h.Text), h.Seq)
 }
-
-var noSpace = lang.NoSpace
 
 // FilePart is a per-file diff response's part for path: only that part
 // counts, whatever else the response carries; a response with one part, or

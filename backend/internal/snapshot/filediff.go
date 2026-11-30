@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/trick77/noergler/internal/diff"
+	"github.com/trick77/noergler/internal/lang"
 )
 
 // Own is a build file's lines that name the project's own version, by
@@ -270,7 +271,7 @@ func (d *FileDiff) Hits(own Own) []Hit {
 	}
 	seq := map[string]int{}
 	for i := range hits {
-		t := noSpace(hits[i].Text)
+		t := lang.NoSpace(hits[i].Text)
 		seq[t]++
 		hits[i].Seq = seq[t]
 	}

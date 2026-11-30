@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/trick77/noergler/internal/lang"
 )
 
 // Ref names one line of a conflict by side and 1-based number: "T3" is
@@ -151,12 +153,12 @@ func Pick(c *Conflict, refs []Ref) []string {
 func Dropped(c *Conflict, refs []Ref) (target, source []string) {
 	out := map[string]int{}
 	for _, l := range Pick(c, refs) {
-		out[noSpace(l)]++
+		out[lang.NoSpace(l)]++
 	}
 	side := func(lines []string, isTarget bool) []string {
 		have := map[string]int{}
 		for _, l := range lines {
-			have[noSpace(l)]++
+			have[lang.NoSpace(l)]++
 		}
 		used := map[int]bool{}
 		for _, r := range refs {
@@ -166,7 +168,7 @@ func Dropped(c *Conflict, refs []Ref) (target, source []string) {
 		}
 		var dropped []string
 		for i, l := range lines {
-			t := noSpace(l)
+			t := lang.NoSpace(l)
 			if !used[i+1] && have[t] > out[t] {
 				dropped = append(dropped, TrimEOL(l))
 				have[t]--
@@ -301,12 +303,12 @@ func Choosable(c *Conflict) bool {
 	}
 	target := map[string]bool{}
 	for _, l := range c.Target {
-		if t := noSpace(l); t != "" {
+		if t := lang.NoSpace(l); t != "" {
 			target[t] = true
 		}
 	}
 	for _, l := range c.Source {
-		if target[noSpace(l)] {
+		if target[lang.NoSpace(l)] {
 			return false
 		}
 	}
