@@ -92,6 +92,9 @@ type InferenceClient interface {
 	// FitCeiling is the most a request may occupy; the note call checks
 	// the replayed conversation against it before spending anything.
 	FitCeiling() int
+	// TrustThreshold is trust.threshold: a rate-limited review counts
+	// toward ignoring the PR only with a prompt above it.
+	TrustThreshold() int
 	// Vision is the profile's image support: without it no screenshot is
 	// sent.
 	Vision() bool
@@ -134,6 +137,12 @@ type Store interface {
 	MarkIgnored(ctx context.Context, k store.PRKey) error
 	MarkStopped(ctx context.Context, k store.PRKey, by string) (int64, error)
 	Reactivate(ctx context.Context, k store.PRKey) error
+	// IncRateLimitFailures counts a rate-limited review above the trust
+	// threshold and returns the new count, ResetRateLimitFailures zeroes it
+	// after a successful review; MarkRateLimited ignores the PR for good.
+	IncRateLimitFailures(ctx context.Context, k store.PRKey) (int, error)
+	ResetRateLimitFailures(ctx context.Context, k store.PRKey) error
+	MarkRateLimited(ctx context.Context, k store.PRKey) error
 	MarkMerged(ctx context.Context, k store.PRKey) error
 	MarkDeclined(ctx context.Context, k store.PRKey) error
 	MarkDeleted(ctx context.Context, k store.PRKey) error

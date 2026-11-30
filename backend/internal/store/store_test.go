@@ -303,6 +303,76 @@ func TestPullRequest_SkipStateIgnoreReactivate(t *testing.T) {
 
 // A stopped PR keeps its summary and overview on resume; a stop never
 // downgrades a deleted summary, and a deleted summary upgrades a stop.
+func TestPullRequest_RateLimitIgnore(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if n, err := s.IncRateLimitFailures(ctx, key); err != nil || n != 0 {
+		t.Fatalf("no row: %d, %v", n, err)
+	}
+	id := upsert(t, s, key, "abc")
+	if err := s.SetSummaryComment(ctx, id, 42, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResetRateLimitFailures(ctx, key); err != nil {
+		t.Fatalf("reset at 0: %v", err)
+	}
+	if n, _ := s.IncRateLimitFailures(ctx, key); n != 1 {
+		t.Fatalf("first failure: %d", n)
+	}
+	// A successful review in between: only consecutive failures count.
+	if err := s.ResetRateLimitFailures(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	for want := 1; want <= 2; want++ {
+		if n, err := s.IncRateLimitFailures(ctx, key); err != nil || n != want {
+			t.Fatalf("failure %d after the reset: %d, %v", want, n, err)
+		}
+	}
+	if err := s.MarkRateLimited(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := s.GetSkipState(ctx, key)
+	if !st.RateLimitIgnored() || st.SummaryDeleted() || st.Stopped() || st.Summary == nil || st.Summary.ID != 42 {
+		t.Fatalf("rate-limited state = %+v", st)
+	}
+	first := *st.IgnoredAt
+	if err := s.MarkRateLimited(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing lifts it or turns it into another ignore.
+	if err := s.Reactivate(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.MarkStopped(ctx, key, "bob"); err != nil || got != 0 {
+		t.Errorf("stop on a rate-limited PR: %d, %v", got, err)
+	}
+	if err := s.MarkIgnored(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = s.GetSkipState(ctx, key)
+	if !st.RateLimitIgnored() || st.StoppedBy != "" || st.Summary == nil || !st.IgnoredAt.Equal(first) {
+		t.Errorf("state = %+v, want still rate_limited with its first stamp and summary", st)
+	}
+
+	// rate_limited is an attempt outcome of its own.
+	if _, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "payments", Kind: RunAuto, Outcome: "rate_limited"}); err != nil {
+		t.Errorf("rate_limited attempt: %v", err)
+	}
+
+	// A stopped PR becomes a rate-limited one.
+	other := PRKey{Project: key.Project, Repo: key.Repo, PRID: key.PRID + 1}
+	upsert(t, s, other, "def")
+	if got, _ := s.MarkStopped(ctx, other, "bob"); got == 0 {
+		t.Fatal("stop")
+	}
+	if err := s.MarkRateLimited(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.GetSkipState(ctx, other); !st.RateLimitIgnored() || st.StoppedBy != "" {
+		t.Errorf("state = %+v, want rate_limited", st)
+	}
+}
+
 func TestPullRequest_StopResume(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()

@@ -15,7 +15,7 @@ import (
 )
 
 var allSkipReasons = []SkipReason{
-	SkipNotAutoAuthor, SkipIgnoredAuthor, SkipIgnoredPR, SkipStoppedPR, SkipBranchOptOut,
+	SkipNotAutoAuthor, SkipIgnoredAuthor, SkipIgnoredPR, SkipStoppedPR, SkipRateLimitIgnored, SkipBranchOptOut,
 	SkipNoAgentsMD, SkipAgentsMDTooLarge, SkipCostCap, SkipNoReviewable,
 	SkipEmptyDiff, SkipHeadUnchanged, SkipDiffTooLarge, SkipRepoNotClaimed,
 }

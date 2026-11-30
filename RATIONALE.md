@@ -449,6 +449,20 @@ an incident or an eval run: read the reason before relaxing a rule.
   back. A stop keeps the summary (banner on top) and survives questions;
   only a review request resumes. A short command is code-decided so a PR
   at the cost cap can still be stopped.
+- Rate-limit ignore for good (user, 2026-11-30): a prompt that alone exceeds
+  the gateway's per-minute token limit cannot succeed on a retry, and each
+  failed call over 256k eats the limit every team shares. Two hits in a row,
+  not one: one can be load from other teams; a successful review resets the
+  count, so hits days apart with reviews between them never add up. The
+  store write comes before the banner, and a later push re-places a banner
+  a Bitbucket blip lost: the summary must never claim an ignore the store
+  does not hold, nor hide one it does. Only above `trust.threshold`: load from
+  other teams must never ignore a normal PR, and the banner's "too large"
+  stays true. No per-team prompt cap (rejected, user, 2026-11-30).
+  Deliberately no way back, not even after a quota raise: only SQL (user,
+  2026-11-30). User-facing wording says "ignored", never "blocked" or
+  "gesperrt" (user, 2026-11-30). A LiteLLM budget cap is a 429 too: it is
+  excluded by its "budget" marker and must never ignore a PR.
 - Author lists by name in `team_config`: they are Bitbucket user names any
   commenter on the team's PRs sees in Bitbucket anyway, and "who is
   auto-reviewed" is what a settings question asks (user, 2026-10-18). Counts

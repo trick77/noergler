@@ -121,3 +121,37 @@ func TestStoppedAndHandoffBannersKeepOneOrder(t *testing.T) {
 		t.Errorf("nothing to remove changed the body: %q", got)
 	}
 }
+
+// The rate-limit banner sits with the top banners: below cost and stale,
+// above stopped and handoff, whatever was written last. Placing it again
+// replaces it, never stacks it.
+func TestRateLimitBannerKeepsItsPlace(t *testing.T) {
+	cost := CostLimitBanner(lang.EN, 6, 5, false)
+	stale := StaleBanner("⚠️ x — findings below reflect an earlier commit.")
+	rl := RateLimitIgnoreBanner(lang.EN, "0123456789abcdef")
+	stopped := StoppedBanner(lang.EN, "bob", "noergler")
+	handoff := HandoffBanner(lang.EN, threads(1))
+	want := cost + "\n\n" + stale + "\n\n" + rl + "\n\n" + stopped + "\n\n" + handoff + "\n\nSummary."
+
+	for name, body := range map[string]string{
+		"rate limit last": PlaceRateLimitIgnoreBanner(cost+"\n\n"+stale+"\n\n"+stopped+"\n\n"+handoff+"\n\nSummary.", rl),
+		"stopped last":    PlaceStoppedBanner(cost+"\n\n"+stale+"\n\n"+rl+"\n\n"+handoff+"\n\nSummary.", stopped),
+		"handoff last":    PlaceHandoffBanner(cost+"\n\n"+stale+"\n\n"+rl+"\n\n"+stopped+"\n\nSummary.", handoff),
+		"all again":       PlaceHandoffBanner(PlaceStoppedBanner(PlaceRateLimitIgnoreBanner(want, rl), stopped), handoff),
+	} {
+		if body != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", name, body, want)
+		}
+	}
+	if got := PlaceRateLimitIgnoreBanner("Summary.", rl); got != rl+"\n\nSummary." {
+		t.Errorf("on a bare summary:\n%s", got)
+	}
+	if got := PlaceRateLimitIgnoreBanner(want, ""); got != cost+"\n\n"+stale+"\n\n"+stopped+"\n\n"+handoff+"\n\nSummary." {
+		t.Errorf("removal:\n%s", got)
+	}
+	// A newer commit replaces the old banner.
+	newer := RateLimitIgnoreBanner(lang.EN, "fedcba9876543210")
+	if got := PlaceRateLimitIgnoreBanner(rl+"\n\nSummary.", newer); got != newer+"\n\nSummary." {
+		t.Errorf("replaced:\n%s", got)
+	}
+}

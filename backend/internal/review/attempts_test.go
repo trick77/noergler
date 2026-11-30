@@ -34,6 +34,7 @@ func TestAttemptRecordedForEveryOutcome(t *testing.T) {
 		// has to be visible: an operator whose gateway is down would
 		// otherwise see an empty dashboard and no reason for it.
 		{"error", inference.OutcomeError, "error"},
+		{"rate limited", inference.OutcomeRateLimited, "rate_limited"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

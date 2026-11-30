@@ -292,6 +292,10 @@ const (
 	// IgnoreStopped: someone told noergler to stop reviewing the PR. Its
 	// summary is still there.
 	IgnoreStopped = "stopped"
+	// IgnoreRateLimited: a review whose prompt was above the trust
+	// threshold hit the rate limit twice. For good: nothing lifts it but
+	// SQL (user, 2026-11-30).
+	IgnoreRateLimited = "rate_limited"
 )
 
 // GetSkipState returns nil when the PR has no row yet (first review).
@@ -322,13 +326,46 @@ func (s *Store) GetSkipState(ctx context.Context, k PRKey) (*SkipState, error) {
 
 // MarkIgnored flags a PR whose summary comment a human deleted. Idempotent.
 // A stopped PR becomes a deleted summary's: its resume must then forget the
-// summary. ignored_at keeps its first stamp.
+// summary. ignored_at keeps its first stamp. A rate-limited PR stays one:
+// a deleted summary must not open a way back.
 func (s *Store) MarkIgnored(ctx context.Context, k PRKey) error {
 	return s.exec(ctx, `UPDATE pull_requests
 		SET ignored_at = COALESCE(ignored_at, now()), ignore_reason = 'summary_deleted', stopped_by = NULL,
 			updated_at = now()
 		WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3
-			AND (ignored_at IS NULL OR ignore_reason IS DISTINCT FROM 'summary_deleted')`, k)
+			AND (ignored_at IS NULL OR ignore_reason = 'stopped')`, k)
+}
+
+// IncRateLimitFailures counts one more rate-limited review of the PR whose
+// prompt was above the trust threshold and returns the new count; 0 when
+// the PR has no row.
+func (s *Store) IncRateLimitFailures(ctx context.Context, k PRKey) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `UPDATE pull_requests
+		SET rate_limit_failures = rate_limit_failures + 1, updated_at = now()
+		WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3
+		RETURNING rate_limit_failures`, k.Project, k.Repo, k.PRID).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// ResetRateLimitFailures zeroes the counter after a successful review, so
+// only consecutive failures count. Writes nothing when it is 0 already.
+func (s *Store) ResetRateLimitFailures(ctx context.Context, k PRKey) error {
+	return s.exec(ctx, `UPDATE pull_requests SET rate_limit_failures = 0, updated_at = now()
+		WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3 AND rate_limit_failures > 0`, k)
+}
+
+// MarkRateLimited ignores the PR for good: its prompt is too large for the
+// gateway's rate limit. Overrides any other ignore; the summary stays, it
+// carries the banner. Idempotent, ignored_at keeps its first stamp.
+func (s *Store) MarkRateLimited(ctx context.Context, k PRKey) error {
+	return s.exec(ctx, `UPDATE pull_requests
+		SET ignored_at = CASE WHEN ignore_reason = 'rate_limited' THEN ignored_at ELSE now() END,
+			ignore_reason = 'rate_limited', stopped_by = NULL, updated_at = now()
+		WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3`, k)
 }
 
 // MarkStopped flags a PR someone told noergler to stop reviewing. A PR
@@ -357,13 +394,15 @@ func (s *Store) MarkStopped(ctx context.Context, k PRKey, by string) (int64, err
 // forgets the old summary comment, so the next review posts a fresh one
 // instead of updating the deleted one; its prose goes with it and the next
 // overview starts over. A stopped PR keeps both: its summary is still there.
+// A rate-limited PR is never reactivated (user, 2026-11-30).
 func (s *Store) Reactivate(ctx context.Context, k PRKey) error {
 	return s.exec(ctx, `UPDATE pull_requests
 		SET summary_comment_id = CASE WHEN ignore_reason = 'stopped' THEN summary_comment_id END,
 			summary_comment_version = CASE WHEN ignore_reason = 'stopped' THEN summary_comment_version END,
 			last_summary = CASE WHEN ignore_reason = 'stopped' THEN last_summary END,
 			ignored_at = NULL, ignore_reason = NULL, stopped_by = NULL, updated_at = now()
-		WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3`, k)
+		WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3
+			AND ignore_reason IS DISTINCT FROM 'rate_limited'`, k)
 }
 
 // MarkMerged stamps merged_at once. The first merge also clears

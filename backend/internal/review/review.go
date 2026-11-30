@@ -105,6 +105,12 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// 4. Skip state. If the user removed our summary comment, or told
 	// noergler to stop, they want it to leave this PR alone.
 	if why := r.checkSkipState(ctx, key, prTag); why != SkipNone {
+		if why == SkipRateLimitIgnored {
+			// A banner a Bitbucket blip lost is put back by the next push.
+			if st := r.skipState(ctx, key); st != nil {
+				r.placeRateLimitBanner(ctx, r.languageFor(ctx, author), key, st.ID, pr.FromRef.LatestCommit)
+			}
+		}
 		return nil, ctx, r.abort(ctx, key, kind, why, prTag, httpCounter)
 	}
 
@@ -587,7 +593,8 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// 19b. OutcomeError is NOT one of them: a non-overflow API error is only
 	// logged. No upsert, no notice, no run row.
 	if result.Outcome != inference.OutcomeOK {
-		attemptID := r.handleNonOK(ctx, plan.lang, result, key, runKind(plan.mention), prTag, sourceCommit, upsert)
+		attemptID := r.handleNonOK(ctx, plan.lang, result, key, runKind(plan.mention), prTag, sourceCommit, upsert,
+			plan.promptTokens+plan.visual.tokens)
 		r.finishDetail(ctx, plan, attemptID, stageRecordSum)
 		return
 	}
@@ -716,6 +723,11 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	tasks := postedTasks(findings, postedIDs)
 	runID := r.recordRun(ctx, prReviewID, result, sourceCommit, plan, elapsed, postedCount-tasks, tasks)
 	plan.runID = runID
+	// A review that got through: only consecutive rate-limited reviews
+	// count toward ignoring the PR. Fail-open, logged.
+	if runID != 0 {
+		safeDBErr(ctx, r.log, "ResetRateLimitFailures", func() error { return r.store.ResetRateLimitFailures(ctx, key) })
+	}
 	r.recordFindings(ctx, prReviewID, runID, findings, postedIDs)
 	r.retireFixed(ctx, plan, fixed, runID)
 
@@ -831,7 +843,8 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 // checkSkipState reports why the review may not proceed, SkipNone when it
 // may.
 //
-// An ignored PR stops here: SkipStoppedPR when someone stopped it, else
+// An ignored PR stops here: SkipStoppedPR when someone stopped it,
+// SkipRateLimitIgnored when a large prompt hit the rate limit twice, else
 // SkipIgnoredPR. When a summary comment is tracked, a 404 on refetch means
 // the user deleted it, which is the backstop for repos not subscribed to
 // pr:comment:deleted. Any other status, or a network failure, falls THROUGH
@@ -846,6 +859,10 @@ func (r *Reviewer) checkSkipState(ctx context.Context, key store.PRKey, prTag st
 	if state.Stopped() {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: PR stopped by %s - skipping", prTag, state.StoppedBy))
 		return SkipStoppedPR
+	}
+	if state.RateLimitIgnored() {
+		r.log.InfoContext(ctx, prTag+": PR ignored (rate limit exceeded twice on a large prompt) - skipping")
+		return SkipRateLimitIgnored
 	}
 	if state.IgnoredAt != nil {
 		r.log.InfoContext(ctx, prTag+": PR ignored (summary comment removed) - skipping")
@@ -971,14 +988,22 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 // their notice and write no RUN row. OutcomeError posts NOTHING, writes no
 // run row and does not upsert: it is only logged (TestTerminalOutcomes).
 //
-// All four write a review_attempts row, which is a separate table precisely
+// rate_limited is handleRateLimited's: nothing posted, unless it ignores
+// the PR for good.
+//
+// All five write a review_attempts row, which is a separate table precisely
 // so those pins stay true: the dashboard needs to show a failure, and
 // review_runs must keep meaning "a review that produced a result".
 //
-// Returns the attempt id, for the run's detail record.
-func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inference.ReviewResult, key store.PRKey, kind store.RunKind, prTag, sourceCommit string, upsert store.PRUpsert) int64 {
+// promptTokens is what the call was sent, the fit check's count. Returns
+// the attempt id, for the run's detail record.
+func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inference.ReviewResult, key store.PRKey, kind store.RunKind, prTag, sourceCommit string, upsert store.PRUpsert, promptTokens int) int64 {
 	short := shortOrUnknown(sourceCommit, lang.EN) // logs stay English
 	project, repo, prID := key.Project, key.Repo, key.PRID
+
+	if result.Outcome == inference.OutcomeRateLimited {
+		return r.handleRateLimited(ctx, l, result, key, kind, prTag, sourceCommit, upsert, promptTokens)
+	}
 
 	if result.Outcome == inference.OutcomeError {
 		r.log.ErrorContext(ctx, fmt.Sprintf("Review of %s failed: %v", prTag, result.Err))
@@ -1019,6 +1044,72 @@ func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inferenc
 		CostNanoUSD: result.Cost.NanoUSD,
 		Call:        r.llmCall(result.Cost),
 	})
+}
+
+// rateLimitIgnoreAfter is how many rate-limited reviews with a prompt above
+// the trust threshold ignore a PR for good. Two: one can be load from other
+// teams (RATIONALE).
+const rateLimitIgnoreAfter = 2
+
+// handleRateLimited is handleNonOK for a rate-limited review: logged and
+// recorded, nothing posted, no run row. A prompt above the trust threshold
+// counts toward ignoring the PR; the failure that reaches
+// rateLimitIgnoreAfter ignores it for good and puts the banner on the
+// summary, or posts it as the summary when there is none yet. A prompt at
+// or below the threshold never counts: load from other teams must never
+// ignore a normal PR.
+func (r *Reviewer) handleRateLimited(ctx context.Context, l lang.Lang, result inference.ReviewResult, key store.PRKey, kind store.RunKind, prTag, sourceCommit string, upsert store.PRUpsert, promptTokens int) int64 {
+	short := shortOrUnknown(sourceCommit, lang.EN) // logs stay English
+	threshold := r.llm.TrustThreshold()
+	r.log.WarnContext(ctx, fmt.Sprintf("Review of %s rate limited (commit %s, %d prompt tokens, threshold %d): %v",
+		prTag, short, promptTokens, threshold, result.Err))
+	attemptID := r.recordAttempt(ctx, store.Attempt{
+		Key: key, TeamSlug: r.TeamSlug, Kind: kind,
+		Outcome:     result.Outcome.String(),
+		CostNanoUSD: result.Cost.NanoUSD,
+		Call:        r.llmCall(result.Cost),
+	})
+	if promptTokens <= threshold {
+		return attemptID
+	}
+
+	// The counter lives on the PR's row: a first review that fails has
+	// none yet. Written without moving the reviewed commit.
+	prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
+	n := safeDB(ctx, r.log, "IncRateLimitFailures", func() (int, error) {
+		return r.store.IncRateLimitFailures(ctx, key)
+	})
+	r.log.InfoContext(ctx, fmt.Sprintf("%s: rate-limited review above the trust threshold, %d of %d",
+		prTag, n, rateLimitIgnoreAfter))
+	if n < rateLimitIgnoreAfter {
+		return attemptID
+	}
+
+	// The store first: a banner announcing an ignore the store never
+	// recorded would be a lie the next push contradicts.
+	if err := r.store.MarkRateLimited(ctx, key); err != nil {
+		r.log.ErrorContext(ctx, fmt.Sprintf("%s: PR not ignored, rate-limit mark failed (nothing posted): %v", prTag, err))
+		return attemptID
+	}
+	r.log.InfoContext(ctx, prTag+": PR ignored: rate limit exceeded twice on a large prompt")
+	r.placeRateLimitBanner(ctx, l, key, prReviewID, sourceCommit)
+	return attemptID
+}
+
+// placeRateLimitBanner puts the rate-limit banner on the PR's summary, or
+// posts it as the summary when there is none. Idempotent: a summary that
+// carries it already is left as it is. Failures are only logged.
+func (r *Reviewer) placeRateLimitBanner(ctx context.Context, l lang.Lang, key store.PRKey, prReviewID int64, commit string) {
+	banner := render.RateLimitIgnoreBanner(l, commit)
+	r.bannerSummary(ctx, key.Project, key.Repo, key.PRID, prReviewID, render.WrapProse(banner),
+		func(live string) (string, bool) {
+			// Removing it changes the body only when it is there, sentinel
+			// or not.
+			if render.PlaceRateLimitIgnoreBanner(live, "") != live {
+				return "", false
+			}
+			return render.PlaceRateLimitIgnoreBanner(live, banner), true
+		}, "rate-limit notice")
 }
 
 // jiraUnavailableNote tells the model the PR names a ticket Jira did not

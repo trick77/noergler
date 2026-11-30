@@ -85,17 +85,24 @@ func PlaceHandoffBanner(body, banner string) string {
 }
 
 // PlaceStoppedBanner is PlaceHandoffBanner for the stopped banner: below the
-// cost and stale banners, for the same reason. An empty banner removes it.
-// One order, whichever was written last: cost and stale, stopped, handoff.
-// So the stopped banner peels only cost and stale, and the handoff banner
-// peels the stopped one too.
+// cost, stale and rate-limit banners, for the same reason. An empty banner
+// removes it. One order, whichever was written last: cost and stale,
+// rate-limit, stopped, handoff. So the stopped banner peels the top three,
+// and the handoff banner peels the stopped one too.
 func PlaceStoppedBanner(body, banner string) string {
 	return placeBelowTopBanners(body, banner, StripStoppedBanner, nil)
 }
 
+// PlaceRateLimitIgnoreBanner is PlaceStoppedBanner for the rate-limit
+// banner: it blocks, so it sits with the top banners, below cost and stale
+// and above stopped and handoff. An empty banner removes it.
+func PlaceRateLimitIgnoreBanner(body, banner string) string {
+	return placeBelowTopBanners(body, banner, StripRateLimitIgnoreBanner, nil)
+}
+
 // placeBelowTopBanners replaces the banner own strips with banner, below
-// the cost and stale banners and other (nil: none), which are peeled off
-// the top in order and put back above it.
+// the cost, stale and rate-limit banners and other (nil: none), which are
+// peeled off the top in order and put back above it.
 func placeBelowTopBanners(body, banner string, own, other func(string) string) string {
 	orig := body
 	var head []string
@@ -107,7 +114,7 @@ func placeBelowTopBanners(body, banner string, own, other func(string) string) s
 			continue
 		}
 		peeled := false
-		for _, strip := range []func(string) string{StripCostBanner, StripStaleBanner, other} {
+		for _, strip := range []func(string) string{StripCostBanner, StripStaleBanner, StripRateLimitIgnoreBanner, other} {
 			if strip == nil {
 				continue
 			}

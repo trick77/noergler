@@ -26,6 +26,7 @@ const (
 	SkipIgnoredAuthor    SkipReason = "ignored_author"
 	SkipIgnoredPR        SkipReason = "pr_ignored"
 	SkipStoppedPR        SkipReason = "pr_stopped"
+	SkipRateLimitIgnored SkipReason = "pr_rate_limited"
 	SkipBranchOptOut     SkipReason = "branch_opt_out"
 	SkipNoAgentsMD       SkipReason = "agents_md_missing"
 	SkipAgentsMDTooLarge SkipReason = "agents_md_too_large"
@@ -51,6 +52,8 @@ func (s SkipReason) Label() string {
 		return "PR ignored (summary comment removed)"
 	case SkipStoppedPR:
 		return "Reviews stopped by command"
+	case SkipRateLimitIgnored:
+		return "PR ignored: too large for the AI model"
 	case SkipBranchOptOut:
 		return "Branch opt-out keyword"
 	case SkipNoAgentsMD:

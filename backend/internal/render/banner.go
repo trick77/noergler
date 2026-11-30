@@ -161,6 +161,54 @@ func StripStoppedBanner(body string) string {
 	})
 }
 
+// RateLimitIgnoreBannerSentinel marks the banner of a PR ignored for good
+// after a large prompt hit the rate limit twice.
+const RateLimitIgnoreBannerSentinel = "<!-- noergler-ratelimit-banner -->"
+
+// The rate-limit banner's visible prefixes, the fallback when a renderer ate
+// the sentinel, and its second paragraph's.
+const (
+	rateLimitBannerVisibleEN     = "⛔ **PR ignored**"
+	rateLimitBannerVisibleDE     = "⛔ **PR wird ignoriert**"
+	rateLimitSuggestionVisibleEN = "**Suggestion:**"
+	rateLimitSuggestionVisibleDE = "**Vorschlag:**"
+)
+
+// RateLimitIgnoreBanner is the banner on the summary of a PR noergler
+// ignores for good: its prompt hit the rate limit twice. Two paragraphs, the
+// second the suggestion; StripRateLimitIgnoreBanner removes both. commit is
+// the last failed one, shown as its 7-character prefix.
+func RateLimitIgnoreBanner(l lang.Lang, commit string) string {
+	short := ShortSHA(commit, 7)
+	if short == "" {
+		short = l.Pick("unbekannt", "unknown")
+	}
+	return RateLimitIgnoreBannerSentinel + "\n" + l.Pick(
+		rateLimitBannerVisibleDE+": Dieser PR ist zu gross für das KI-Modell (Token-Limit zweimal überschritten, "+
+			"zuletzt Commit `"+short+"`). noergler reviewt ihn nicht mehr, auch nicht nach neuen Pushes, "+
+			"und beantwortet hier keine Fragen mehr.\n\n"+
+			rateLimitSuggestionVisibleDE+" Den Change wenn möglich in kleinere PRs aufteilen. Ein neuer PR wird wieder normal reviewt.",
+		rateLimitBannerVisibleEN+": This PR is too large for the AI model (token limit exceeded twice, "+
+			"last at commit `"+short+"`). noergler no longer reviews it, not even after new pushes, "+
+			"and no longer answers questions here.\n\n"+
+			rateLimitSuggestionVisibleEN+" If possible, split the change into smaller PRs. A new PR is reviewed as usual.")
+}
+
+// StripRateLimitIgnoreBanner removes a leading rate-limit banner block, its
+// suggestion paragraph included. Idempotent.
+func StripRateLimitIgnoreBanner(body string) string {
+	rest := stripBanner(body, RateLimitIgnoreBannerSentinel, func(line string) bool {
+		return strings.HasPrefix(line, rateLimitBannerVisibleEN) || strings.HasPrefix(line, rateLimitBannerVisibleDE)
+	})
+	if rest == body {
+		return body
+	}
+	// rest no longer starts with the sentinel: the visible prefix decides.
+	return stripBanner(rest, RateLimitIgnoreBannerSentinel, func(line string) bool {
+		return strings.HasPrefix(line, rateLimitSuggestionVisibleEN) || strings.HasPrefix(line, rateLimitSuggestionVisibleDE)
+	})
+}
+
 // The blocked sentence, in both languages: CostBannerSaysBlocked looks for it.
 const (
 	costBlockedEN = " The latest commit was **not** reviewed."
