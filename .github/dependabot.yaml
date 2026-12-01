@@ -10,6 +10,11 @@ updates:
       timezone: Europe/Zurich
     cooldown:
       default-days: 7
+      # kit and toolkit are ours and tag several times a week: with the
+      # cooldown a consumer trailed them by up to two weeks. No wait for them.
+      exclude:
+        - "github.com/trick77/ship/kit*"
+        - "github.com/trick77/toolkit*"
     open-pull-requests-limit: 5
     # `// indirect` too: by default Dependabot bumps only direct requirements,
     # and an indirect one stays at whatever floor a dependency set (a
@@ -21,6 +26,9 @@ updates:
       # catch-all (first matching group wins).
       kit:
         patterns: ["github.com/trick77/ship/kit", "github.com/trick77/ship/kit/*"]
+      # toolkit is v0.x too: its own PR, same reason.
+      toolkit:
+        patterns: ["github.com/trick77/toolkit", "github.com/trick77/toolkit/*"]
       gomod-non-major:
         patterns:
           - "*"
