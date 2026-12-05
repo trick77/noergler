@@ -101,10 +101,48 @@ func ValidateFindings(findings []ReviewFinding, idx diff.AnchorIndex) Validation
 			f.EndLine = nil
 		} else if rangeWhy != "" {
 			v.RangeDropped = append(v.RangeDropped, RangeDrop{File: f.File, Line: f.Line, EndLine: *orig.EndLine, Reason: rangeWhy})
+			// The suggestion was written for line..end_line; on line
+			// alone Apply would replace one line with it, even a
+			// one-line suggestion.
+			if *orig.EndLine > f.Line {
+				f.PlainFence = true
+			}
+		} else if f.EndLine != nil {
+			fa := idx[f.File]
+			f.RangeStartAdded, f.RangeEndAdded = fa.Shown[f.Line].Added, fa.Shown[*f.EndLine].Added
+			if *f.EndLine == f.Line && f.Suggestion != nil && repeatsNextLine(*f.Suggestion, fa.Shown, f.Line) {
+				f.PlainFence = true
+			}
 		}
 		v.Kept = append(v.Kept, f)
 	}
 	return v
+}
+
+// repeatsNextLine reports whether a multi-line suggestion with end_line ==
+// line quotes the line after line. The examples teach end_line == line, so
+// a model may keep it while its block in fact rewrites the next line too:
+// Apply replaces line alone and the next line ends up twice.
+func repeatsNextLine(suggestion string, shown map[int]diff.ShownLine, line int) bool {
+	next, ok := shown[line+1]
+	if !ok {
+		return false
+	}
+	var lines []string
+	for _, l := range strings.Split(suggestion, "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) < 2 {
+		return false
+	}
+	for _, l := range lines {
+		if diff.HashLine(l) == next.Hash {
+			return true
+		}
+	}
+	return false
 }
 
 // rangeReason says why line..end is no range a comment can span, "" when it

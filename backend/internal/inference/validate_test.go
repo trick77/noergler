@@ -708,6 +708,71 @@ func TestValidateFindings_EndLine(t *testing.T) {
 	}
 }
 
+// A cleared range past line leaves a suggestion written for lines Apply
+// would not replace: plain fence, even for a one-line suggestion. An
+// end_line before line spans nothing past line: no PlainFence.
+func TestValidateFindings_ClearedRangeMakesFencePlain(t *testing.T) {
+	cases := []struct {
+		name  string
+		in    ReviewFinding
+		plain bool
+	}{
+		{"past the hunk", withEnd(vf("src/labels.ts", 19, "return"), 21, "    return nil"), true},
+		{"over 40 lines", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 60, "    labels := nil"), true},
+		{"end before line", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 11, "    labels := nil"), false},
+		{"valid range", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    c()"), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := ValidateFindings([]ReviewFinding{c.in}, validateFixture())
+			if len(v.Kept) != 1 {
+				t.Fatalf("kept = %+v, dropped = %+v", v.Kept, v.Dropped)
+			}
+			if got := v.Kept[0].PlainFence; got != c.plain {
+				t.Errorf("PlainFence = %v, want %v", got, c.plain)
+			}
+		})
+	}
+}
+
+// A valid range keeps each end's line type for the anchor: line 11 is
+// context, 12 added.
+func TestValidateFindings_RangeKeepsItsEndsLineTypes(t *testing.T) {
+	v := ValidateFindings([]ReviewFinding{withEnd(vf("src/labels.ts", 11, "mu.Lock()"), 12, "")}, validateFixture())
+	if len(v.Kept) != 1 {
+		t.Fatalf("kept = %+v, dropped = %+v", v.Kept, v.Dropped)
+	}
+	if got := v.Kept[0]; got.RangeStartAdded || !got.RangeEndAdded {
+		t.Errorf("start added %v, end added %v; want false, true", got.RangeStartAdded, got.RangeEndAdded)
+	}
+}
+
+// end_line == line with a multi-line suggestion that repeats the next line:
+// Apply would replace line alone and leave the next line twice.
+func TestValidateFindings_OneLineRangeRepeatingTheNextLine(t *testing.T) {
+	cases := []struct {
+		name  string
+		sug   string
+		plain bool
+	}{
+		{"repeats the next line", "    a(ctx)\n    b()", true},
+		{"repeats it re-indented", "    a(ctx)\n  b()", true},
+		{"new lines only", "    a(ctx)\n    log()", false},
+		{"one line", "    b()", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := ValidateFindings([]ReviewFinding{withEnd(vf("src/labels.ts", 17, "a()"), 17, c.sug)}, validateFixture())
+			if len(v.Kept) != 1 {
+				t.Fatalf("kept = %+v, dropped = %+v", v.Kept, v.Dropped)
+			}
+			if got := v.Kept[0]; got.PlainFence != c.plain || got.EndLine == nil {
+				t.Errorf("PlainFence = %v, end_line %v; want %v and kept", got.PlainFence, got.EndLine, c.plain)
+			}
+		})
+	}
+}
+
 // A moved finding loses its range with its suggestion: both were read from
 // the cited line. No range drop is reported; the move is.
 func TestValidateFindings_MovedFindingDropsItsEndLine(t *testing.T) {

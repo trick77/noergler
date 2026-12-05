@@ -272,6 +272,20 @@ func TestQuestionOnACommitDiffKeepsThatCommit(t *testing.T) {
 	}
 }
 
+// A range thread's anchor.line is its last line: the flows take the
+// range's first, from multilineMarker.startLine, where the finding sits.
+func TestUsableAnchorTakesARangesStartLine(t *testing.T) {
+	c := anchored(78, "alice", "q", "a.go", 18)
+	c.Anchor.MultilineMarker = &bitbucket.MultilineMarker{StartLine: 12}
+	if a := usableAnchor(c, "src1"); a == nil || a.Line != 12 {
+		t.Errorf("anchor = %+v, want line 12", a)
+	}
+	c.Anchor.MultilineMarker.StartLine = 0
+	if a := usableAnchor(c, "src1"); a == nil || a.Line != 18 {
+		t.Errorf("anchor without a start = %+v, want line 18", a)
+	}
+}
+
 // An unread "applied already?" never commits: fails closed, says so.
 func TestApplyQAAnswerFailsClosedOnAnUnreadState(t *testing.T) {
 	h, p := answerHarness(t)

@@ -306,23 +306,38 @@ func rawPath(project, repo, path string) string {
 // and there is no way to tell which from the diff alone, so a 400 is retried
 // once as CONTEXT. Only a 400 retries; anything else fails on the first try.
 //
-// endLine > line anchors the range line..endLine (a multi-line comment);
-// 0, or anything not past line, anchors line alone.
-func (c *Client) PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error) {
-	return c.postAnchored(ctx, prPath(project, repo, prID)+"/comments", "comment", file, line, endLine, body)
+// rng with End > line anchors the range line..End (a multi-line comment);
+// the zero Range, or an End not past line, anchors line alone.
+func (c *Client) PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line int, rng Range, body string) (int, error) {
+	return c.postAnchored(ctx, prPath(project, repo, prID)+"/comments", "comment", file, line, rng, body)
 }
 
 // PostInlineTask is PostInlineComment as a task: the same anchor posted to
 // blocker-comments, the Bitbucket DC 7.6 reference's "Blocker file line
 // comment". It blocks the merge only where the repo's "incomplete tasks"
 // merge check is on.
-func (c *Client) PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error) {
-	return c.postAnchored(ctx, prPath(project, repo, prID)+"/blocker-comments", "task", file, line, endLine, body)
+func (c *Client) PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line int, rng Range, body string) (int, error) {
+	return c.postAnchored(ctx, prPath(project, repo, prID)+"/blocker-comments", "task", file, line, rng, body)
 }
 
-// ErrRangeRejected means Bitbucket refused a range anchor as ADDED and as
-// CONTEXT (400 both). It wraps the last error; the caller decides whether
-// to post on one line instead.
+// Range is the rest of a multi-line anchor: its last line, and whether
+// each end is an added line (else context). The zero value is one line.
+type Range struct {
+	End                  int
+	StartAdded, EndAdded bool
+}
+
+// lineType is Bitbucket's anchor line type for an end.
+func lineType(added bool) string {
+	if added {
+		return "ADDED"
+	}
+	return "CONTEXT"
+}
+
+// ErrRangeRejected means Bitbucket refused a range anchor with its ends'
+// own line types and as CONTEXT on both (400 each). It wraps the last
+// error; the caller decides whether to post on one line instead.
 var ErrRangeRejected = errors.New("range anchor rejected")
 
 // ErrRangeIgnored means a range comment was created (its id is returned) but
@@ -330,10 +345,10 @@ var ErrRangeRejected = errors.New("range anchor rejected")
 var ErrRangeIgnored = errors.New("range anchor ignored")
 
 // postAnchored posts body on one line of file at path, ADDED then CONTEXT
-// on a 400. what names it in the log. endLine > line posts a range instead.
-func (c *Client) postAnchored(ctx context.Context, path, what, file string, line, endLine int, body string) (int, error) {
-	if endLine > line {
-		return c.postRange(ctx, path, what, file, line, endLine, body)
+// on a 400. what names it in the log. rng.End > line posts a range instead.
+func (c *Client) postAnchored(ctx context.Context, path, what, file string, line int, rng Range, body string) (int, error) {
+	if rng.End > line {
+		return c.postRange(ctx, path, what, file, line, rng, body)
 	}
 	var lastErr error
 	for _, lineType := range [...]string{"ADDED", "CONTEXT"} {
@@ -365,24 +380,31 @@ func (c *Client) postAnchored(ctx context.Context, path, what, file string, line
 	return 0, lastErr
 }
 
-// postRange posts body on lines line..endLine. Bitbucket DC 10.2 wants both
+// postRange posts body on lines line..rng.End. Bitbucket DC 10.2 wants both
 // multilineMarker and multilineSpan (400 with the marker alone), and
-// anchor.line is the range's last line. ADDED then CONTEXT on a 400, as on
-// one line; both refused is ErrRangeRejected, never a silent single-line
-// post: the body may hold a fence written for the range.
-func (c *Client) postRange(ctx context.Context, path, what, file string, line, endLine int, body string) (int, error) {
+// anchor.line is the range's last line. Each end carries its own line type
+// (a range may start on context and end on an added line); a 400 retries
+// once as CONTEXT on both, unless that was the first try. Refused is
+// ErrRangeRejected, never a silent single-line post: the body may hold a
+// fence written for the range.
+func (c *Client) postRange(ctx context.Context, path, what, file string, line int, rng Range, body string) (int, error) {
+	endLine := rng.End
+	tries := [][2]string{{lineType(rng.StartAdded), lineType(rng.EndAdded)}}
+	if rng.StartAdded || rng.EndAdded {
+		tries = append(tries, [2]string{"CONTEXT", "CONTEXT"})
+	}
 	var lastErr error
-	for _, lineType := range [...]string{"ADDED", "CONTEXT"} {
+	for _, types := range tries {
 		payload := map[string]any{
 			"text": body,
 			"anchor": map[string]any{
 				"path":     file,
 				"line":     endLine,
 				"fileType": "TO",
-				"lineType": lineType,
+				"lineType": types[1],
 				"multilineMarker": map[string]any{
 					"startLine":     line,
-					"startLineType": lineType,
+					"startLineType": types[0],
 				},
 				"multilineSpan": map[string]any{
 					"dstSpanStart": line,
@@ -485,6 +507,23 @@ type CommentAnchor struct {
 	// older server: read as EFFECTIVE.
 	DiffType string `json:"diffType"`
 	ToHash   string `json:"toHash"`
+	// MultilineMarker is set on a range comment: Line is then the range's
+	// last line, StartLine its first.
+	MultilineMarker *MultilineMarker `json:"multilineMarker"`
+}
+
+// MultilineMarker is a range comment's first line.
+type MultilineMarker struct {
+	StartLine int `json:"startLine"`
+}
+
+// StartLine is the anchor's first line: the range's start on a range
+// comment, else Line.
+func (a CommentAnchor) StartLine() int {
+	if a.MultilineMarker != nil && a.MultilineMarker.StartLine > 0 {
+		return a.MultilineMarker.StartLine
+	}
+	return a.Line
 }
 
 // FetchPRComment reads one comment, for its current text and version.
@@ -514,7 +553,7 @@ func (c *Client) UpdatePRComment(ctx context.Context, project, repo string, prID
 	if err != nil {
 		return 0, err
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Updated summary comment %d on PR %d", commentID, prID))
+	c.log.InfoContext(ctx, fmt.Sprintf("Updated comment %d on PR %d", commentID, prID))
 	return updated.Version, nil
 }
 

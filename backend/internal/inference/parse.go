@@ -178,6 +178,17 @@ type ReviewFinding struct {
 	// one line. Missing, null or unparsable reads as nil, never a drop;
 	// ValidateFindings clears a range the diff does not bear out.
 	EndLine *int
+	// RangeStartAdded and RangeEndAdded say whether Line and EndLine are
+	// added lines (else context), kept by ValidateFindings with a valid
+	// range: each end of a range anchor carries its own line type.
+	RangeStartAdded bool `json:"-"`
+	RangeEndAdded   bool `json:"-"`
+
+	// PlainFence forbids the suggestion fence: the suggestion was written
+	// for a range the comment does not span (cleared, refused or ignored),
+	// so Apply would replace other lines than it was written for. Set by
+	// validation and the post, never parsed.
+	PlainFence bool `json:"-"`
 
 	// Evidence is the diff lines the finding rests on, copied verbatim.
 	// Nil when absent; ValidateFindings drops such a finding, the parser

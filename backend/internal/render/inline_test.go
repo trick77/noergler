@@ -86,6 +86,24 @@ func TestSuggestionFenceMultiLineWithRange(t *testing.T) {
 	}
 }
 
+// PlainFence wins over a range and over a one-line body: the range the
+// suggestion was written for is lost.
+func TestSuggestionPlainFenceOverrides(t *testing.T) {
+	one, many := "foo := bar()", "if x {\n\treturn y\n}"
+	end := 12
+	for name, f := range map[string]inference.ReviewFinding{
+		"single line":          {Severity: "issue", Line: 10, Comment: "c", Suggestion: &one, PlainFence: true},
+		"single line, range":   {Severity: "issue", Line: 10, EndLine: &end, Comment: "c", Suggestion: &one, PlainFence: true},
+		"multi-line, range":    {Severity: "issue", Line: 10, EndLine: &end, Comment: "c", Suggestion: &many, PlainFence: true},
+		"multi-line, no range": {Severity: "issue", Line: 10, Comment: "c", Suggestion: &many, PlainFence: true},
+	} {
+		got := InlineComment(f, lang.EN)
+		if strings.Contains(got, "```suggestion") || !strings.Contains(got, "```\n"+*f.Suggestion+"\n```") {
+			t.Errorf("%s: want a plain fence, got %q", name, got)
+		}
+	}
+}
+
 func TestSuggestionFenceMultiLineWithoutRangeIsPlain(t *testing.T) {
 	many := "if x {\n\treturn y\n}"
 	got := InlineComment(inference.ReviewFinding{Severity: "issue", Line: 10, Comment: "c", Suggestion: &many}, lang.EN)

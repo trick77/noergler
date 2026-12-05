@@ -80,7 +80,9 @@ func usableAnchor(c *bitbucket.Comment, head string) *store.BotReplyAnchor {
 	if commit == "" {
 		return nil
 	}
-	return &store.BotReplyAnchor{Path: a.Path, Line: a.Line, Commit: commit}
+	// A range thread's anchor line is its last line; its first is where
+	// the finding sits, so the flows centre there like the stored finding.
+	return &store.BotReplyAnchor{Path: a.Path, Line: a.StartLine(), Commit: commit}
 }
 
 // questionAnchor is the code line a Q&A's question sits on, kept with the

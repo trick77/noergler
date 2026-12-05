@@ -263,7 +263,10 @@ func main() {
 		// same id, and the second would overwrite the first, so a GET
 		// would answer with the wrong comment. The posts are interleaved,
 		// so this is reachable.
-		var c struct{ Text string }
+		var c struct {
+			Text   string
+			Anchor json.RawMessage `json:"anchor"`
+		}
 		_ = json.Unmarshal(body, &c)
 		postedMu.Lock()
 		commentID++
@@ -275,7 +278,13 @@ func main() {
 		postedMu.Unlock()
 		log.Printf("comment posted id=%d", id)
 		w.WriteHeader(http.StatusCreated)
-		writeJSON(w, r, map[string]any{"id": id, "version": 0})
+		// The anchor is echoed as received, as Bitbucket does: a range post
+		// finds its multilineMarker and takes the success path.
+		created := map[string]any{"id": id, "version": 0}
+		if len(c.Anchor) > 0 {
+			created["anchor"] = c.Anchor
+		}
+		writeJSON(w, r, created)
 	}
 	mux.HandleFunc("POST /rest/api/1.0/projects/{project}/repos/{repo}/pull-requests/{id}/comments", postComment)
 	mux.HandleFunc("POST /rest/api/1.0/projects/{project}/repos/{repo}/pull-requests/{id}/blocker-comments", postComment)
