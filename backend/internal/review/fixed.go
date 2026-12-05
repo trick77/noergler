@@ -81,7 +81,10 @@ func blockingOf(f store.Finding) inference.BlockingOutcome {
 // out and comes back in applied, AppliedAt set, as a fixed claim leaves
 // existing. Bitbucket decides, so on any review, full ones included. Not
 // stamped here (prepare has no run id yet): retireFixed stamps it, the
-// handoff never does.
+// handoff never does. A review never reads a stamped-closed row, so a
+// suggestion applied after its thread was resolved and stamped stays
+// closed (accepted); the handoff, which reads them, unstamps such a row so
+// the next review retires it as applied.
 func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag string, findings []store.Finding, limit int, handoff bool) (out, applied []store.Finding, posted int) {
 	out = slices.Clone(findings)
 	now := time.Now()
@@ -104,7 +107,7 @@ func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag stri
 			return inference.SeverityRank(out[a].Severity) - inference.SeverityRank(out[b].Severity)
 		})
 	}
-	unread, unreadable, resolved, deleted, reopened := 0, 0, 0, 0, 0
+	unread, unreadable, resolved, deleted, reopened, unstamped := 0, 0, 0, 0, 0, 0
 	var lastErr error
 	for n, i := range toRead {
 		if (limit > 0 && n >= limit) || ctx.Err() != nil {
@@ -119,6 +122,19 @@ func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag stri
 			deleted++
 		case err == nil && c.SuggestionApplied():
 			f.AppliedAt = &now
+			if f.ClosedAt != nil {
+				// Stamped closed (read by the handoff only): unstamped, so
+				// the next review reads it and retires it as applied. Covers
+				// a reopened thread too.
+				safeDBErr(ctx, r.log, "MarkFindingOpen", func() error { return r.store.MarkFindingOpen(ctx, f.ID) })
+				unstamped++
+			}
+			f.ClosedAt = nil
+			if c.ThreadResolved || taskDone(c) {
+				// In memory only, never stamped: its thread or task is
+				// settled on the PR already, so retireFixed resolves no task.
+				f.ClosedAt = &now
+			}
 		case err == nil && (c.ThreadResolved || taskDone(c)):
 			// A blocking task someone resolved is settled like a resolved
 			// thread: the author dealt with it on purpose.
@@ -170,7 +186,11 @@ func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag stri
 			kept = append(kept, f)
 		}
 	}
-	if len(applied) > 0 {
+	switch {
+	case len(applied) > 0 && handoff:
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding suggestion(s) applied on the PR, left for the next review to retire (%d unstamped from closed)",
+			prTag, len(applied), unstamped))
+	case len(applied) > 0:
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding suggestion(s) applied on the PR, fixed", prTag, len(applied)))
 	}
 	return kept, applied, posted
@@ -270,7 +290,8 @@ func (r *Reviewer) retireFixed(ctx context.Context, plan *reviewPlan, fixed []st
 	for _, f := range fixed {
 		replied, resolved := false, false
 		if f.AppliedAt != nil {
-			if f.IsTask() && r.tasksOn() && f.BitbucketCommentID != nil {
+			// ClosedAt: closeThreads read the task done already.
+			if f.IsTask() && r.tasksOn() && f.BitbucketCommentID != nil && f.ClosedAt == nil {
 				if err := r.bitbucket.ResolveTask(ctx, plan.project, plan.repo, plan.prID, *f.BitbucketCommentID); err != nil {
 					r.log.WarnContext(ctx, fmt.Sprintf("%s: resolving the applied finding's task %d failed, it holds the merge until a person resolves it",
 						plan.prTag, *f.BitbucketCommentID), logging.Err(err))

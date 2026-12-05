@@ -97,6 +97,8 @@ func TestReadyForReviewListsOpenThreadsOnTheSummary(t *testing.T) {
 // by the handoff (the next review retires it with its run id).
 func TestReadyForReviewLeavesAnAppliedSuggestionOut(t *testing.T) {
 	h := handoffHarness(t, 501, 502)
+	var logs bytes.Buffer
+	h.r.log = slog.New(slog.NewTextHandler(&logs, nil))
 	h.bb.comments[502].Properties.SuggestionState = "APPLIED"
 
 	h.r.HandleReadyForReview(t.Context(), readyPayload())
@@ -105,9 +107,39 @@ func TestReadyForReviewLeavesAnAppliedSuggestionOut(t *testing.T) {
 	if !strings.Contains(got, "commentId=501") || strings.Contains(got, "commentId=502") {
 		t.Errorf("want 501 open and the applied 502 left out:\n%s", got)
 	}
-	if len(h.st.Applied) != 0 || len(h.st.Fixed) != 0 || len(h.st.Closed) != 0 {
-		t.Errorf("applied = %v, fixed = %v, closed = %v: the handoff stamps nothing",
-			h.st.Applied, h.st.Fixed, h.st.Closed)
+	if len(h.st.Applied) != 0 || len(h.st.Fixed) != 0 || len(h.st.Closed) != 0 || len(h.st.Reopened) != 0 {
+		t.Errorf("applied = %v, fixed = %v, closed = %v, reopened = %v: the handoff stamps nothing",
+			h.st.Applied, h.st.Fixed, h.st.Closed, h.st.Reopened)
+	}
+	// The applied thread is out of the count, not an open one less.
+	if !strings.Contains(logs.String(), "draft -> ready, 1 of 1 noergler threads open") ||
+		!strings.Contains(logs.String(), "left for the next review to retire") {
+		t.Errorf("log lines:\n%s", logs.String())
+	}
+}
+
+// Applied after its thread was resolved and stamped: reviews never read
+// it again, so the handoff unstamps it for the next review to retire. A
+// reopened and applied thread is unstamped once.
+func TestReadyForReviewUnstampsAClosedAppliedSuggestion(t *testing.T) {
+	h := handoffHarness(t, 501, 502, 503)
+	stamped := time.Now().Add(-time.Hour)
+	h.st.existing[1].ClosedAt = &stamped // 502: resolved, still
+	h.st.existing[2].ClosedAt = &stamped // 503: reopened
+	h.bb.comments[502].ThreadResolved = true
+	h.bb.comments[502].Properties.SuggestionState = "APPLIED"
+	h.bb.comments[503].Properties.SuggestionState = "APPLIED"
+
+	h.r.HandleReadyForReview(t.Context(), readyPayload())
+
+	if len(h.st.Reopened) != 2 || h.st.Reopened[0] != 2 || h.st.Reopened[1] != 3 {
+		t.Errorf("reopened = %v, want rows 2 and 3 unstamped once each", h.st.Reopened)
+	}
+	if got := summaryText(h); strings.Contains(got, "commentId=502") || strings.Contains(got, "commentId=503") {
+		t.Errorf("an applied thread is listed:\n%s", got)
+	}
+	if len(h.st.Applied) != 0 || len(h.st.Closed) != 0 {
+		t.Errorf("applied = %v, closed = %v: the handoff stamps nothing", h.st.Applied, h.st.Closed)
 	}
 }
 

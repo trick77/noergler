@@ -54,8 +54,9 @@ type SummaryInput struct {
 	Cut     int
 	Summary inference.ReviewSummary
 
-	// FixedEarlier is the earlier findings this run retired. Zero on a full
-	// review: it can retire nothing.
+	// FixedEarlier is the earlier findings this run retired: fixed claims
+	// (incremental reviews only) and suggestions the author applied (any
+	// review, full ones too).
 	FixedEarlier int
 	// Dropped is what validation kept off the PR.
 	//
