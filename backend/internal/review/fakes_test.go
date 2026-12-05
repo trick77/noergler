@@ -34,6 +34,17 @@ type postedComment struct {
 	Text string
 	File string
 	Line int
+	// EndLine is the range's last line, 0 on one line.
+	EndLine int
+}
+
+// rangeAnswer is what rangeErr makes of a range post: posted reports
+// whether it is recorded, err what it returns. Called with f.mu held.
+func (f *fakeBitbucket) rangeAnswer(line, endLine int) (posted bool, err error) {
+	if endLine <= line || f.rangeErr == nil {
+		return true, nil
+	}
+	return errors.Is(f.rangeErr, bitbucket.ErrRangeIgnored), f.rangeErr
 }
 
 // fakeBitbucket records what was posted and serves canned reads. Every field
@@ -68,6 +79,9 @@ type fakeBitbucket struct {
 	updateErr     error
 	postErr       error
 	inlineErr     error
+	// rangeErr answers a range post (endLine > line), comment or task:
+	// ErrRangeIgnored records it and returns its id, anything else fails it.
+	rangeErr error
 
 	Inline   []postedComment
 	Posted   []postedComment
@@ -150,19 +164,23 @@ func (f *fakeBitbucket) PostPRTask(_ context.Context, _, _ string, prID int, tex
 // PostInlineTask is PostInlineComment as a task: kept in InlineTasks and
 // as an open BLOCKER comment, so OpenTasks and FetchPRComment see it;
 // inlineTaskErr fails it.
-func (f *fakeBitbucket) PostInlineTask(_ context.Context, _, _ string, prID int, file string, line int, body string) (int, error) {
+func (f *fakeBitbucket) PostInlineTask(_ context.Context, _, _ string, prID int, file string, line, endLine int, body string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.inlineTaskErr != nil {
 		return 0, f.inlineTaskErr
 	}
+	posted, rerr := f.rangeAnswer(line, endLine)
+	if !posted {
+		return 0, rerr
+	}
 	f.nextCommentID++
-	f.InlineTasks = append(f.InlineTasks, postedComment{PRID: prID, Text: body, File: file, Line: line})
+	f.InlineTasks = append(f.InlineTasks, postedComment{PRID: prID, Text: body, File: file, Line: line, EndLine: endLine})
 	c := &bitbucket.Comment{ID: f.nextCommentID, Text: body, Version: 1, Severity: "BLOCKER", State: "OPEN",
 		Anchor: &bitbucket.CommentAnchor{Path: file, Line: line, FileType: "TO"}}
 	c.Author.Name = f.bot
 	f.comments[f.nextCommentID] = c
-	return f.nextCommentID, nil
+	return f.nextCommentID, rerr
 }
 
 // OpenTasks is every BLOCKER comment in state OPEN, by id; openTasksErr
@@ -300,15 +318,19 @@ func (f *fakeBitbucket) FetchFileContent(_ context.Context, _, _, commit, path s
 	return "", &bitbucket.StatusError{Method: "GET", Path: "/raw/" + path, Status: 404}
 }
 
-func (f *fakeBitbucket) PostInlineComment(_ context.Context, _, _ string, prID int, file string, line int, body string) (int, error) {
+func (f *fakeBitbucket) PostInlineComment(_ context.Context, _, _ string, prID int, file string, line, endLine int, body string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.inlineErr != nil {
 		return 0, f.inlineErr
 	}
+	posted, rerr := f.rangeAnswer(line, endLine)
+	if !posted {
+		return 0, rerr
+	}
 	f.nextCommentID++
-	f.Inline = append(f.Inline, postedComment{PRID: prID, Text: body, File: file, Line: line})
-	return f.nextCommentID, nil
+	f.Inline = append(f.Inline, postedComment{PRID: prID, Text: body, File: file, Line: line, EndLine: endLine})
+	return f.nextCommentID, rerr
 }
 
 func (f *fakeBitbucket) PostPRComment(_ context.Context, _, _ string, prID int, text string) (int, int, error) {

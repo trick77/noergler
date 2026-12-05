@@ -145,6 +145,38 @@ func TestParseReviewFindings(t *testing.T) {
 	})
 }
 
+// end_line coerces like line; missing, null or unusable is nil and never
+// drops the finding.
+func TestParseFindingEndLine(t *testing.T) {
+	cases := []struct {
+		name string
+		key  string // the end_line member, "" for none
+		want int    // 0 = nil
+	}{
+		{"present", `, "end_line": 7`, 7},
+		{"string number", `, "end_line": "7"`, 7},
+		{"null", `, "end_line": null`, 0},
+		{"missing", "", 0},
+		{"unparsable", `, "end_line": "seven"`, 0},
+		{"fractional", `, "end_line": 7.5`, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ParseReview(`{"findings": [{"file": "a.py", "line": 5, "severity": "issue", "comment": "c"` + c.key + `}]}`)
+			if len(got.Findings) != 1 {
+				t.Fatalf("Findings = %+v, want the finding kept", got.Findings)
+			}
+			end := got.Findings[0].EndLine
+			switch {
+			case c.want == 0 && end != nil:
+				t.Errorf("EndLine = %d, want nil", *end)
+			case c.want != 0 && (end == nil || *end != c.want):
+				t.Errorf("EndLine = %v, want %d", end, c.want)
+			}
+		})
+	}
+}
+
 // The vacuous-suggestion rule is pinned: a change here silently changes
 // which findings are dropped.
 func TestIsVacuousSuggestionIsPinned(t *testing.T) {

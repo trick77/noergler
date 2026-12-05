@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -580,7 +581,7 @@ func TestInvalidUTF8IsReplaced(t *testing.T) {
 
 func TestPostInlineCommentAnchor(t *testing.T) {
 	f, c := newFake(t, jsonReply(201, `{"id":7}`))
-	id, err := c.PostInlineComment(context.Background(), "PROJ", "my-repo", 1, "src/main.py", 10, "**Issue:** Bug here")
+	id, err := c.PostInlineComment(context.Background(), "PROJ", "my-repo", 1, "src/main.py", 10, 0, "**Issue:** Bug here")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +613,7 @@ func TestPostInlineTaskGoesToBlockerComments(t *testing.T) {
 		}
 		jsonReply(201, `{"id":11}`)(w, nil)
 	})
-	id, err := c.PostInlineTask(context.Background(), "PROJ", "my-repo", 1, "src/main.py", 10, "**Issue:** SQL")
+	id, err := c.PostInlineTask(context.Background(), "PROJ", "my-repo", 1, "src/main.py", 10, 0, "**Issue:** SQL")
 	if err != nil || id != 11 {
 		t.Fatalf("id = %d, err = %v", id, err)
 	}
@@ -633,7 +634,7 @@ func TestPostInlineTaskGoesToBlockerComments(t *testing.T) {
 // real top-level b/ directory onto a different file.
 func TestPostInlineCommentSendsThePathVerbatim(t *testing.T) {
 	f, c := newFake(t, jsonReply(201, `{"id":1}`))
-	if _, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "b/main.go", 3, "x"); err != nil {
+	if _, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "b/main.go", 3, 0, "x"); err != nil {
 		t.Fatal(err)
 	}
 	anchor, _ := f.last().Body["anchor"].(map[string]any)
@@ -654,7 +655,7 @@ func TestPostInlineCommentFallsBackToContext(t *testing.T) {
 		jsonReply(201, `{"id":9}`)(w, nil)
 	})
 
-	id, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, "x")
+	id, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, 0, "x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +675,7 @@ func TestPostInlineCommentFallsBackToContext(t *testing.T) {
 // Both anchors rejected: the error surfaces rather than being swallowed.
 func TestPostInlineCommentBothAnchorsRejected(t *testing.T) {
 	f, c := newFake(t, jsonReply(400, `{"errors":[{"message":"invalid line"}]}`))
-	_, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, "x")
+	_, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, 0, "x")
 	if Status(err) != 400 {
 		t.Fatalf("err = %v, want a 400 StatusError", err)
 	}
@@ -686,12 +687,101 @@ func TestPostInlineCommentBothAnchorsRejected(t *testing.T) {
 // Only a 400 retries: another status is a real failure and must not be retried.
 func TestPostInlineCommentDoesNotRetryNon400(t *testing.T) {
 	f, c := newFake(t, jsonReply(500, `boom`))
-	_, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, "x")
+	_, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, 0, "x")
 	if Status(err) != 500 {
 		t.Fatalf("err = %v, want a 500 StatusError", err)
 	}
 	if f.calls() != 1 {
 		t.Errorf("made %d requests, want 1: a 500 must not retry", f.calls())
+	}
+}
+
+// rangeReply is a 201 echoing the range, as Bitbucket DC 10.2 answered it.
+const rangeReply = `{"id":21,"anchor":{"path":"gradlew","line":18,"multilineMarker":{"startLine":12,"startLineType":"ADDED"},"multilineSpan":{"dstSpanStart":12,"dstSpanEnd":18}}}`
+
+// The range body measured on 10.2: anchor.line is the last line, the first
+// one sits in multilineMarker, and multilineSpan is required beside it.
+func TestPostInlineCommentRangeAnchor(t *testing.T) {
+	f, c := newFake(t, jsonReply(201, rangeReply))
+	id, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "gradlew", 12, 18, "x")
+	if err != nil || id != 21 {
+		t.Fatalf("id = %d, err = %v", id, err)
+	}
+	anchor, _ := f.last().Body["anchor"].(map[string]any)
+	if anchor["path"] != "gradlew" || anchor["line"] != float64(18) || anchor["fileType"] != "TO" || anchor["lineType"] != "ADDED" {
+		t.Errorf("anchor = %v", anchor)
+	}
+	marker, _ := anchor["multilineMarker"].(map[string]any)
+	if marker["startLine"] != float64(12) || marker["startLineType"] != "ADDED" {
+		t.Errorf("multilineMarker = %v", marker)
+	}
+	span, _ := anchor["multilineSpan"].(map[string]any)
+	if span["dstSpanStart"] != float64(12) || span["dstSpanEnd"] != float64(18) {
+		t.Errorf("multilineSpan = %v", span)
+	}
+}
+
+// A range on context lines: ADDED refused, CONTEXT in both line types.
+func TestPostInlineTaskRangeFallsBackToContext(t *testing.T) {
+	var n int
+	f, c := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
+		n++
+		if n == 1 {
+			jsonReply(400, `{"errors":[{"message":"invalid line"}]}`)(w, nil)
+			return
+		}
+		jsonReply(201, rangeReply)(w, nil)
+	})
+	id, err := c.PostInlineTask(context.Background(), "PROJ", "r", 1, "gradlew", 12, 18, "x")
+	if err != nil || id != 21 {
+		t.Fatalf("id = %d, err = %v", id, err)
+	}
+	if f.calls() != 2 {
+		t.Fatalf("made %d requests, want 2", f.calls())
+	}
+	first, _ := f.seen[0].Body["anchor"].(map[string]any)
+	second, _ := f.seen[1].Body["anchor"].(map[string]any)
+	marker, _ := second["multilineMarker"].(map[string]any)
+	if first["lineType"] != "ADDED" || second["lineType"] != "CONTEXT" || marker["startLineType"] != "CONTEXT" {
+		t.Errorf("lineTypes = %v then %v (marker %v)", first["lineType"], second["lineType"], marker["startLineType"])
+	}
+}
+
+// Both range anchors refused: ErrRangeRejected, still carrying the 400, and
+// no single-line post of its own.
+func TestPostInlineCommentRangeRejected(t *testing.T) {
+	f, c := newFake(t, jsonReply(400, `{"errors":[{"context":"multilineSpan","message":"A multiline comment requires a valid multilineSpan"}]}`))
+	_, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "gradlew", 12, 18, "x")
+	if !errors.Is(err, ErrRangeRejected) || Status(err) != 400 {
+		t.Fatalf("err = %v, want ErrRangeRejected wrapping a 400", err)
+	}
+	if f.calls() != 2 {
+		t.Errorf("made %d requests, want 2", f.calls())
+	}
+}
+
+// A 201 without the marker: the comment exists on one line, the id comes
+// back with ErrRangeIgnored.
+func TestPostInlineCommentRangeIgnored(t *testing.T) {
+	_, c := newFake(t, jsonReply(201, `{"id":22,"anchor":{"path":"gradlew","line":18}}`))
+	id, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "gradlew", 12, 18, "x")
+	if !errors.Is(err, ErrRangeIgnored) || id != 22 {
+		t.Fatalf("id = %d, err = %v, want 22 with ErrRangeIgnored", id, err)
+	}
+}
+
+// endLine not past line is one line: today's payload, no range keys.
+func TestPostInlineCommentSingleLinePayloadUnchanged(t *testing.T) {
+	for _, end := range []int{0, 10, 9} {
+		f, c := newFake(t, jsonReply(201, `{"id":7}`))
+		if _, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, end, "x"); err != nil {
+			t.Fatal(err)
+		}
+		anchor, _ := f.last().Body["anchor"].(map[string]any)
+		want := map[string]any{"path": "src/main.py", "line": float64(10), "fileType": "TO", "lineType": "ADDED"}
+		if !reflect.DeepEqual(anchor, want) {
+			t.Errorf("end %d: anchor = %v, want %v", end, anchor, want)
+		}
 	}
 }
 
@@ -1328,7 +1418,7 @@ func TestRequestsAreCounted(t *testing.T) {
 	})
 
 	ctx, counter := httpstats.WithScope(context.Background())
-	if _, err := c.PostInlineComment(ctx, "PROJ", "r", 1, "a.py", 1, "x"); err != nil {
+	if _, err := c.PostInlineComment(ctx, "PROJ", "r", 1, "a.py", 1, 0, "x"); err != nil {
 		t.Fatal(err)
 	}
 	if got := counter.Methods()["bitbucket:POST"]; got != 2 {

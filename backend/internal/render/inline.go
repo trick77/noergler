@@ -34,12 +34,12 @@ func InlineComment(f inference.ReviewFinding, l lang.Lang, labels ...string) str
 
 	if f.Suggestion != nil && *f.Suggestion != "" {
 		body := strings.Trim(*f.Suggestion, "\n")
-		// Bitbucket Data Center renders an "Apply suggestion" button only on
-		// a single-line ```suggestion fence. A multi-line block stays plain
-		// so the reviewer is not offered a button that would replace just
-		// one line.
+		// Bitbucket DC 10.2's Apply replaces exactly the anchored line or
+		// range with the whole block. A multi-line block gets the fence
+		// only with a known range (EndLine); on one line Apply would
+		// overwrite that line alone with it, so it stays plain.
 		fence := "suggestion"
-		if strings.Contains(body, "\n") {
+		if f.EndLine == nil && strings.Contains(body, "\n") {
 			fence = ""
 		}
 		parts = append(parts, fmt.Sprintf(l.Pick("**Vorgeschlagene Änderung:**\n```%s\n%s\n```",

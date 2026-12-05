@@ -20,7 +20,7 @@ Built for the realities of enterprise setups: self-hosted Bitbucket Data Center 
 - Full file content as context, diff hunks expanded back to the enclosing declaration, changed symbols mapped to their references in other PR files
 - Every language is reviewed; scope and symbol detection is language-aware for Python, Java / Kotlin / Groovy and TypeScript / JavaScript, generic (`func` / `fn` / `def`, braces) for the rest, Go included. Lockfiles, vendored code, generated output and binaries are skipped
 - Vision: changed visual test baselines (Playwright `*-snapshots`, `__screenshots__`, `__image_snapshots__`) are pixel-diffed in noergler, cropped to the change and described by the model in a "Visual changes" section, which calls out rendering drift no code explains. Needs a model profile with vision
-- Every finding passes rule-based validation (quoted evidence, a line to anchor on) before it is posted; single-line fixes get Bitbucket's "Apply suggestion" button
+- Every finding passes rule-based validation (quoted evidence, a line to anchor on) before it is posted; a fix gets Bitbucket's "Apply suggestion" button when it is one line or its validated line range is known, multi-line comments included
 - A finding the next push fixes gets a "Fixed in `<sha>`" reply and its thread resolved; a resolved or deleted thread is never raised again
 - Bugs the model spots in code the PR did not touch are never posted; the run page lists them for someone to pick up
 - Jira ticket compliance per acceptance criterion; project rules via `AGENTS.md`

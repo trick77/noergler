@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -304,21 +305,36 @@ func rawPath(project, repo, path string) string {
 // goes. Bitbucket rejects an ADDED anchor on a line the diff shows as context,
 // and there is no way to tell which from the diff alone, so a 400 is retried
 // once as CONTEXT. Only a 400 retries; anything else fails on the first try.
-func (c *Client) PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line int, body string) (int, error) {
-	return c.postAnchored(ctx, prPath(project, repo, prID)+"/comments", "comment", file, line, body)
+//
+// endLine > line anchors the range line..endLine (a multi-line comment);
+// 0, or anything not past line, anchors line alone.
+func (c *Client) PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error) {
+	return c.postAnchored(ctx, prPath(project, repo, prID)+"/comments", "comment", file, line, endLine, body)
 }
 
 // PostInlineTask is PostInlineComment as a task: the same anchor posted to
 // blocker-comments, the Bitbucket DC 7.6 reference's "Blocker file line
 // comment". It blocks the merge only where the repo's "incomplete tasks"
 // merge check is on.
-func (c *Client) PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line int, body string) (int, error) {
-	return c.postAnchored(ctx, prPath(project, repo, prID)+"/blocker-comments", "task", file, line, body)
+func (c *Client) PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error) {
+	return c.postAnchored(ctx, prPath(project, repo, prID)+"/blocker-comments", "task", file, line, endLine, body)
 }
 
+// ErrRangeRejected means Bitbucket refused a range anchor as ADDED and as
+// CONTEXT (400 both). It wraps the last error; the caller decides whether
+// to post on one line instead.
+var ErrRangeRejected = errors.New("range anchor rejected")
+
+// ErrRangeIgnored means a range comment was created (its id is returned) but
+// the answer carries no multilineMarker: Bitbucket anchored one line only.
+var ErrRangeIgnored = errors.New("range anchor ignored")
+
 // postAnchored posts body on one line of file at path, ADDED then CONTEXT
-// on a 400. what names it in the log.
-func (c *Client) postAnchored(ctx context.Context, path, what, file string, line int, body string) (int, error) {
+// on a 400. what names it in the log. endLine > line posts a range instead.
+func (c *Client) postAnchored(ctx context.Context, path, what, file string, line, endLine int, body string) (int, error) {
+	if endLine > line {
+		return c.postRange(ctx, path, what, file, line, endLine, body)
+	}
 	var lastErr error
 	for _, lineType := range [...]string{"ADDED", "CONTEXT"} {
 		payload := map[string]any{
@@ -347,6 +363,60 @@ func (c *Client) postAnchored(ctx context.Context, path, what, file string, line
 	// caller counts the miss and carries on with the other findings.
 	c.log.WarnContext(ctx, fmt.Sprintf("Inline %s rejected for %s:%d: %v", what, file, line, lastErr))
 	return 0, lastErr
+}
+
+// postRange posts body on lines line..endLine. Bitbucket DC 10.2 wants both
+// multilineMarker and multilineSpan (400 with the marker alone), and
+// anchor.line is the range's last line. ADDED then CONTEXT on a 400, as on
+// one line; both refused is ErrRangeRejected, never a silent single-line
+// post: the body may hold a fence written for the range.
+func (c *Client) postRange(ctx context.Context, path, what, file string, line, endLine int, body string) (int, error) {
+	var lastErr error
+	for _, lineType := range [...]string{"ADDED", "CONTEXT"} {
+		payload := map[string]any{
+			"text": body,
+			"anchor": map[string]any{
+				"path":     file,
+				"line":     endLine,
+				"fileType": "TO",
+				"lineType": lineType,
+				"multilineMarker": map[string]any{
+					"startLine":     line,
+					"startLineType": lineType,
+				},
+				"multilineSpan": map[string]any{
+					"dstSpanStart": line,
+					"dstSpanEnd":   endLine,
+				},
+			},
+		}
+		var created struct {
+			ID     int `json:"id"`
+			Anchor *struct {
+				MultilineMarker json.RawMessage `json:"multilineMarker"`
+			} `json:"anchor"`
+		}
+		err := c.do(ctx, http.MethodPost, path, nil, payload, &created)
+		if err == nil {
+			if created.Anchor == nil || len(created.Anchor.MultilineMarker) == 0 || isNull(created.Anchor.MultilineMarker) {
+				c.log.WarnContext(ctx, fmt.Sprintf("Inline %s on %s:%d-%d posted without its range", what, file, line, endLine))
+				return created.ID, ErrRangeIgnored
+			}
+			c.log.InfoContext(ctx, fmt.Sprintf("Posted inline %s on %s:%d-%d", what, file, line, endLine))
+			return created.ID, nil
+		}
+		lastErr = err
+		if Status(err) != http.StatusBadRequest {
+			return 0, err
+		}
+	}
+	c.log.WarnContext(ctx, fmt.Sprintf("Inline %s range rejected for %s:%d-%d: %v", what, file, line, endLine, lastErr))
+	return 0, fmt.Errorf("%w: %w", ErrRangeRejected, lastErr)
+}
+
+// isNull reports whether raw is the JSON literal null.
+func isNull(raw json.RawMessage) bool {
+	return string(bytes.TrimSpace(raw)) == "null"
 }
 
 // PostPRComment posts a top-level comment and returns its id and version. The

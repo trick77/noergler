@@ -67,18 +67,30 @@ func TestInlineCommentBlockingRule(t *testing.T) {
 // A single-line suggestion gets the ```suggestion fence so Bitbucket renders
 // the "Apply suggestion" button; a multi-line one must not, or the button
 // would replace only one line.
-func TestSuggestionFenceOnlyForSingleLine(t *testing.T) {
+// Apply replaces exactly the anchored line or range: a multi-line block gets
+// the suggestion fence only on a known range.
+func TestSuggestionFenceSingleLine(t *testing.T) {
 	one := "foo := bar()"
-	many := "if x {\n\treturn y\n}"
-
 	got := InlineComment(inference.ReviewFinding{Severity: "issue", Comment: "c", Suggestion: &one}, lang.EN)
 	if !strings.Contains(got, "```suggestion\n") {
 		t.Errorf("single-line suggestion lost its fence: %q", got)
 	}
+}
 
-	got = InlineComment(inference.ReviewFinding{Severity: "issue", Comment: "c", Suggestion: &many}, lang.EN)
-	if strings.Contains(got, "```suggestion") {
-		t.Errorf("multi-line suggestion must not use the suggestion fence: %q", got)
+func TestSuggestionFenceMultiLineWithRange(t *testing.T) {
+	many := "if x {\n\treturn y\n}"
+	end := 12
+	got := InlineComment(inference.ReviewFinding{Severity: "issue", Line: 10, EndLine: &end, Comment: "c", Suggestion: &many}, lang.EN)
+	if !strings.Contains(got, "```suggestion\n"+many+"\n```") {
+		t.Errorf("multi-line suggestion on a range lost its fence: %q", got)
+	}
+}
+
+func TestSuggestionFenceMultiLineWithoutRangeIsPlain(t *testing.T) {
+	many := "if x {\n\treturn y\n}"
+	got := InlineComment(inference.ReviewFinding{Severity: "issue", Line: 10, Comment: "c", Suggestion: &many}, lang.EN)
+	if strings.Contains(got, "```suggestion") || !strings.Contains(got, "```\n"+many+"\n```") {
+		t.Errorf("multi-line suggestion without a range must use a plain fence: %q", got)
 	}
 }
 

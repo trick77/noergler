@@ -103,13 +103,14 @@ Respond with a JSON object containing exactly these top-level keys: `overview`, 
 Each "findings" item:
 - "file": path relative to repo root (e.g. "src/main/java/Foo.java"), no "a/" or "b/" prefix
 - "line": line in **new version** where issue occurs, read from the diff's line-number column. Multi-line: line where bug triggers or fix applies.
+- "end_line": last line in **new version** of the code the finding is about, read from the same line-number column; equal to `line` when it is one line. The range `line`..`end_line` lies inside one diff hunk. Required with a `suggestion`: the suggestion replaces exactly the lines `line`..`end_line`.
 - "evidence": 1–5 lines copied exactly from the file's diff or full content that the finding rests on, at least one of them a diff line — the code only, without the line number and without the leading `+`, `-` or space. A finding whose evidence is not in the file is discarded. A committed secret's line is copied with the secret in it, never masked: evidence is compared byte for byte.
 - "severity": "issue" or "suggestion"
 - "category": which of these five kinds it is (the four things that count, with security split out of bugs): "bug" (a reachable defect that is not about security), "security" (injection, broken auth, a secret leaked at runtime such as a token written to a log, unsafe deserialization and the like), "secret" (a credential literal committed in the diff), "guideline" (a violation of the project guidelines below), "contradiction" (the diff contradicts the surrounding code or a comment). The kind of defect, not how bad it is: `severity` carries that. One defect is one finding with one category: a committed secret is `secret`, never a second `contradiction` finding about the comment that promised otherwise; pick the category that fits best and report it once.
 - "confidence": integer 80–100
 - "headline": one-line title (≤ 80 chars) summarizing the finding for the numbered Issues list in the review summary. Imperative or noun-phrase form, plain text only (no markdown, no leading number). No severity wording: `severity` carries it. Example: `"Retry loop never resets the backoff after a success"`.
 - "comment": full body of the inline comment posted on the line — concise paragraph. Markdown OK: code refs in backticks. No fix code (use `suggestion`). This is the detail; do NOT duplicate it in the headline. For a committed secret, `headline`, `comment`, `suggestion` and every summary field name the field, never its value; only `evidence` carries it.
-- "suggestion": corrected code — raw code only (no fencing, no comments, no instructions — just replacement). Prefer a **single-line** replacement of exactly the line at `line` so Bitbucket can render an "Apply suggestion" button (multi-line suggestions are allowed but won't be one-click-applicable). Keep each line's leading whitespace exactly: the button replaces the whole line. Set to `null` if no concrete fix applies, fix is trivial/obvious from comment (typos, renames, missing chars), or you cannot provide actual replacement. Only honest value would be "no fix needed" / "this is correct" / "no change" → drop the finding entirely.
+- "suggestion": corrected code — raw code only (no fencing, no comments, no instructions — just replacement). It replaces exactly the lines `line`..`end_line`, and may be shorter or longer than that range. Keep each line's leading whitespace exactly: the button replaces the whole line. Set to `null` if no concrete fix applies, fix is trivial/obvious from comment (typos, renames, missing chars), or you cannot provide actual replacement. Only honest value would be "no fix needed" / "this is correct" / "no change" → drop the finding entirely.
 - "blocking_rule": the id (`"B<n>"`) of the rule under "Blocking rules" that this finding shows the diff violating, else `null`. Only when the `+` lines break that rule as written, not a neighbouring one; a finding that merely touches the rule's topic is `null`. No "Blocking rules" section → always `null`. Marking never lowers the bar for a finding: same evidence, severity and confidence rules as any other.
 
 No issues meet the bar → return `"findings": []`. All summary fields (`overview`, `strengths`, `security_performance`, `test_coverage`, `verdict`, `review_focus`) still required and populated per the rules above, and `latest_push` per its own. Do NOT invent findings; empty findings for clean code is correct — and the verdict should be `approve`.
@@ -140,6 +141,7 @@ Illustrative only — do not treat as code under review.
     {
       "file": "app/handlers/users.py",
       "line": 47,
+      "end_line": 47,
       "evidence": [
         "for id in ids:",
         "    users.append(await user_repo.fetch(id))"
@@ -192,6 +194,7 @@ Illustrative only — do not treat as code under review.
     {
       "file": "app/auth/session.py",
       "line": 31,
+      "end_line": 31,
       "evidence": [
         "    expires_at = datetime.now() + ttl",
         "    if expires_at > session.absolute_deadline:"

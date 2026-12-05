@@ -1008,6 +1008,90 @@ func TestFailedInlineCommentIsNotStored(t *testing.T) {
 	}
 }
 
+// rangeFinding spans sampleDiff's lines 1..2 with a two-line suggestion: a
+// range ValidateFindings keeps, so the post carries it.
+func rangeFinding() inference.ReviewFinding {
+	f := finding("a.go", 1, "issue", "bad")
+	end := 2
+	f.EndLine = &end
+	f.Suggestion = ptrs("package a\nfunc newer() {}")
+	return f
+}
+
+// A valid range goes up as a range, with the suggestion fence.
+func TestRangeFindingPostsOnItsRange(t *testing.T) {
+	h := newHarness(t, nil)
+	h.llm.review = okResultWith(rangeFinding())
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.bb.Inline) != 1 {
+		t.Fatalf("posted %d inline comments, want 1", len(h.bb.Inline))
+	}
+	got := h.bb.Inline[0]
+	if got.Line != 1 || got.EndLine != 2 || !strings.Contains(got.Text, "```suggestion\npackage a\nfunc newer() {}\n```") {
+		t.Errorf("posted %+v, want lines 1..2 with a suggestion fence", got)
+	}
+}
+
+// Bitbucket refuses the range: the finding goes up again on its first line,
+// re-rendered with a plain fence (Apply there would replace one line).
+func TestRangeRejectedPostsSingleLine(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.rangeErr = fmt.Errorf("%w: %w", bitbucket.ErrRangeRejected,
+		&bitbucket.StatusError{Method: "POST", Path: "/comments", Status: 400})
+	h.llm.review = okResultWith(rangeFinding())
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.bb.Inline) != 1 {
+		t.Fatalf("posted %d inline comments, want 1 single-line post", len(h.bb.Inline))
+	}
+	got := h.bb.Inline[0]
+	if got.Line != 1 || got.EndLine != 0 {
+		t.Errorf("posted on %d-%d, want line 1 alone", got.Line, got.EndLine)
+	}
+	if strings.Contains(got.Text, "```suggestion") || !strings.Contains(got.Text, "```\npackage a\nfunc newer() {}\n```") {
+		t.Errorf("single-line fallback must carry a plain fence: %q", got.Text)
+	}
+	if len(h.st.Findings) != 1 {
+		t.Errorf("stored %d findings, want 1", len(h.st.Findings))
+	}
+}
+
+// Bitbucket takes the comment but drops the range: the comment stays and is
+// edited, at version 0, to the plain-fence body.
+func TestRangeIgnoredEditsFencePlain(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.rangeErr = bitbucket.ErrRangeIgnored
+	h.llm.review = okResultWith(rangeFinding())
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.bb.Inline) != 1 {
+		t.Fatalf("posted %d inline comments, want 1", len(h.bb.Inline))
+	}
+	if len(h.st.Findings) != 1 || h.st.Findings[0].BitbucketCommentID == nil {
+		t.Fatalf("stored %+v, want the posted comment", h.st.Findings)
+	}
+	id := *h.st.Findings[0].BitbucketCommentID
+	var edits []string
+	for i, u := range h.bb.Updates {
+		if u.Line == id {
+			if h.bb.UpdateVersions[i] != 0 {
+				t.Errorf("edit sent version %d, want 0", h.bb.UpdateVersions[i])
+			}
+			edits = append(edits, u.Text)
+		}
+	}
+	if len(edits) != 1 {
+		t.Fatalf("edited comment %d %d times, want 1", id, len(edits))
+	}
+	if strings.Contains(edits[0], "```suggestion") || !strings.Contains(edits[0], "```\npackage a\nfunc newer() {}\n```") {
+		t.Errorf("edit must carry a plain fence: %q", edits[0])
+	}
+}
+
 // --- Incremental review ----------------------------------------------------
 
 func TestIncrementalReview(t *testing.T) {

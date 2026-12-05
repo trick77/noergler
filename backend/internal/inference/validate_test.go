@@ -1,6 +1,8 @@
 package inference
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/trick77/noergler/internal/diff"
@@ -631,6 +633,124 @@ func TestParseReview_Evidence(t *testing.T) {
 				if got[i] != tc.want[i] {
 					t.Errorf("evidence = %q, want %q", got, tc.want)
 				}
+			}
+		})
+	}
+}
+
+// withEnd sets f's end_line and suggestion (nil when s is "").
+func withEnd(f ReviewFinding, end int, s string) ReviewFinding {
+	f.EndLine = &end
+	if s != "" {
+		f.Suggestion = sptr(s)
+	}
+	return f
+}
+
+// end_line is kept only on a range the diff shows whole, at most
+// FixMaxLines long and not before line; otherwise it is cleared, with its
+// reason, and the finding stays on its line.
+func TestValidateFindings_EndLine(t *testing.T) {
+	var long strings.Builder
+	long.WriteString("@@ -0,0 +1,45 @@\n")
+	for i := 1; i <= 45; i++ {
+		fmt.Fprintf(&long, "+x%d := %d\n", i, i)
+	}
+	idx := validateFixture()
+	for p, fa := range diff.BuildAnchorIndex([]diff.FileReviewData{
+		{Path: "long.go", Diff: long.String()},
+		// Two hunks: lines 1-2 and 10-11, a gap between.
+		{Path: "two.go", Diff: "@@ -1,1 +1,2 @@\n a := 1\n+b := 2\n@@ -9,1 +10,2 @@\n c := 3\n+d := 4\n"},
+	}) {
+		idx[p] = fa
+	}
+	cases := []struct {
+		name    string
+		in      ReviewFinding
+		wantEnd int // 0 = cleared
+		why     string
+	}{
+		{"valid range", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 16, ""), 16, ""},
+		{"one line", withEnd(vf("src/labels.ts", 17, "a()"), 17, ""), 17, ""},
+		{"end before line", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 11, ""), 0, "end_line before line"},
+		{"40 lines", withEnd(vf("long.go", 1, "x1 := 1"), 40, ""), 40, ""},
+		{"over 40 lines", withEnd(vf("long.go", 1, "x1 := 1"), 41, ""), 0, "range over 40 lines"},
+		{"past the hunk", withEnd(vf("src/labels.ts", 19, "return"), 21, ""), 0, "line 21 not in the diff"},
+		{"across two hunks", withEnd(vf("two.go", 2, "b := 2"), 11, ""), 0, "line 3 not in the diff"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := ValidateFindings([]ReviewFinding{c.in}, idx)
+			if len(v.Kept) != 1 {
+				t.Fatalf("kept = %+v, dropped = %+v: end_line never drops a finding", v.Kept, v.Dropped)
+			}
+			got := v.Kept[0]
+			if got.Line != c.in.Line {
+				t.Fatalf("line = %d, want %d", got.Line, c.in.Line)
+			}
+			switch {
+			case c.wantEnd == 0 && got.EndLine != nil:
+				t.Errorf("end_line = %d, want cleared", *got.EndLine)
+			case c.wantEnd != 0 && (got.EndLine == nil || *got.EndLine != c.wantEnd):
+				t.Errorf("end_line = %v, want %d", got.EndLine, c.wantEnd)
+			}
+			if c.why == "" {
+				if len(v.RangeDropped) != 0 {
+					t.Errorf("range dropped = %+v, want none", v.RangeDropped)
+				}
+				return
+			}
+			want := RangeDrop{File: c.in.File, Line: c.in.Line, EndLine: *c.in.EndLine, Reason: c.why}
+			if len(v.RangeDropped) != 1 || v.RangeDropped[0] != want {
+				t.Errorf("range dropped = %+v, want %+v", v.RangeDropped, want)
+			}
+		})
+	}
+}
+
+// A moved finding loses its range with its suggestion: both were read from
+// the cited line. No range drop is reported; the move is.
+func TestValidateFindings_MovedFindingDropsItsEndLine(t *testing.T) {
+	v := ValidateFindings([]ReviewFinding{withEnd(vf("src/labels.ts", 40, "b()"), 41, "    b(ctx)")}, validateFixture())
+	if len(v.Kept) != 1 {
+		t.Fatalf("kept = %+v, dropped = %+v", v.Kept, v.Dropped)
+	}
+	if got := v.Kept[0]; got.Line != 18 || got.EndLine != nil || got.Suggestion != nil {
+		t.Errorf("moved finding: line %d, end_line %v, suggestion %v; want 18, none, none", got.Line, got.EndLine, got.Suggestion)
+	}
+	if len(v.RangeDropped) != 0 || len(v.Reanchored) != 1 {
+		t.Errorf("range dropped = %+v, reanchored = %+v", v.RangeDropped, v.Reanchored)
+	}
+}
+
+// With a range, the no-op check compares exactly line..end_line: the same
+// lines (or reordered entries) are a no-op, one that drops a line of the
+// range is a real fix.
+func TestValidateFindings_NoopSuggestionOverARange(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     ReviewFinding
+		reason DropReason
+	}{
+		{"same lines", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    a()\n    b()"), DropNoopSuggestion},
+		{"same lines, blank between", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    a()\n\n    b()"), DropNoopSuggestion},
+		{"reordered entries", withEnd(vf("src/labels.ts", 13, "de: 'Rechnungsadresse',"), 15,
+			"        fr: 'Adresse de facturation',\n        de: 'Rechnungsadresse',\n        it: 'Indirizzo di fatturazione',"), DropNoopSuggestion},
+		{"swapped statements", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    b()\n    a()"), ""},
+		{"deletes a line of the range", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    a()"), ""},
+		{"re-indents", withEnd(vf("src/labels.ts", 17, "a()"), 18, "  a()\n  b()"), ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := ValidateFindings([]ReviewFinding{c.in}, validateFixture())
+			if c.reason == "" {
+				if len(v.Kept) != 1 {
+					t.Errorf("dropped = %+v, want kept", v.Dropped)
+				}
+				return
+			}
+			if len(v.Dropped) != 1 || v.Dropped[0].Reason != c.reason {
+				t.Errorf("kept = %+v, dropped = %+v, want %s", v.Kept, v.Dropped, c.reason)
 			}
 		})
 	}

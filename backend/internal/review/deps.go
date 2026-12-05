@@ -47,7 +47,7 @@ type BitbucketClient interface {
 	FetchCommitDiff(ctx context.Context, project, repo string, prID int, fromCommit, toCommit string) (string, error)
 	FetchFileContent(ctx context.Context, project, repo, commit, path string) (string, error)
 	FetchFileBytes(ctx context.Context, project, repo, commit, path string) ([]byte, error)
-	PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line int, body string) (int, error)
+	PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error)
 	PostPRComment(ctx context.Context, project, repo string, prID int, text string) (id, version int, err error)
 	ReplyToComment(ctx context.Context, project, repo string, prID, parentCommentID int, text string) (int, error)
 	FetchPRComment(ctx context.Context, project, repo string, prID, commentID int) (*bitbucket.Comment, error)
@@ -59,7 +59,7 @@ type BitbucketClient interface {
 	FetchPRFileDiff(ctx context.Context, project, repo string, prID int, path, srcPath string) (string, error)
 	OpenTasks(ctx context.Context, project, repo string, prID int) ([]bitbucket.Comment, error)
 	PostPRTask(ctx context.Context, project, repo string, prID int, text string) (int, error)
-	PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line int, body string) (int, error)
+	PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error)
 	ResolveTask(ctx context.Context, project, repo string, prID, commentID int) error
 	DefaultBranch(ctx context.Context, project, repo string) (string, error)
 	// SearchCode is the one code search a review may make (references.go).
