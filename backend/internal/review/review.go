@@ -615,8 +615,10 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// one stamp, no reply (validateFixed cannot accept one, it was never
 	// listed; this holds should that change).
 	fixed := withoutFixed(r.validateFixed(ctx, plan, result.Review.Fixed), applied)
-	// unfixed holds back repeats, settled ones included; the summary lists
-	// and counts only what is still open on the PR (prepare's closeThreads).
+	// unfixed is what the summary lists and counts: only what is still open
+	// on the PR (prepare's closeThreads). Dedupe holds back repeats of it,
+	// settled ones included, and of the applied ones: the author took
+	// noergler's own fix, so the same finding right after is noise.
 	unfixed := withoutFixed(existing, fixed)
 	earlierOpen := asFindings(openOnly(unfixed))
 	for _, d := range v.Dropped {
@@ -651,7 +653,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// real task sorts first. Then a plain finding on a task resolved for its
 	// rule's sake is a repeat after all (holdBackRetired): only the task
 	// may come back.
-	deduped, repeats, retired := dedupe(decideBlocking(v.Kept, plan.blockingRules), unfixed, plan.anchors)
+	deduped, repeats, retired := dedupe(decideBlocking(v.Kept, plan.blockingRules), slices.Concat(unfixed, applied), plan.anchors)
 	capTasks(deduped, r.tasksOn())
 	deduped, held := holdBackRetired(deduped, retired)
 	repeats = append(repeats, held...)
@@ -763,7 +765,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 		Cut:                        len(deduped) - len(findings),
 		EarlierOpen:                earlierOpen,
 		EarlierUnknown:             plan.existingUnknown,
-		FixedEarlier:               len(fixed),
+		FixedEarlier:               len(applied) + len(fixed),
 		Dropped:                    len(v.Dropped),
 		Summary:                    reviewSummary,
 		Focus:                      focus,

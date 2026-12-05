@@ -384,7 +384,10 @@ its diff is the whole PR, so every line reads as added. A finding whose
 suggestion the author applied in Bitbucket (Apply suggestion; the thread
 read finds it) is retired on any review, full ones too, with no model
 involved: stamped applied and fixed, no reply, thread left open, its task
-resolved.
+resolved (unless done already). It counts among the earlier findings fixed
+in the summary and still holds back a repeat of itself. One applied after
+its thread was resolved and stamped stays closed, unless a draft-to-ready
+handoff reads it and unstamps it for the next review.
 
 The summary is the PR's, never one push's: the comment is replaced on every
 run, so what it leaves out is gone. Its overview, strengths, security, test

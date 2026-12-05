@@ -281,6 +281,40 @@ func TestAppliedSuggestionRetiresOnAFullReview(t *testing.T) {
 	}
 }
 
+// The summary's "fixed since the previous review" line counts applied
+// ones, on a full review too.
+func TestAppliedSuggestionCountsAsFixedInTheSummary(t *testing.T) {
+	h := appliedHarness(t)
+	h.st.lastCommit, h.st.hasLast = "", false
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	found := false
+	for _, c := range append(h.bb.Posted, h.bb.Updates...) {
+		found = found || strings.Contains(c.Text, "1 earlier finding fixed since the previous review.")
+	}
+	if !found {
+		t.Errorf("summary lacks the fixed-earlier line: %+v", h.bb.Posted)
+	}
+}
+
+// The author took noergler's own fix: the same finding right after is a
+// repeat, held back, as for a closed one.
+func TestAppliedSuggestionHoldsBackARepeat(t *testing.T) {
+	h := appliedHarness(t)
+	h.llm.review.Review.Fixed = nil
+	h.llm.review.Review.Findings = []inference.ReviewFinding{finding("a.go", 2, "issue", "old() leaks again")}
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if len(h.bb.Inline) != 0 || len(h.bb.InlineTasks) != 0 {
+		t.Errorf("inline = %+v: a repeat of an applied finding must be held back", h.bb.Inline)
+	}
+	if len(h.st.Applied) != 1 {
+		t.Errorf("applied = %v, want row 11 stamped", h.st.Applied)
+	}
+}
+
 // A run that did not succeed stamps nothing: the next review reads it again.
 func TestAppliedSuggestionOnAFailedRunIsNotStamped(t *testing.T) {
 	h := appliedHarness(t)
@@ -306,5 +340,21 @@ func TestAppliedSuggestionResolvesItsTask(t *testing.T) {
 		slices.Contains(h.bb.Calls, "resolve:501") {
 		t.Errorf("resolved tasks = %v, applied = %v, replies = %v, calls = %v: want stamped, task resolved, no reply",
 			h.bb.ResolvedTasks, h.st.Applied, h.bb.Replies, h.bb.Calls)
+	}
+}
+
+// A task done already is not resolved again: stamped applied, never
+// stamped closed, no task call.
+func TestAppliedSuggestionOnADoneTaskResolvesNothing(t *testing.T) {
+	h := blockingHarness(t)
+	earlierTask(h, "No SQL in controllers.")
+	h.bb.comments[501].Properties.SuggestionState = "APPLIED"
+	h.bb.comments[501].State = "RESOLVED"
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.bb.ResolvedTasks) != 0 || len(h.st.Applied) != 1 || len(h.st.Closed) != 0 || len(h.bb.Calls) != 0 {
+		t.Errorf("resolved tasks = %v, applied = %v, closed = %v, calls = %v: want the applied stamp only",
+			h.bb.ResolvedTasks, h.st.Applied, h.st.Closed, h.bb.Calls)
 	}
 }

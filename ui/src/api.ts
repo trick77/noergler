@@ -120,7 +120,7 @@ export interface ActivityDay {
 
 /** How many findings of one team, severity and confidence band ended in
  *  one outcome on PRs merged in the window. Bands: "95+", "90-94", "<90",
- *  "unknown"; outcomes: fixed, disputed, closed, open. */
+ *  "unknown"; outcomes: applied, fixed, disputed, closed, open. */
 export interface FindingOutcome {
   team: string;
   severity: string;

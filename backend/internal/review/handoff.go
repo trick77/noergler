@@ -61,9 +61,10 @@ func (r *Reviewer) HandleReadyForReview(ctx context.Context, payload *webhook.Pa
 		r.log.WarnContext(ctx, prTag+": draft -> ready, findings unreadable, summary left as it is", logging.Err(err))
 		return
 	}
-	// An applied suggestion is fixed: not open here, and left unstamped
-	// for the next review to retire.
-	threads, _, posted := r.closeThreads(ctx, key, prTag, findings, 0, true)
+	// An applied suggestion is fixed: not open here, not in the count, and
+	// left for the next review to retire.
+	threads, applied, posted := r.closeThreads(ctx, key, prTag, findings, 0, true)
+	posted -= len(applied)
 	var open []render.HandoffThread
 	for _, f := range openOnly(threads) { // a row with no thread is closed there
 		open = append(open, render.HandoffThread{

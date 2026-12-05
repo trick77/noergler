@@ -170,7 +170,9 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   applied suggestion (`suggestionState` APPLIED, read by `closeThreads`)
   retires its finding on any review, full ones too (Bitbucket decides, not
   a diff): stamped only, no reply, never resolved; a task is resolved;
-  outcome `applied`.
+  outcome `applied`. Applied after its thread was resolved and stamped:
+  stays closed (reviews never re-read a stamped row; accepted), unless a
+  handoff reads it and unstamps it.
 - Finding replies: PR author only, answered and stamped once, never resolve;
   a plain reply tagging someone else is theirs, never answered (Webhook);
   a plain reply on a thread answered already still gets a call, answered
