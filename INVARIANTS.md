@@ -149,6 +149,15 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   wrapped in `"…"` is unwrapped as the last fallback, never with a marker put
   back on. One matcher for findings, fixed and pre-existing claims. Drops
   lower the verdict, never raise it.
+- Multi-line anchors (Bitbucket DC 10.2, measured 2026-12-05): the POST
+  needs both `multilineMarker` and `multilineSpan` (marker alone = 400);
+  `anchor.line` is the range's last line, the first is
+  `multilineMarker.startLine`. Apply replaces exactly the anchored line or
+  range with the whole block, so a multi-line suggestion gets ```suggestion
+  only with a validated `end_line` (one line: Apply would overwrite that
+  line alone). A bad `end_line` is cleared, never drops the finding; a moved
+  finding loses it. Range refused = posted single-line, plain fence; range
+  ignored (201 without marker) = edited to the plain fence.
 - Fixed claims (`ValidateFixed`): incremental runs only; one quoted line added
   or removed, none moved; reply, then resolve only if the reply landed; the
   row is stamped regardless. Limits are in the doc comment and decided. A

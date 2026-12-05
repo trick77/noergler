@@ -1268,6 +1268,10 @@ func (r *Reviewer) validateFindings(ctx context.Context, prTag string, findings 
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: moved finding on %s from line %d to %d, where its evidence is",
 			prTag, m.File, m.From, m.To))
 	}
+	for _, d := range v.RangeDropped {
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: dropped end_line on %s:%d-%d: %s",
+			prTag, d.File, d.Line, d.EndLine, d.Reason))
+	}
 	if len(v.Dropped) > 0 || len(v.Reanchored) > 0 {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: findings validated: %d kept (%d moved), %d dropped",
 			prTag, len(v.Kept), len(v.Reanchored), len(v.Dropped)))
@@ -1382,13 +1386,20 @@ func postedTasks(findings []inference.ReviewFinding, ids []int) int {
 // so the finding still reaches the PR. Any other failure fails it like a
 // comment: the task may exist with its answer lost, and a comment beside
 // it would say there is none.
+//
+// A finding with an EndLine is posted on its range. A range Bitbucket
+// refuses goes up on f.Line alone; one it took on a single line is edited
+// to a plain fence. Either way EndLine is cleared in findings, since a
+// suggestion fence on one line would let Apply replace that line alone
+// with a block written for the range.
 func (r *Reviewer) postInlineComments(ctx context.Context, l lang.Lang, labels []string, project, repo string, prID int, findings []inference.ReviewFinding) (ids []int, posted, failed int) {
 	ids = make([]int, len(findings))
 	for i, f := range findings {
 		var id int
 		var err error
 		if f.IsTask() {
-			id, err = r.bitbucket.PostInlineTask(ctx, project, repo, prID, f.File, f.Line, render.InlineComment(f, l, labels...))
+			id, err = r.postRanged(ctx, l, labels, project, repo, prID, &findings[i], true)
+			f = findings[i]
 			if status := bitbucket.Status(err); status >= 400 && status < 500 {
 				r.log.WarnContext(ctx, fmt.Sprintf("Failed to post blocking task on %s:%d, posting it as a comment: %v", f.File, f.Line, err))
 				findings[i].Blocking = inference.BlockingTaskFailed
@@ -1396,7 +1407,8 @@ func (r *Reviewer) postInlineComments(ctx context.Context, l lang.Lang, labels [
 			}
 		}
 		if !f.IsTask() {
-			id, err = r.bitbucket.PostInlineComment(ctx, project, repo, prID, f.File, f.Line, render.InlineComment(f, l, labels...))
+			id, err = r.postRanged(ctx, l, labels, project, repo, prID, &findings[i], false)
+			f = findings[i]
 		}
 		if err != nil {
 			failed++
@@ -1407,6 +1419,44 @@ func (r *Reviewer) postInlineComments(ctx context.Context, l lang.Lang, labels [
 		posted++
 	}
 	return ids, posted, failed
+}
+
+// postRanged posts f as a task or a comment, on its range when it has one,
+// and handles the range answers: rejected = posted again on f.Line alone,
+// re-rendered; ignored = kept, edited to the plain-fence body. f.EndLine is
+// cleared in both.
+func (r *Reviewer) postRanged(ctx context.Context, l lang.Lang, labels []string, project, repo string, prID int, f *inference.ReviewFinding, task bool) (int, error) {
+	post := func() (int, error) {
+		end := 0
+		if f.EndLine != nil {
+			end = *f.EndLine
+		}
+		body := render.InlineComment(*f, l, labels...)
+		if task {
+			return r.bitbucket.PostInlineTask(ctx, project, repo, prID, f.File, f.Line, end, body)
+		}
+		return r.bitbucket.PostInlineComment(ctx, project, repo, prID, f.File, f.Line, end, body)
+	}
+	id, err := post()
+	if f.EndLine == nil {
+		return id, err
+	}
+	end := *f.EndLine
+	switch {
+	case errors.Is(err, bitbucket.ErrRangeRejected):
+		r.log.WarnContext(ctx, fmt.Sprintf("range anchor rejected for %s:%d-%d, posting single-line", f.File, f.Line, end))
+		f.EndLine = nil
+		return post()
+	case errors.Is(err, bitbucket.ErrRangeIgnored):
+		f.EndLine = nil
+		if _, uerr := r.bitbucket.UpdatePRComment(ctx, project, repo, prID, id, 0, render.InlineComment(*f, l, labels...)); uerr != nil {
+			r.log.ErrorContext(ctx, fmt.Sprintf("range anchor ignored for %s:%d-%d, making the fence plain failed: %v", f.File, f.Line, end, uerr))
+		} else {
+			r.log.WarnContext(ctx, fmt.Sprintf("range anchor ignored for %s:%d-%d, fence made plain", f.File, f.Line, end))
+		}
+		return id, nil
+	}
+	return id, err
 }
 
 // recordRun writes the run row and returns its id.

@@ -174,6 +174,11 @@ type ReviewFinding struct {
 	Headline   *string
 	Suggestion *string
 
+	// EndLine is the last new-side line the finding's code spans, nil for
+	// one line. Missing, null or unparsable reads as nil, never a drop;
+	// ValidateFindings clears a range the diff does not bear out.
+	EndLine *int
+
 	// Evidence is the diff lines the finding rests on, copied verbatim.
 	// Nil when absent; ValidateFindings drops such a finding, the parser
 	// does not, so the drop is logged with its reason like every other.
@@ -211,6 +216,7 @@ func parseFinding(raw json.RawMessage) (ReviewFinding, bool) {
 	var probe struct {
 		File     *string          `json:"file"`
 		Line     *json.RawMessage `json:"line"`
+		EndLine  *json.RawMessage `json:"end_line"`
 		Severity *string          `json:"severity"`
 		Comment  *string          `json:"comment"`
 		// Confidence goes through coerceInt too: it is a REQUIRED field in the
@@ -246,6 +252,11 @@ func parseFinding(raw json.RawMessage) (ReviewFinding, bool) {
 		Comment:    *probe.Comment,
 		Headline:   probe.Headline,
 		Suggestion: probe.Suggestion,
+	}
+	if probe.EndLine != nil {
+		if n, ok := coerceInt(*probe.EndLine); ok {
+			out.EndLine = &n
+		}
 	}
 	if probe.Evidence != nil {
 		out.Evidence = coerceEvidence(*probe.Evidence)

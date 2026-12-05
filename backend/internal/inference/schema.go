@@ -11,7 +11,7 @@ const ReviewSchemaName = "review_response"
 //
 // It is also token-counted as part of the pre-flight fit check, because the
 // gateway bills it as input like everything else. The counted form uses ", "
-// and ": " separators, which brings the serialization to 2789 bytes. Go's
+// and ": " separators, which brings the serialization to 3276 bytes. Go's
 // json.Marshal is compact and would count fewer tokens for the same schema,
 // moving every pinned total in testdata/assemble_golden.json, so SchemaJSON
 // re-inserts the separators rather than marshalling.
@@ -44,10 +44,13 @@ func ReviewResponseSchema() map[string]any {
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
-					"required":             []any{"file", "line", "evidence", "severity", "category", "confidence", "headline", "comment", "suggestion", "blocking_rule"},
+					"required":             []any{"file", "line", "end_line", "evidence", "severity", "category", "confidence", "headline", "comment", "suggestion", "blocking_rule"},
 					"properties": map[string]any{
 						"file": map[string]any{"type": "string"},
 						"line": map[string]any{"type": "integer"},
+						// The range's last line, line for one line; code
+						// checks it (ValidateFindings).
+						"end_line": map[string]any{"type": []any{"integer", "null"}},
 						"evidence": map[string]any{
 							"type": "array", "minItems": 1, "maxItems": 5,
 							"items": map[string]any{"type": "string"},
@@ -186,8 +189,8 @@ const schemaJSON = `{"type": "object", "additionalProperties": false, "required"
 	`"required": ["file", "line", "why"], "properties": {"file": {"type": "string"}, "line": {"type": "integer"}, ` +
 	`"why": {"type": "string", "minLength": 1}}}}, ` +
 	`"findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, ` +
-	`"required": ["file", "line", "evidence", "severity", "category", "confidence", "headline", "comment", "suggestion", "blocking_rule"], ` +
-	`"properties": {"file": {"type": "string"}, "line": {"type": "integer"}, ` +
+	`"required": ["file", "line", "end_line", "evidence", "severity", "category", "confidence", "headline", "comment", "suggestion", "blocking_rule"], ` +
+	`"properties": {"file": {"type": "string"}, "line": {"type": "integer"}, "end_line": {"type": ["integer", "null"]}, ` +
 	`"evidence": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"}}, ` +
 	`"severity": {"type": "string", "enum": ["issue", "suggestion"]}, ` +
 	`"category": {"type": "string", "enum": ["bug", "security", "secret", "guideline", "contradiction"]}, ` +

@@ -64,15 +64,28 @@ const anchorSlack = 2
 //   - an evidence line must sit within anchorSlack of `line`, else the
 //     finding moves to the first evidence line when that line is unique in
 //     the file, else it is dropped;
-//   - a suggestion that is the code already at `line`, or only reorders
-//     `key: value` entries there, is dropped.
+//   - a suggestion that is the code already at `line` (at `line..end_line`
+//     with a valid range), or only reorders `key: value` entries there, is
+//     dropped;
+//   - `end_line` is kept only when it is not before `line`, the range spans
+//     at most FixMaxLines and the diff shows every line of it; otherwise it
+//     is cleared (RangeDropped), never the finding. A moved finding loses it.
 func ValidateFindings(findings []ReviewFinding, idx diff.AnchorIndex) Validation {
 	var v Validation
 	for _, f := range findings {
 		f.File = ShownPath(f.File, idx)
+		orig := f
+		var rangeWhy string
+		if f.EndLine != nil {
+			// Checked before validateOne, so the no-op check compares a
+			// suggestion only against a range the diff bears out.
+			if rangeWhy = rangeReason(idx[f.File], f.Line, *f.EndLine); rangeWhy != "" {
+				f.EndLine = nil
+			}
+		}
 		reason, line := validateOne(f, idx)
 		if reason != "" {
-			v.Dropped = append(v.Dropped, DroppedFinding{Finding: f, Reason: reason})
+			v.Dropped = append(v.Dropped, DroppedFinding{Finding: orig, Reason: reason})
 			continue
 		}
 		if line != f.Line {
@@ -82,12 +95,34 @@ func ValidateFindings(findings []ReviewFinding, idx diff.AnchorIndex) Validation
 			// The suggestion was written for the line the model cited.
 			// Bitbucket's Apply replaces the line the comment sits on, so
 			// keeping it would overwrite the new line with another line's
-			// fix. The comment still says what is wrong.
+			// fix. The comment still says what is wrong. The range was
+			// read from the cited line too.
 			f.Suggestion = nil
+			f.EndLine = nil
+		} else if rangeWhy != "" {
+			v.RangeDropped = append(v.RangeDropped, RangeDrop{File: f.File, Line: f.Line, EndLine: *orig.EndLine, Reason: rangeWhy})
 		}
 		v.Kept = append(v.Kept, f)
 	}
 	return v
+}
+
+// rangeReason says why line..end is no range a comment can span, "" when it
+// is one: not before line, at most FixMaxLines long, every line shown by the
+// diff (Bitbucket anchors only diff lines; a gap between hunks breaks it).
+func rangeReason(fa diff.FileAnchors, line, end int) string {
+	switch {
+	case end < line:
+		return "end_line before line"
+	case end-line+1 > FixMaxLines:
+		return fmt.Sprintf("range over %d lines", FixMaxLines)
+	}
+	for n := line; n <= end; n++ {
+		if !inDiff(fa, n) {
+			return fmt.Sprintf("line %d not in the diff", n)
+		}
+	}
+	return ""
 }
 
 // SettleVerdict sets the decision to what the PR summary's issue list
@@ -218,6 +253,16 @@ type Validation struct {
 	// Reanchored lists the kept findings whose line was moved to their
 	// evidence. Each one is a line the model got wrong.
 	Reanchored []Reanchor
+	// RangeDropped lists the kept findings whose end_line was cleared, and
+	// why. The finding stays, on its one line.
+	RangeDropped []RangeDrop
+}
+
+// RangeDrop is one end_line ValidateFindings cleared.
+type RangeDrop struct {
+	File          string
+	Line, EndLine int
+	Reason        string
 }
 
 // Reanchor is one finding moved from the line the model cited to the line
@@ -297,7 +342,11 @@ func validateOne(f ReviewFinding, idx diff.AnchorIndex) (DropReason, int) {
 	// Judged only where the model put it: a moved finding loses its
 	// suggestion, and comparing it against the new line would compare it
 	// with code it was never written for.
-	if f.Suggestion != nil && line == f.Line && isNoopSuggestion(*f.Suggestion, line, fa.Shown, anchors) {
+	end := 0
+	if f.EndLine != nil {
+		end = *f.EndLine
+	}
+	if f.Suggestion != nil && line == f.Line && isNoopSuggestion(*f.Suggestion, line, end, fa.Shown, anchors) {
 		return DropNoopSuggestion, 0
 	}
 	return "", line
@@ -523,7 +572,10 @@ var keyValueRE = regexp.MustCompile(`^['"]?([\pL\pN_.$-]+)['"]?[ \t]*:[ \t]*[^=\
 // would replace was not shown, the suggestion is not judged. Nor is one that
 // stops short of an evidence line right after the lines it replaces: the
 // finding quoted that line, so the suggestion deletes it.
-func isNoopSuggestion(suggestion string, line int, shown map[int]diff.ShownLine, evidence []uint64) bool {
+//
+// end > 0 is a validated end_line: the suggestion replaces exactly
+// line..end, so it is compared against those lines and no others.
+func isNoopSuggestion(suggestion string, line, end int, shown map[int]diff.ShownLine, evidence []uint64) bool {
 	var sug []string
 	for _, l := range strings.Split(suggestion, "\n") {
 		if strings.TrimSpace(l) != "" {
@@ -540,18 +592,33 @@ func isNoopSuggestion(suggestion string, line int, shown map[int]diff.ShownLine,
 	// genuine no-op keeps its finding; that is the cheaper mistake.
 	blank := diff.HashLine("")
 	var have []uint64
-	n := line
-	for ; len(have) < len(sug); n++ {
-		s, ok := shown[n]
-		if !ok {
+	if end > 0 {
+		for n := line; n <= end; n++ {
+			s, ok := shown[n]
+			if !ok {
+				return false
+			}
+			if s.Hash != blank {
+				have = append(have, s.Exact)
+			}
+		}
+		if len(have) != len(sug) {
 			return false
 		}
-		if s.Hash != blank {
-			have = append(have, s.Exact)
+	} else {
+		n := line
+		for ; len(have) < len(sug); n++ {
+			s, ok := shown[n]
+			if !ok {
+				return false
+			}
+			if s.Hash != blank {
+				have = append(have, s.Exact)
+			}
 		}
-	}
-	if next, ok := shown[n]; ok && slices.Contains(evidence, next.Hash) {
-		return false
+		if next, ok := shown[n]; ok && slices.Contains(evidence, next.Hash) {
+			return false
+		}
 	}
 
 	counts := map[uint64]int{}

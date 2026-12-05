@@ -431,8 +431,9 @@ Keep an alias for one release.
 
 The severity label is `Issue:` or `Suggestion:`. There is no emoji badge.
 A `suggestion` block is only emitted when the model supplied a concrete
-replacement; single-line replacements let Bitbucket render an "Apply suggestion"
-button.
+replacement; it gets Bitbucket's "Apply suggestion" button when it is one line
+or when the finding carries a validated `end_line`, which posts the comment on
+that line range and makes Apply replace exactly those lines.
 
 Then one summary comment per PR, edited in place on later runs. It opens with
 "PR review summary" ("PR Review-Zusammenfassung"). Its sections, in order:
