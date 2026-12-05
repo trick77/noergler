@@ -194,3 +194,117 @@ func TestFixedClaimOnAFailedRunIsIgnored(t *testing.T) {
 		t.Errorf("calls = %v, fixed = %v", h.bb.Calls, h.st.Fixed)
 	}
 }
+
+// appliedHarness is fixedHarness with the finding's suggestion applied in
+// Bitbucket: comment 501 reads suggestionState APPLIED.
+func appliedHarness(t *testing.T, evidence ...string) *harness {
+	t.Helper()
+	h := fixedHarness(t, evidence...)
+	h.bb.comments[501].Properties.SuggestionState = "APPLIED"
+	return h
+}
+
+// An applied suggestion retires the finding with no model involved:
+// stamped applied with the run id, no reply, thread left open.
+func TestAppliedSuggestionIsStampedOnly(t *testing.T) {
+	h := appliedHarness(t)
+	h.llm.review.Review.Fixed = nil
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if len(h.st.Applied) != 1 || h.st.Applied[0] != [2]int64{11, 1} {
+		t.Errorf("applied = %v, want row 11 stamped by run 1", h.st.Applied)
+	}
+	if len(h.bb.Calls) != 0 || len(h.bb.Replies) != 0 || len(h.st.Fixed) != 0 || len(h.st.Closed) != 0 {
+		t.Errorf("calls = %v, replies = %+v, fixed = %v, closed = %v: want the applied stamp only",
+			h.bb.Calls, h.bb.Replies, h.st.Fixed, h.st.Closed)
+	}
+	if p := h.llm.Reviews[0].Prompt; strings.Contains(p, "a.go:2 [issue]") {
+		t.Errorf("an applied finding must leave the previously-posted block:\n%s", p)
+	}
+	inSummary := func(h *harness) bool {
+		for _, c := range append(h.bb.Posted, h.bb.Updates...) {
+			if strings.Contains(c.Text, "old() leaks") {
+				return true
+			}
+		}
+		return false
+	}
+	if inSummary(h) {
+		t.Errorf("an applied finding must leave the PR summary: %+v", h.bb.Posted)
+	}
+	open := fixedHarness(t)
+	open.llm.review.Review.Fixed = nil
+	open.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+	if !inSummary(open) {
+		t.Errorf("control: an open finding must be in the PR summary: %+v", open.bb.Posted)
+	}
+	if n := slices.Index(h.bb.FetchedC, 501); n < 0 || slices.Index(h.bb.FetchedC[n+1:], 501) >= 0 {
+		t.Errorf("fetched = %v, want comment 501 read once", h.bb.FetchedC)
+	}
+}
+
+// Applied wins over a resolved thread: fixed, never stamped closed.
+func TestAppliedSuggestionOnAResolvedThreadIsApplied(t *testing.T) {
+	h := appliedHarness(t)
+	h.bb.comments[501].ThreadResolved = true
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if len(h.st.Applied) != 1 || len(h.st.Closed) != 0 {
+		t.Errorf("applied = %v, closed = %v: want applied, not closed", h.st.Applied, h.st.Closed)
+	}
+}
+
+// A model claim on an applied finding changes nothing: one applied stamp,
+// no reply, no resolve.
+func TestAppliedSuggestionWinsOverAFixedClaim(t *testing.T) {
+	h := appliedHarness(t, "func new() {}")
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if len(h.st.Applied) != 1 || len(h.st.Fixed) != 0 || len(h.bb.Calls) != 0 || len(h.bb.Replies) != 0 {
+		t.Errorf("applied = %v, fixed = %v, calls = %v, replies = %+v: want one applied stamp only",
+			h.st.Applied, h.st.Fixed, h.bb.Calls, h.bb.Replies)
+	}
+}
+
+// Bitbucket decides, not a diff: a full review retires it too.
+func TestAppliedSuggestionRetiresOnAFullReview(t *testing.T) {
+	h := appliedHarness(t)
+	h.st.lastCommit, h.st.hasLast = "", false
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if len(h.st.Applied) != 1 || h.st.Applied[0] != [2]int64{11, 1} || len(h.bb.Calls) != 0 {
+		t.Errorf("applied = %v, calls = %v: want row 11 stamped, no reply or resolve", h.st.Applied, h.bb.Calls)
+	}
+}
+
+// A run that did not succeed stamps nothing: the next review reads it again.
+func TestAppliedSuggestionOnAFailedRunIsNotStamped(t *testing.T) {
+	h := appliedHarness(t)
+	h.llm.review.Outcome = inference.OutcomeUnparseable
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if len(h.st.Applied) != 0 || len(h.bb.Calls) != 0 {
+		t.Errorf("applied = %v, calls = %v", h.st.Applied, h.bb.Calls)
+	}
+}
+
+// An applied task is resolved as a task, as a bot-fixed one is: the
+// stamped row leaves every later review. No reply.
+func TestAppliedSuggestionResolvesItsTask(t *testing.T) {
+	h := blockingHarness(t)
+	earlierTask(h, "No SQL in controllers.")
+	h.bb.comments[501].Properties.SuggestionState = "APPLIED"
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if !slices.Equal(h.bb.ResolvedTasks, []int{501}) || len(h.st.Applied) != 1 || len(h.bb.Replies) != 0 ||
+		slices.Contains(h.bb.Calls, "resolve:501") {
+		t.Errorf("resolved tasks = %v, applied = %v, replies = %v, calls = %v: want stamped, task resolved, no reply",
+			h.bb.ResolvedTasks, h.st.Applied, h.bb.Replies, h.bb.Calls)
+	}
+}

@@ -489,6 +489,19 @@ type Comment struct {
 	// RESOLVED (a task done). Bitbucket DC 7.2+.
 	Severity string `json:"severity"`
 	State    string `json:"state"`
+	// Properties.SuggestionState is UNAPPLIED on a comment with a
+	// suggestion block, APPLIED once someone clicked Apply. Applying edits
+	// nothing else of the comment (version and updatedDate stay), so this
+	// is the one trace.
+	Properties struct {
+		SuggestionState string `json:"suggestionState"`
+	} `json:"properties"`
+}
+
+// SuggestionApplied reports whether the comment's suggestion was applied in
+// Bitbucket.
+func (c *Comment) SuggestionApplied() bool {
+	return c.Properties.SuggestionState == "APPLIED"
 }
 
 // CommentAnchor is where a file comment sits. Line is 0 on a comment on the

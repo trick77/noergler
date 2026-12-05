@@ -926,6 +926,28 @@ func TestFetchPRCommentReadsThreadResolved(t *testing.T) {
 	}
 }
 
+// Apply on a suggestion leaves the comment's text and version alone; only
+// properties.suggestionState says it happened.
+func TestFetchPRCommentReadsSuggestionState(t *testing.T) {
+	_, c := newFake(t, jsonReply(200, `{"id":45,"version":0,"text":"x",`+
+		`"properties":{"repositoryId":1604,"suggestionState":"APPLIED","suggestionIndex":0}}`))
+	got, err := c.FetchPRComment(context.Background(), "PROJ", "r", 1, 45)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.SuggestionApplied() {
+		t.Errorf("suggestionState not read: %+v", got)
+	}
+	_, c = newFake(t, jsonReply(200, `{"id":46,"version":0,"text":"x",`+
+		`"properties":{"repositoryId":1604,"suggestionState":"UNAPPLIED"}}`))
+	if got, err = c.FetchPRComment(context.Background(), "PROJ", "r", 1, 46); err != nil {
+		t.Fatal(err)
+	}
+	if got.SuggestionApplied() {
+		t.Errorf("UNAPPLIED read as applied: %+v", got)
+	}
+}
+
 func TestCommentURL(t *testing.T) {
 	_, c := newFake(t, jsonReply(200, `{}`))
 	got := c.CommentURL("PROJ", "my-repo", 7, 501)

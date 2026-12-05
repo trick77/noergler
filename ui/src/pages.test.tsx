@@ -717,24 +717,34 @@ describe("FindingOutcomes", () => {
             outcome: "disputed",
             count: 2,
           },
+          {
+            team: "b",
+            severity: "issue",
+            confidence_band: "95+",
+            outcome: "applied",
+            count: 4,
+          },
         ]}
       />,
     );
+    expect(screen.getByText("Applied (suggestion)")).toBeDefined();
     const cells = (name: string) =>
       within(screen.getByText(name).closest("tr") as HTMLElement)
         .getAllByRole("cell")
         .map((c) => c.textContent);
     expect(cells("95+")).toEqual([
       "95+",
-      "4",
-      "3 (75%)",
+      "8",
+      "4 (50%)",
+      "3 (38%)",
       "0 (0%)",
       "0 (0%)",
-      "1 (25%)",
+      "1 (13%)",
     ]);
     expect(cells("<90")).toEqual([
       "<90",
       "2",
+      "0 (0%)",
       "0 (0%)",
       "2 (100%)",
       "0 (0%)",
@@ -742,11 +752,12 @@ describe("FindingOutcomes", () => {
     ]);
     expect(cells("All")).toEqual([
       "All",
-      "6",
-      "3 (50%)",
-      "2 (33%)",
+      "10",
+      "4 (40%)",
+      "3 (30%)",
+      "2 (20%)",
       "0 (0%)",
-      "1 (17%)",
+      "1 (10%)",
     ]);
     expect(screen.queryByText("90-94")).toBeNull();
   });

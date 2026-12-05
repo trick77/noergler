@@ -662,6 +662,67 @@ func TestFindings_FixedLeavesExisting(t *testing.T) {
 	}
 }
 
+// An applied suggestion stamps applied and fixed: out of ExistingFindings.
+// A fixed stamp already there is kept, the applied stamp lands once.
+func TestFindings_AppliedStampsFixed(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	id := upsert(t, s, key, "a")
+	first := run(t, s, id, "a", nil, "m")
+	for _, text := range []string{"applied", "fixed, then applied"} {
+		f := Finding{PullRequestID: id, RunID: first, FilePath: "a.go", LineNumber: 1, Severity: "issue", CommentText: text}
+		if err := s.InsertFinding(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ExistingFindings(ctx, key)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("findings = %+v, err = %v", got, err)
+	}
+	applied, fixedFirst := got[0].ID, got[1].ID
+	second := run(t, s, id, "b", nil, "m")
+	if err := s.MarkFindingFixed(ctx, fixedFirst, first); err != nil {
+		t.Fatal(err)
+	}
+	type stamps struct {
+		fixed, applied *time.Time
+		run            *int64
+	}
+	read := func(fid int64) stamps {
+		t.Helper()
+		var st stamps
+		if err := s.pool.QueryRow(ctx, `SELECT fixed_at, applied_at, fixed_run_id FROM findings WHERE id = $1`, fid).
+			Scan(&st.fixed, &st.applied, &st.run); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	before := read(fixedFirst)
+	for _, fid := range []int64{applied, fixedFirst} {
+		if err := s.MarkFindingApplied(ctx, fid, second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left, _ := s.ExistingFindings(ctx, key); len(left) != 0 {
+		t.Errorf("left = %+v, want none: applied is fixed", left)
+	}
+	a := read(applied)
+	if a.fixed == nil || a.applied == nil || a.run == nil || *a.run != second {
+		t.Errorf("applied stamps = %+v, want fixed_at, applied_at, fixed_run_id %d", a, second)
+	}
+	b := read(fixedFirst)
+	if b.applied == nil || b.fixed == nil || !b.fixed.Equal(*before.fixed) || b.run == nil || *b.run != first {
+		t.Errorf("fixed-then-applied stamps = %+v, want the earlier fixed_at and run %d kept", b, first)
+	}
+	// Once: a second call keeps the first applied stamp.
+	if err := s.MarkFindingApplied(ctx, applied, 0); err != nil {
+		t.Fatal(err)
+	}
+	if again := read(applied); !again.applied.Equal(*a.applied) {
+		t.Errorf("applied_at moved: %v -> %v", a.applied, again.applied)
+	}
+}
+
 // A closed finding stays in ExistingFindings (prompt and dedup still need
 // it), carrying its stamp; the first stamp wins.
 func TestFindings_ClosedStaysWithItsStamp(t *testing.T) {

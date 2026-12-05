@@ -7,16 +7,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// What became of a finding, first match wins: a fix (a later review's
-// checked fixed claim, or a fix noergler committed), the author's dispute,
-// its thread resolved without either, or still open.
+// What became of a finding, first match wins: its suggestion applied by
+// the author in Bitbucket, a fix (a later review's checked fixed claim, or
+// a fix noergler committed), the author's dispute, its thread resolved
+// without either, or still open.
 //
-// Every state but a committed fix is what the last review saw: a thread is
+// Every state but a committed fix is what the last review saw (an applied
+// suggestion too: a review reads it): a thread is
 // stamped resolved only when a review reads it, so one resolved after the
 // last review reads open. A deleted thread is never stamped (a 404 settles
 // it for one run only) and reads open too. A dispute is the first answered
 // reply's; a later one is not stored.
 const (
+	OutcomeApplied  = "applied"
 	OutcomeFixed    = "fixed"
 	OutcomeDisputed = "disputed"
 	OutcomeClosed   = "closed"
@@ -53,7 +56,8 @@ func (s *Store) FindingOutcomesSince(ctx context.Context, since time.Time) ([]Fi
 		            WHEN f.confidence >= 95 THEN $3
 		            WHEN f.confidence >= 90 THEN $4
 		            ELSE $5 END AS band,
-		       CASE WHEN f.fixed_at IS NOT NULL
+		       CASE WHEN f.applied_at IS NOT NULL THEN $10
+		            WHEN f.fixed_at IS NOT NULL
 		              OR EXISTS (SELECT 1 FROM finding_fixes x
 		                          WHERE x.finding_id = f.id AND x.outcome = 'committed') THEN $6
 		            WHEN f.dispute_text IS NOT NULL THEN $7
@@ -68,7 +72,7 @@ func (s *Store) FindingOutcomesSince(ctx context.Context, since time.Time) ([]Fi
 		   AND f.blocking_outcome IS DISTINCT FROM 'rule_removed'
 		 GROUP BY 1, 2, 3, 4
 		 ORDER BY 1, 2, 3, 4`,
-		[]any{since, BandUnknown, BandHigh, BandMid, BandLow, OutcomeFixed, OutcomeDisputed, OutcomeClosed, OutcomeOpen},
+		[]any{since, BandUnknown, BandHigh, BandMid, BandLow, OutcomeFixed, OutcomeDisputed, OutcomeClosed, OutcomeOpen, OutcomeApplied},
 		func(row pgx.CollectableRow, c *FindingOutcomeCount) error {
 			return row.Scan(&c.TeamSlug, &c.Severity, &c.Band, &c.Outcome, &c.Count)
 		})

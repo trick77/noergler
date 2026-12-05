@@ -480,6 +480,8 @@ type fakeStore struct {
 	Frozen    int
 	// Fixed is every MarkFindingFixed call as [findingID, runID].
 	Fixed [][2]int64
+	// Applied is every MarkFindingApplied call as [findingID, runID].
+	Applied [][2]int64
 	// Closed is every MarkFindingClosed call, Reopened every MarkFindingOpen.
 	Closed   []int64
 	Reopened []int64
@@ -983,6 +985,16 @@ func (f *fakeStore) MarkFindingFixed(_ context.Context, findingID, runID int64) 
 		return err
 	}
 	f.Fixed = append(f.Fixed, [2]int64{findingID, runID})
+	return nil
+}
+
+func (f *fakeStore) MarkFindingApplied(_ context.Context, findingID, runID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.err(); err != nil {
+		return err
+	}
+	f.Applied = append(f.Applied, [2]int64{findingID, runID})
 	return nil
 }
 

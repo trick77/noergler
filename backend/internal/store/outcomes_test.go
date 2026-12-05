@@ -38,6 +38,8 @@ func TestFindingOutcomesSince_ClassifiesMergedFindings(t *testing.T) {
 	removed := insert(merged, runID, 5, num(95), str("rule_removed"))
 	insert(merged, runID, 7, num(97), str("task")) // a task is no finding
 	committed := insert(merged, runID, 8, num(91), nil)
+	// Fixed by a claim, disputed, then its suggestion applied: applied wins.
+	applied := insert(merged, runID, 10, num(80), nil)
 	if _, err := s.RecordFindingFix(ctx, key, FindingFix{FindingID: committed, TeamSlug: "platform",
 		Outcome: FixCommitted, CommitSHA: "abc"}); err != nil {
 		t.Fatal(err)
@@ -53,6 +55,10 @@ func TestFindingOutcomesSince_ClassifiesMergedFindings(t *testing.T) {
 		s.MarkFindingReplied(ctx, disputed, str("the caller checks it")),
 		s.MarkFindingClosed(ctx, closed),
 		s.MarkFindingClosed(ctx, removed),
+		s.MarkFindingFixed(ctx, applied, runID),
+		s.MarkFindingReplied(ctx, applied, str("not mine")),
+		s.MarkFindingClosed(ctx, applied),
+		s.MarkFindingApplied(ctx, applied, runID),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -80,6 +86,7 @@ func TestFindingOutcomesSince_ClassifiesMergedFindings(t *testing.T) {
 		{BandMid, OutcomeDisputed}: 1,
 		{BandMid, OutcomeFixed}:    1, // committed by noergler, no claim yet
 		{BandLow, OutcomeClosed}:   1,
+		{BandLow, OutcomeApplied}:  1,
 		{BandUnknown, OutcomeOpen}: 1,
 	}
 	if len(got) != len(want) {

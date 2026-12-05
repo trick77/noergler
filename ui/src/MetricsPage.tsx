@@ -1201,7 +1201,7 @@ function ChartTip({ day, rows }: { day: string; rows: TipRow[] }) {
 }
 
 const BANDS = ["95+", "90-94", "<90", "unknown"] as const;
-const OUTCOMES = ["fixed", "disputed", "closed", "open"] as const;
+const OUTCOMES = ["applied", "fixed", "disputed", "closed", "open"] as const;
 
 /** One row per confidence band, all teams and severities summed, each
  *  outcome as a count and its share of the band: the numbers a confidence
