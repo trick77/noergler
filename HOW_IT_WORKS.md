@@ -380,7 +380,11 @@ finding's file the push added or removed and no line it moved (across the
 files the review showed), the thread gets a "Fixed in `<sha>`." reply and is
 then resolved, and the finding leaves dedup. A claim quoting only unchanged
 lines, or any moved one, is dropped and logged. A full review lists no ids:
-its diff is the whole PR, so every line reads as added.
+its diff is the whole PR, so every line reads as added. A finding whose
+suggestion the author applied in Bitbucket (Apply suggestion; the thread
+read finds it) is retired on any review, full ones too, with no model
+involved: stamped applied and fixed, no reply, thread left open, its task
+resolved.
 
 The summary is the PR's, never one push's: the comment is replaced on every
 run, so what it leaves out is gone. Its overview, strengths, security, test
@@ -713,7 +717,8 @@ and without resolving it: the author resolves the thread after looking.
 
 Below the team table, "What became of the findings" counts the inline
 findings of PRs merged in the window by confidence band (95+, 90-94, below
-90, not stored), each in one outcome, first match wins: fixed (a checked
+90, not stored), each in one outcome, first match wins: applied (its
+suggestion applied in Bitbucket), fixed (a checked
 fixed claim or a fix noergler committed), disputed by the author, thread
 resolved without either, open (`finding_outcomes`, `FindingOutcomesSince`;
 the API keeps team and severity too). Merged PRs only: an open PR's

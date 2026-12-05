@@ -269,12 +269,13 @@ export const en = {
     findingOutcomes: "What became of the findings",
     byConfidence: "By confidence",
     findingOutcomesNote:
-      "Inline findings of PRs merged in this window, by the confidence the review gave them. First match wins: fixed, disputed by the author, thread resolved without a fix, still open. All but a fix noergler committed are as the last review saw them: a thread resolved after it counts as open.",
+      "Inline findings of PRs merged in this window, by the confidence the review gave them. First match wins: suggestion applied, fixed, disputed by the author, thread resolved without a fix, still open. Applied means the author applied the finding's suggestion in Bitbucket. All but a fix noergler committed are as the last review saw them: a thread resolved after it counts as open.",
     noMergedFindings: "No findings on PRs merged in this window.",
     confidence: "Confidence",
     allBands: "All",
     bandUnknown: "not stored",
     outcome: {
+      applied: "Applied (suggestion)",
       fixed: "Fixed",
       disputed: "Disputed",
       closed: "Resolved, no fix",

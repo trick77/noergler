@@ -252,6 +252,7 @@ Go types:
 | `blocking_rule` | text | yes |  |  |
 | `blocking_outcome` | text | yes |  |  |
 | `category` | text | yes |  |  |
+| `applied_at` | timestamp with time zone | yes |  |  |
 
 Foreign keys:
 
@@ -900,6 +901,7 @@ erDiagram
         text blocking_rule
         text blocking_outcome
         text category
+        timestamp_with_time_zone applied_at
     }
     llm_calls {
         bigint id PK

@@ -166,7 +166,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   or removed, none moved; reply, then resolve only if the reply landed; the
   row is stamped regardless. Limits are in the doc comment and decided. A
   finding noergler committed (auto-fix): stamped only, no reply, never
-  resolved (user, 2026-11-13: the author resolves after looking).
+  resolved (user, 2026-11-13: the author resolves after looking). An
+  applied suggestion (`suggestionState` APPLIED, read by `closeThreads`)
+  retires its finding on any review, full ones too (Bitbucket decides, not
+  a diff): stamped only, no reply, never resolved; a task is resolved;
+  outcome `applied`.
 - Finding replies: PR author only, answered and stamped once, never resolve;
   a plain reply tagging someone else is theirs, never answered (Webhook);
   a plain reply on a thread answered already still gets a call, answered

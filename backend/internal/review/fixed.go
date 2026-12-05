@@ -75,7 +75,14 @@ func blockingOf(f store.Finding) inference.BlockingOutcome {
 // draft-to-ready) reads stamped threads too, and a reopened one loses its
 // stamp, so the banner and the next review agree. A cancelled ctx stops the
 // reads. Each outcome is one log line.
-func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag string, findings []store.Finding, limit int, handoff bool) (out []store.Finding, posted int) {
+//
+// A comment whose suggestion the author applied in Bitbucket is fixed,
+// whatever its thread or task says (applied wins over closed): it leaves
+// out and comes back in applied, AppliedAt set, as a fixed claim leaves
+// existing. Bitbucket decides, so on any review, full ones included. Not
+// stamped here (prepare has no run id yet): retireFixed stamps it, the
+// handoff never does.
+func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag string, findings []store.Finding, limit int, handoff bool) (out, applied []store.Finding, posted int) {
 	out = slices.Clone(findings)
 	now := time.Now()
 	var toRead []int // indexes into out, issues first when capped
@@ -110,6 +117,8 @@ func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag stri
 		case bitbucket.Status(err) == http.StatusNotFound:
 			f.ClosedAt = &now
 			deleted++
+		case err == nil && c.SuggestionApplied():
+			f.AppliedAt = &now
 		case err == nil && (c.ThreadResolved || taskDone(c)):
 			// A blocking task someone resolved is settled like a resolved
 			// thread: the author dealt with it on purpose.
@@ -153,7 +162,18 @@ func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag stri
 		}
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding thread(s) not read (%s), kept open", prTag, unread, why))
 	}
-	return out, posted
+	kept := out[:0]
+	for _, f := range out {
+		if f.AppliedAt != nil {
+			applied = append(applied, f)
+		} else {
+			kept = append(kept, f)
+		}
+	}
+	if len(applied) > 0 {
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding suggestion(s) applied on the PR, fixed", prTag, len(applied)))
+	}
+	return kept, applied, posted
 }
 
 // openOnly is the findings closeThreads left open.
@@ -194,6 +214,19 @@ func (r *Reviewer) validateFixed(ctx context.Context, plan *reviewPlan, claims [
 	return out
 }
 
+// splitApplied parts the plan's earlier findings into the ones whose
+// suggestion closeThreads read applied and the rest.
+func splitApplied(existing []store.Finding) (applied, rest []store.Finding) {
+	for _, f := range existing {
+		if f.AppliedAt != nil {
+			applied = append(applied, f)
+		} else {
+			rest = append(rest, f)
+		}
+	}
+	return applied, rest
+}
+
 // withoutFixed is existing less the findings this run retires.
 func withoutFixed(existing, fixed []store.Finding) []store.Finding {
 	if len(fixed) == 0 {
@@ -229,9 +262,27 @@ func withoutFixed(existing, fixed []store.Finding) []store.Finding {
 // Its blocking task is resolved all the same: the stamped row leaves every
 // later review, so a task left open would hold the merge unseen, out of
 // the summary and past a removed rule.
+//
+// A finding whose suggestion the author applied in Bitbucket (AppliedAt,
+// closeThreads) is the same: stamped applied, no reply, thread left open,
+// its task resolved.
 func (r *Reviewer) retireFixed(ctx context.Context, plan *reviewPlan, fixed []store.Finding, runID int64) {
 	for _, f := range fixed {
 		replied, resolved := false, false
+		if f.AppliedAt != nil {
+			if f.IsTask() && r.tasksOn() && f.BitbucketCommentID != nil {
+				if err := r.bitbucket.ResolveTask(ctx, plan.project, plan.repo, plan.prID, *f.BitbucketCommentID); err != nil {
+					r.log.WarnContext(ctx, fmt.Sprintf("%s: resolving the applied finding's task %d failed, it holds the merge until a person resolves it",
+						plan.prTag, *f.BitbucketCommentID), logging.Err(err))
+				} else {
+					resolved = true
+				}
+			}
+			safeDBErr(ctx, r.log, "MarkFindingApplied", func() error { return r.store.MarkFindingApplied(ctx, f.ID, runID) })
+			r.log.InfoContext(ctx, fmt.Sprintf("%s: finding %d retired: suggestion applied (%s:%d, %s), thread left open, task resolved %s",
+				plan.prTag, f.ID, f.FilePath, f.LineNumber, f.Severity, yesNo(resolved)))
+			continue
+		}
 		if f.BotFixCommit != nil {
 			if f.IsTask() && r.tasksOn() && f.BitbucketCommentID != nil {
 				if err := r.bitbucket.ResolveTask(ctx, plan.project, plan.repo, plan.prID, *f.BitbucketCommentID); err != nil {

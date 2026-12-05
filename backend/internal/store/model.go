@@ -391,6 +391,11 @@ type Finding struct {
 	// deleted on the PR: settled, out of the PR summary. Read back by
 	// ExistingFindings only, stamped by MarkFindingClosed.
 	ClosedAt *time.Time
+	// AppliedAt is set once the author applied the finding's suggestion in
+	// Bitbucket: fixed, by MarkFindingApplied. Set in memory by the review
+	// that read it; never read back (a stamped row is fixed, out of
+	// ExistingFindings).
+	AppliedAt *time.Time
 	// RunCommit is the source commit of the run that posted the finding: its
 	// line number belongs to that commit. Read by FindingByComment and
 	// FindingByID only.

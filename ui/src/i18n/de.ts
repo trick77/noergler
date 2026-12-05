@@ -260,13 +260,14 @@ export const de = {
     findingOutcomes: "Was aus den Findings wurde",
     byConfidence: "Nach Confidence",
     findingOutcomesNote:
-      "Inline-Findings der PRs, die in diesem Zeitraum gemerged wurden, nach der Confidence, die ihnen das Review gab. Die erste Zutreffende zählt: gefixt, vom Autor bestritten, Thread ohne Fix aufgelöst, noch offen. Ausser einem Fix, den noergler committet hat, gilt der Stand beim letzten Review: Ein Thread, der danach aufgelöst wurde, zählt als offen.",
+      "Inline-Findings der PRs, die in diesem Zeitraum gemerged wurden, nach der Confidence, die ihnen das Review gab. Die erste Zutreffende zählt: Vorschlag übernommen, gefixt, vom Autor bestritten, Thread ohne Fix aufgelöst, noch offen. Übernommen heisst, der Autor hat den Vorschlag des Findings in Bitbucket übernommen. Ausser einem Fix, den noergler committet hat, gilt der Stand beim letzten Review: Ein Thread, der danach aufgelöst wurde, zählt als offen.",
     noMergedFindings:
       "Keine Findings auf PRs, die in diesem Zeitraum gemerged wurden.",
     confidence: "Confidence",
     allBands: "Alle",
     bandUnknown: "nicht gespeichert",
     outcome: {
+      applied: "Übernommen (Vorschlag)",
       fixed: "Gefixt",
       disputed: "Bestritten",
       closed: "Aufgelöst ohne Fix",

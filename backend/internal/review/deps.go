@@ -153,6 +153,9 @@ type Store interface {
 	InsertFinding(ctx context.Context, f store.Finding) error
 	ExistingFindings(ctx context.Context, k store.PRKey) ([]store.Finding, error)
 	MarkFindingFixed(ctx context.Context, findingID, runID int64) error
+	// MarkFindingApplied retires a finding whose suggestion the author
+	// applied in Bitbucket (fixed.go).
+	MarkFindingApplied(ctx context.Context, findingID, runID int64) error
 	MarkFindingClosed(ctx context.Context, findingID int64) error
 	// MarkRuleRemoved settles a task whose rule left AGENTS.md (blocking.go).
 	MarkRuleRemoved(ctx context.Context, findingID int64) error

@@ -735,6 +735,17 @@ func (s *Store) MarkFindingFixed(ctx context.Context, findingID, runID int64) er
 	return err
 }
 
+// MarkFindingApplied retires a finding whose suggestion the author applied
+// in Bitbucket: applied and fixed. An earlier fixed stamp is kept (first
+// stamp wins, as MarkFindingFixed); a zero runID stamps no run.
+func (s *Store) MarkFindingApplied(ctx context.Context, findingID, runID int64) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE findings SET fixed_at = COALESCE(fixed_at, now()),
+			fixed_run_id = COALESCE(fixed_run_id, NULLIF($2::bigint, 0)), applied_at = now()
+		WHERE id = $1 AND applied_at IS NULL`, findingID, runID)
+	return err
+}
+
 // PRCost is the sum of priced runs, billed run-less attempts (an
 // unparseable response) and reply and question calls in nano-USD, or nil
 // when nothing was priced. Callers treat nil as "no known cost" and never

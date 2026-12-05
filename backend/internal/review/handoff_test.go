@@ -93,6 +93,24 @@ func TestReadyForReviewListsOpenThreadsOnTheSummary(t *testing.T) {
 	}
 }
 
+// An applied suggestion is fixed: not open in the banner, and not stamped
+// by the handoff (the next review retires it with its run id).
+func TestReadyForReviewLeavesAnAppliedSuggestionOut(t *testing.T) {
+	h := handoffHarness(t, 501, 502)
+	h.bb.comments[502].Properties.SuggestionState = "APPLIED"
+
+	h.r.HandleReadyForReview(t.Context(), readyPayload())
+
+	got := summaryText(h)
+	if !strings.Contains(got, "commentId=501") || strings.Contains(got, "commentId=502") {
+		t.Errorf("want 501 open and the applied 502 left out:\n%s", got)
+	}
+	if len(h.st.Applied) != 0 || len(h.st.Fixed) != 0 || len(h.st.Closed) != 0 {
+		t.Errorf("applied = %v, fixed = %v, closed = %v: the handoff stamps nothing",
+			h.st.Applied, h.st.Fixed, h.st.Closed)
+	}
+}
+
 func TestReadyForReviewWritesNothingWhenEveryThreadIsClosed(t *testing.T) {
 	h := handoffHarness(t, 501, 502)
 	var logs bytes.Buffer

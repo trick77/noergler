@@ -644,6 +644,7 @@ func TestMetricsActivityIsAnEmptyListWithoutActs(t *testing.T) {
 func TestMetricsCarriesFindingOutcomes(t *testing.T) {
 	h := newDashHarness(t)
 	h.st.outcomes = []store.FindingOutcomeCount{
+		{TeamSlug: "platform", Severity: "issue", Band: store.BandHigh, Outcome: store.OutcomeApplied, Count: 3},
 		{TeamSlug: "platform", Severity: "issue", Band: store.BandHigh, Outcome: store.OutcomeFixed, Count: 4},
 		{TeamSlug: "platform", Severity: "suggestion", Band: store.BandLow, Outcome: store.OutcomeOpen, Count: 2},
 	}
@@ -653,7 +654,8 @@ func TestMetricsCarriesFindingOutcomes(t *testing.T) {
 	if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics?days=7").Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []findingOutcomeBody{{"platform", "issue", "95+", "fixed", 4}, {"platform", "suggestion", "<90", "open", 2}}
+	want := []findingOutcomeBody{{"platform", "issue", "95+", "applied", 3}, {"platform", "issue", "95+", "fixed", 4},
+		{"platform", "suggestion", "<90", "open", 2}}
 	if !slices.Equal(got.Outcomes, want) {
 		t.Errorf("finding_outcomes = %+v, want %+v", got.Outcomes, want)
 	}

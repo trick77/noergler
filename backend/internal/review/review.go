@@ -364,8 +364,9 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// resolved or deleted on the PR is settled (user, 2026-10-28): the
 	// prompt shows it closed and without an id (not raised again, never
 	// claimed fixed), dedupe still holds its repeat back, and the summary's
-	// list and verdict leave it out.
-	existing, _ = r.closeThreads(ctx, key, prTag, existing, maxThreadChecks, false)
+	// list and verdict leave it out. One whose suggestion the author
+	// applied is fixed: out of all of it, retired in post.
+	existing, applied, _ := r.closeThreads(ctx, key, prTag, existing, maxThreadChecks, false)
 	// The root's rules from the target branch, never the PR's own: the
 	// branch a rule gates must not lift it. A rule no longer marked blocks
 	// nothing: its open tasks go.
@@ -513,7 +514,9 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		prAdded:         prAdded,
 		history:         history,
 		preUnknown:      preUnknown,
-		existing:        existing,
+		// The applied rows ride along, AppliedAt set, for post to retire:
+		// never listed, so never claimable.
+		existing:        slices.Concat(existing, applied),
 		existingUnknown: existingUnknown,
 		listed:          listed,
 		// Read from what the prompt carries (notFullContext): a deleted file
@@ -564,7 +567,8 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 
 	key, prTag, upsert := plan.key, plan.prTag, plan.upsert
 	project, repo, sourceCommit := plan.project, plan.repo, plan.sourceCommit
-	started, existing := plan.started, plan.existing
+	started := plan.started
+	applied, existing := splitApplied(plan.existing)
 
 	// One cost record per call, and only when the gateway reported one: an
 	// answer, or a stream cut after its usage, which was billed. The too-large
@@ -607,7 +611,10 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// new one on its line as a repeat. A half fix then posts what is left
 	// and resolves the old thread; a response that re-reports the very bug
 	// it claims fixed posts it again, so the bug stays flagged either way.
-	fixed := r.validateFixed(ctx, plan, result.Review.Fixed)
+	// A suggestion the author applied wins over a claim on the same finding:
+	// one stamp, no reply (validateFixed cannot accept one, it was never
+	// listed; this holds should that change).
+	fixed := withoutFixed(r.validateFixed(ctx, plan, result.Review.Fixed), applied)
 	// unfixed holds back repeats, settled ones included; the summary lists
 	// and counts only what is still open on the PR (prepare's closeThreads).
 	unfixed := withoutFixed(existing, fixed)
@@ -728,7 +735,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 		safeDBErr(ctx, r.log, "ResetRateLimitFailures", func() error { return r.store.ResetRateLimitFailures(ctx, key) })
 	}
 	r.recordFindings(ctx, prReviewID, runID, findings, postedIDs)
-	r.retireFixed(ctx, plan, fixed, runID)
+	r.retireFixed(ctx, plan, slices.Concat(applied, fixed), runID)
 
 	// The attempt row carries the run's id, so the feed can show this run's
 	// findings and cost without the dashboard having to guess which run a
