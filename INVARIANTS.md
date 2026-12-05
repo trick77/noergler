@@ -152,12 +152,16 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - Multi-line anchors (Bitbucket DC 10.2, measured 2026-12-05): the POST
   needs both `multilineMarker` and `multilineSpan` (marker alone = 400);
   `anchor.line` is the range's last line, the first is
-  `multilineMarker.startLine`. Apply replaces exactly the anchored line or
-  range with the whole block, so a multi-line suggestion gets ```suggestion
-  only with a validated `end_line` (one line: Apply would overwrite that
-  line alone). A bad `end_line` is cleared, never drops the finding; a moved
-  finding loses it. Range refused = posted single-line, plain fence; range
-  ignored (201 without marker) = edited to the plain fence.
+  `multilineMarker.startLine` (threads read there too). Each end carries
+  its own line type (`startLineType`, `lineType`), retry CONTEXT on both.
+  Apply replaces exactly the anchored line or range with the whole block,
+  so a multi-line suggestion gets ```suggestion only with a validated
+  `end_line` (one line: Apply would overwrite that line alone). A bad
+  `end_line` is cleared, never drops the finding; a moved finding loses it.
+  A range lost after the suggestion was written for it (invalid, refused =
+  posted single-line, ignored = 201 without marker, edited) = plain fence,
+  at any length (`PlainFence`). So is `end_line == line` with a multi-line
+  suggestion that repeats the next line: Apply would leave it twice.
 - Fixed claims (`ValidateFixed`): incremental runs only; one quoted line added
   or removed, none moved; reply, then resolve only if the reply landed; the
   row is stamped regardless. Limits are in the doc comment and decided. A

@@ -1032,6 +1032,53 @@ func TestRangeFindingPostsOnItsRange(t *testing.T) {
 	if got.Line != 1 || got.EndLine != 2 || !strings.Contains(got.Text, "```suggestion\npackage a\nfunc newer() {}\n```") {
 		t.Errorf("posted %+v, want lines 1..2 with a suggestion fence", got)
 	}
+	// Line 1 is context, line 2 added: each end its own type.
+	if got.Range.StartAdded || !got.Range.EndAdded {
+		t.Errorf("range = %+v, want a context start and an added end", got.Range)
+	}
+}
+
+// A one-line suggestion written for 1..2, the range refused: on line 1
+// alone Apply would replace one line with it, so the fence is plain.
+func TestRangeRejectedOneLineSuggestionIsPlain(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.rangeErr = fmt.Errorf("%w: %w", bitbucket.ErrRangeRejected,
+		&bitbucket.StatusError{Method: "POST", Path: "/comments", Status: 400})
+	f := rangeFinding()
+	f.Suggestion = ptrs("func newer() {}")
+	h.llm.review = okResultWith(f)
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.bb.Inline) != 1 {
+		t.Fatalf("posted %d inline comments, want 1", len(h.bb.Inline))
+	}
+	got := h.bb.Inline[0]
+	if got.EndLine != 0 || strings.Contains(got.Text, "```suggestion") || !strings.Contains(got.Text, "```\nfunc newer() {}\n```") {
+		t.Errorf("posted %+v, want line 1 alone with a plain fence", got)
+	}
+}
+
+// Range ignored, but the body holds no fence the range changes: nothing to
+// edit, no PUT.
+func TestRangeIgnoredSameBodyIsNotEdited(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.rangeErr = bitbucket.ErrRangeIgnored
+	f := rangeFinding()
+	f.Suggestion = nil
+	h.llm.review = okResultWith(f)
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.st.Findings) != 1 || h.st.Findings[0].BitbucketCommentID == nil {
+		t.Fatalf("stored %+v, want the posted comment", h.st.Findings)
+	}
+	id := *h.st.Findings[0].BitbucketCommentID
+	for _, u := range h.bb.Updates {
+		if u.Line == id {
+			t.Errorf("edited comment %d to an unchanged body: %q", id, u.Text)
+		}
+	}
 }
 
 // Bitbucket refuses the range: the finding goes up again on its first line,

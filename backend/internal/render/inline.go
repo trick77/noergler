@@ -37,10 +37,11 @@ func InlineComment(f inference.ReviewFinding, l lang.Lang, labels ...string) str
 		// Bitbucket DC 10.2's Apply replaces exactly the anchored line or
 		// range with the whole block. A multi-line block gets the fence
 		// only with a known range (EndLine); on one line Apply would
-		// overwrite that line alone with it, so it stays plain.
-		fence := "suggestion"
-		if f.EndLine == nil && strings.Contains(body, "\n") {
-			fence = ""
+		// overwrite that line alone with it, so it stays plain. PlainFence:
+		// the range it was written for is lost, so no fence at any length.
+		fence := ""
+		if !f.PlainFence && (f.EndLine != nil || !strings.Contains(body, "\n")) {
+			fence = "suggestion"
 		}
 		parts = append(parts, fmt.Sprintf(l.Pick("**Vorgeschlagene Änderung:**\n```%s\n%s\n```",
 			"**Suggested change:**\n```%s\n%s\n```"), fence, body))

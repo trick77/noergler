@@ -1423,33 +1423,48 @@ func (r *Reviewer) postInlineComments(ctx context.Context, l lang.Lang, labels [
 
 // postRanged posts f as a task or a comment, on its range when it has one,
 // and handles the range answers: rejected = posted again on f.Line alone,
-// re-rendered; ignored = kept, edited to the plain-fence body. f.EndLine is
-// cleared in both.
+// re-rendered; ignored = kept, edited to the plain-fence body unless that
+// is the body posted. Both clear f.EndLine and set f.PlainFence.
 func (r *Reviewer) postRanged(ctx context.Context, l lang.Lang, labels []string, project, repo string, prID int, f *inference.ReviewFinding, task bool) (int, error) {
-	post := func() (int, error) {
-		end := 0
+	post := func() (body string, id int, err error) {
+		var rng bitbucket.Range
 		if f.EndLine != nil {
-			end = *f.EndLine
+			rng = bitbucket.Range{End: *f.EndLine, StartAdded: f.RangeStartAdded, EndAdded: f.RangeEndAdded}
 		}
-		body := render.InlineComment(*f, l, labels...)
+		body = render.InlineComment(*f, l, labels...)
 		if task {
-			return r.bitbucket.PostInlineTask(ctx, project, repo, prID, f.File, f.Line, end, body)
+			id, err = r.bitbucket.PostInlineTask(ctx, project, repo, prID, f.File, f.Line, rng, body)
+		} else {
+			id, err = r.bitbucket.PostInlineComment(ctx, project, repo, prID, f.File, f.Line, rng, body)
 		}
-		return r.bitbucket.PostInlineComment(ctx, project, repo, prID, f.File, f.Line, end, body)
+		return body, id, err
 	}
-	id, err := post()
+	posted, id, err := post()
 	if f.EndLine == nil {
 		return id, err
 	}
 	end := *f.EndLine
+	// The range is lost: the suggestion was written for line..end, so on
+	// line alone no fence may offer Apply, however short the block.
+	lose := func() {
+		f.EndLine = nil
+		if end > f.Line {
+			f.PlainFence = true
+		}
+	}
 	switch {
 	case errors.Is(err, bitbucket.ErrRangeRejected):
 		r.log.WarnContext(ctx, fmt.Sprintf("range anchor rejected for %s:%d-%d, posting single-line", f.File, f.Line, end))
-		f.EndLine = nil
-		return post()
+		lose()
+		_, id, err = post()
+		return id, err
 	case errors.Is(err, bitbucket.ErrRangeIgnored):
-		f.EndLine = nil
-		if _, uerr := r.bitbucket.UpdatePRComment(ctx, project, repo, prID, id, 0, render.InlineComment(*f, l, labels...)); uerr != nil {
+		lose()
+		body := render.InlineComment(*f, l, labels...)
+		if body == posted {
+			return id, nil
+		}
+		if _, uerr := r.bitbucket.UpdatePRComment(ctx, project, repo, prID, id, 0, body); uerr != nil {
 			r.log.ErrorContext(ctx, fmt.Sprintf("range anchor ignored for %s:%d-%d, making the fence plain failed: %v", f.File, f.Line, end, uerr))
 		} else {
 			r.log.WarnContext(ctx, fmt.Sprintf("range anchor ignored for %s:%d-%d, fence made plain", f.File, f.Line, end))

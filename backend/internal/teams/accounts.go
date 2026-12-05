@@ -218,8 +218,8 @@ func (b *botSwitch) FetchPRChangeSet(ctx context.Context, project, repo string, 
 func (b *botSwitch) FetchFileBytes(ctx context.Context, project, repo, commit, path string) ([]byte, error) {
 	return b.c().FetchFileBytes(ctx, project, repo, commit, path)
 }
-func (b *botSwitch) PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error) {
-	return b.c().PostInlineComment(ctx, project, repo, prID, file, line, endLine, body)
+func (b *botSwitch) PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line int, rng bitbucket.Range, body string) (int, error) {
+	return b.c().PostInlineComment(ctx, project, repo, prID, file, line, rng, body)
 }
 func (b *botSwitch) PostPRComment(ctx context.Context, project, repo string, prID int, text string) (int, int, error) {
 	return b.c().PostPRComment(ctx, project, repo, prID, text)
@@ -242,8 +242,8 @@ func (b *botSwitch) FetchPRFileDiff(ctx context.Context, project, repo string, p
 func (b *botSwitch) OpenTasks(ctx context.Context, project, repo string, prID int) ([]bitbucket.Comment, error) {
 	return b.c().OpenTasks(ctx, project, repo, prID)
 }
-func (b *botSwitch) PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line, endLine int, body string) (int, error) {
-	return b.c().PostInlineTask(ctx, project, repo, prID, file, line, endLine, body)
+func (b *botSwitch) PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line int, rng bitbucket.Range, body string) (int, error) {
+	return b.c().PostInlineTask(ctx, project, repo, prID, file, line, rng, body)
 }
 func (b *botSwitch) PostPRTask(ctx context.Context, project, repo string, prID int, text string) (int, error) {
 	return b.c().PostPRTask(ctx, project, repo, prID, text)
