@@ -6,7 +6,7 @@
 
 Code review agent for typical private cloud corporate environments. The name is German for "Nörgler" (grumbler/complainer).
 
-Built for the realities of enterprise setups: self-hosted Bitbucket Server, on-prem Jira, an OpenAI-compatible LLM endpoint (e.g. a LiteLLM proxy), and corporate CA certificates. Receives PR webhooks, sends diffs to the LLM via the chat/completions or Responses API, and posts findings back as inline comments plus a summary comment on the PR.
+Built for the realities of enterprise setups: self-hosted Bitbucket Data Center (runs against 10.2), on-prem Jira, an OpenAI-compatible LLM endpoint (e.g. a LiteLLM proxy), and corporate CA certificates. Receives PR webhooks, sends diffs to the LLM via the chat/completions or Responses API, and posts findings back as inline comments plus a summary comment on the PR.
 
 ![noergler inline review comment](review.png)
 
