@@ -27,6 +27,7 @@ func (s conflictStub) ResolveConflict(context.Context, inference.ConflictRequest
 }
 
 func TestRunConflicts(t *testing.T) {
+	t.Parallel()
 	// A control with one conflict for the model, so T1 is a valid answer.
 	const control = "inv-config-timeout-values"
 	opt := baseOptions(t, conflictStub{})

@@ -213,6 +213,44 @@ func env(extra map[string]string) func(string) string {
 	return func(k string) string { return base[k] }
 }
 
+// smallCorpus is one seeded bug and one clean control: enough for every exit
+// code and view these orchestration tests check. The whole corpus costs a
+// prompt assembly (token counting) per case per run, ~2 min under -race.
+// TestRun_WritesTheJSONReport keeps it, so the stub stays a clean sweep over
+// every case; so does the -mix test, which always scores all of it.
+const smallCorpus = "nil-deref,clean-refactor"
+
+// smallCases is the corpus cut to smallCorpus, as run selects it.
+func smallCases(t *testing.T) []evals.Case {
+	t.Helper()
+	cases, err := evals.LoadCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cases, err = selectCases(cases, smallCorpus); err != nil {
+		t.Fatal(err)
+	}
+	return cases
+}
+
+// smallSeeded counts what perfectFindings counts, on smallCorpus only.
+func smallSeeded(t *testing.T) int {
+	t.Helper()
+	seeded := 0
+	for _, c := range smallCases(t) {
+		seeded += len(c.Expected) + len(c.ExpectedVisual) + len(c.ExpectedFixed)
+	}
+	return seeded
+}
+
+// smallOptions is baseOptions cut to smallCorpus.
+func smallOptions(t *testing.T, client evals.Reviewer) options {
+	t.Helper()
+	opt := baseOptions(t, client)
+	opt.only = smallCorpus
+	return opt
+}
+
 func baseOptions(t *testing.T, client evals.Reviewer) options {
 	t.Helper()
 	return options{
@@ -232,6 +270,7 @@ func baseOptions(t *testing.T, client evals.Reviewer) options {
 // An explicit empty -effort is set; an absent one is not. That difference is
 // the balanced level against the series level.
 func TestWasSet(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want bool
@@ -256,9 +295,10 @@ func TestWasSet(t *testing.T) {
 // Every seeded bug caught: exit 0, no error, and missed must be false or a
 // green run would be reported as a regression.
 func TestRun_CleanSweepIsNotAMiss(t *testing.T) {
+	t.Parallel()
 	// The corpus' own seeded bugs, answered exactly.
 	client, _ := perfectFindings(t)
-	missed, err := run(context.Background(), baseOptions(t, client))
+	missed, err := run(context.Background(), smallOptions(t, client))
 	if err != nil || missed {
 		t.Fatalf("run = (%v, %v), want (false, nil) on a clean sweep", missed, err)
 	}
@@ -266,7 +306,8 @@ func TestRun_CleanSweepIsNotAMiss(t *testing.T) {
 
 // A miss is exit 1: the one signal CI gates on.
 func TestRun_MissedBugReportsMissed(t *testing.T) {
-	missed, err := run(context.Background(), baseOptions(t, stubClient{}))
+	t.Parallel()
+	missed, err := run(context.Background(), smallOptions(t, stubClient{}))
 	if err == nil {
 		t.Fatal("want an error when every seeded bug is missed")
 	}
@@ -280,8 +321,9 @@ func TestRun_MissedBugReportsMissed(t *testing.T) {
 
 // A case that never completed is exit 2, not 1: it is not a prompt result.
 func TestRun_IncompleteRunIsNotAPromptRegression(t *testing.T) {
+	t.Parallel()
 	client := stubClient{outcome: inference.OutcomeTimedOut}
-	missed, err := run(context.Background(), baseOptions(t, client))
+	missed, err := run(context.Background(), smallOptions(t, client))
 	if err == nil {
 		t.Fatal("want an error when a case did not complete")
 	}
@@ -294,6 +336,7 @@ func TestRun_IncompleteRunIsNotAPromptRegression(t *testing.T) {
 }
 
 func TestRun_MissingCredentialsNamesThem(t *testing.T) {
+	t.Parallel()
 	opt := baseOptions(t, stubClient{})
 	opt.getenv = func(string) string { return "" }
 	missed, err := run(context.Background(), opt)
@@ -308,6 +351,7 @@ func TestRun_MissingCredentialsNamesThem(t *testing.T) {
 }
 
 func TestRun_UnreadablePromptIsNotAMiss(t *testing.T) {
+	t.Parallel()
 	opt := baseOptions(t, stubClient{})
 	opt.promptPath = filepath.Join(t.TempDir(), "absent.txt")
 	missed, err := run(context.Background(), opt)
@@ -323,6 +367,7 @@ func TestRun_UnreadablePromptIsNotAMiss(t *testing.T) {
 // survive: "not listed by the gateway for this key" is what told us the
 // alias was wrong.
 func TestRun_ClientBuilderErrorSurvives(t *testing.T) {
+	t.Parallel()
 	opt := baseOptions(t, stubClient{})
 	opt.newClient = func(evals.Settings, string) (evals.Reviewer, error) {
 		return nil, errNotServed
@@ -339,6 +384,7 @@ func TestRun_ClientBuilderErrorSurvives(t *testing.T) {
 // The -json report is the committed artifact, so it has to be written and
 // to carry the score.
 func TestRun_WritesTheJSONReport(t *testing.T) {
+	t.Parallel()
 	client, seeded := perfectFindings(t)
 	opt := baseOptions(t, client)
 	opt.jsonOut = filepath.Join(t.TempDir(), "run.json")
@@ -372,6 +418,7 @@ func TestRun_WritesTheJSONReport(t *testing.T) {
 // gets: both mean the prompt got worse. Covers the errors.Join wiring, which
 // TestRun_MissedBugReportsMissed only reaches through ErrMissed.
 func TestRun_InventedFindingOnACleanControlIsExitOne(t *testing.T) {
+	t.Parallel()
 	client, _ := perfectFindings(t)
 	// One well-formed finding on a clean control: a real file and a line its
 	// diff shows, quoted. A stray finding on a file the case never showed
@@ -393,7 +440,7 @@ func TestRun_InventedFindingOnACleanControlIsExitOne(t *testing.T) {
 		})
 		client.owner = append(client.owner, diff.NumberDiff(f.Diff))
 	}
-	missed, err := run(context.Background(), baseOptions(t, client))
+	missed, err := run(context.Background(), smallOptions(t, client))
 	if err == nil {
 		t.Fatal("want an error when a clean control gets a finding")
 	}
@@ -406,14 +453,14 @@ func TestRun_InventedFindingOnACleanControlIsExitOne(t *testing.T) {
 }
 
 func TestRun_ReportsEveryCaseOnStdout(t *testing.T) {
-	_, seeded := perfectFindings(t)
-	opt := baseOptions(t, stubClient{})
+	t.Parallel()
+	opt := smallOptions(t, stubClient{})
 	if _, err := run(context.Background(), opt); err == nil {
 		t.Fatal("want the missed-bug error")
 	}
 	out := opt.stdout.(*strings.Builder).String()
 	for _, want := range []string{"some-model", "effort some-level", "MISS",
-		fmt.Sprintf("seeded %d", seeded)} {
+		fmt.Sprintf("seeded %d", smallSeeded(t))} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout does not mention %q:\n%s", want, out)
 		}
@@ -439,7 +486,8 @@ func (c labelledClient) Label() string { return c.label }
 // The header names the level that was sent, so two runs on one model at
 // different resolved levels can be told apart.
 func TestRun_HeaderNamesTheLevelSent(t *testing.T) {
-	opt := baseOptions(t, labelledClient{label: "some-model-resolved"})
+	t.Parallel()
+	opt := smallOptions(t, labelledClient{label: "some-model-resolved"})
 	opt.effort = ""
 	_, _ = run(context.Background(), opt)
 	out := opt.stdout.(*strings.Builder).String()
@@ -450,6 +498,7 @@ func TestRun_HeaderNamesTheLevelSent(t *testing.T) {
 
 // -questions with a mode that would drop or misapply the brief is refused.
 func TestRun_QuestionsOnlyWithAPlainOrSampledRun(t *testing.T) {
+	t.Parallel()
 	opt := baseOptions(t, stubClient{})
 	opt.questionsPath, opt.confirm = "../../internal/evals/briefs/questions.txt", "run.json"
 	if _, err := run(context.Background(), opt); err == nil || !strings.Contains(err.Error(), "-questions") {
