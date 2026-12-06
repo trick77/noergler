@@ -14,3 +14,5 @@ steps:
   - { name: openapi lint, run: npx --yes @stoplight/spectral-cli@6.15.0 lint backend/api/openapi.yaml --ruleset .spectral.yaml }
 images:
   - {}
+allow:
+  - { rule: scaffold, path: .github/workflows/ci.yaml, why: "pilot of ship#116 (Dependabot auto-merge) ahead of its merge" }
