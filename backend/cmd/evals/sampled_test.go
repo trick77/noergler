@@ -76,14 +76,28 @@ func TestRun_TwoSamplesIsRefused(t *testing.T) {
 }
 
 // -mix needs no gateway: it must work with no credentials and no client.
-// -mix scores the whole corpus, so the report covers all of it; one report
-// stands in for both runs, the mixing itself is internal/evals' to test.
+// -mix scores the whole corpus, so the report covers all of it. The secondary
+// is the same run relabelled: one sampled run instead of two, and the labels
+// still show each file landed in its own role.
 func TestRun_MixScoresTwoReportsWithoutAGateway(t *testing.T) {
 	t.Parallel()
-	report := sampledReport(t, "p.json", "")
+	primary := sampledReport(t, "p.json", "")
+	blob, err := os.ReadFile(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run2 evals.Sampled
+	if err := json.Unmarshal(blob, &run2); err != nil {
+		t.Fatal(err)
+	}
+	run2.Model = "other-model"
+	if blob, err = json.Marshal(run2); err != nil {
+		t.Fatal(err)
+	}
+	secondary := writeFile(t, string(blob))
 	out := &strings.Builder{}
 	opt := options{
-		mix:     report + "," + report,
+		mix:     primary + "," + secondary,
 		jsonOut: filepath.Join(t.TempDir(), "mix.json"),
 		getenv:  func(string) string { return "" },
 		stdout:  out,
@@ -94,8 +108,7 @@ func TestRun_MixScoresTwoReportsWithoutAGateway(t *testing.T) {
 	if !strings.Contains(out.String(), evals.ViewMixVote) {
 		t.Errorf("stdout carries no mixed view:\n%s", out.String())
 	}
-	blob, err := os.ReadFile(opt.jsonOut)
-	if err != nil {
+	if blob, err = os.ReadFile(opt.jsonOut); err != nil {
 		t.Fatal(err)
 	}
 	var got evals.Mixed
@@ -104,6 +117,9 @@ func TestRun_MixScoresTwoReportsWithoutAGateway(t *testing.T) {
 	}
 	if len(got.Views) != 3 || got.Seeded == 0 {
 		t.Errorf("mixed report: %d view(s), %d seeded", len(got.Views), got.Seeded)
+	}
+	if !strings.HasPrefix(got.Primary, "some-model ") || !strings.HasPrefix(got.Secondary, "other-model ") {
+		t.Errorf("primary %q, secondary %q: each file must keep its role", got.Primary, got.Secondary)
 	}
 }
 
