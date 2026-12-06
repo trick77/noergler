@@ -213,12 +213,13 @@ func env(extra map[string]string) func(string) string {
 	return func(k string) string { return base[k] }
 }
 
-// smallCorpus is one seeded bug and one clean control: enough for every exit
-// code and view these orchestration tests check. The whole corpus costs a
+// smallCorpus is a plain seeded bug, a blocking one, a fix of an earlier
+// finding and a clean control: every kind of expectation the orchestration
+// counts, scores or consolidates. The whole corpus costs a
 // prompt assembly (token counting) per case per run, ~2 min under -race.
 // TestRun_WritesTheJSONReport keeps it, so the stub stays a clean sweep over
 // every case; so does the -mix test, which always scores all of it.
-const smallCorpus = "nil-deref,clean-refactor"
+const smallCorpus = "nil-deref,blocking-pii-log,incremental-fixed,clean-refactor"
 
 // smallCases is the corpus cut to smallCorpus, as run selects it.
 func smallCases(t *testing.T) []evals.Case {
@@ -409,8 +410,10 @@ func TestRun_WritesTheJSONReport(t *testing.T) {
 	if score.Extra != 0 {
 		t.Errorf("extra = %d, want 0 on a perfect review", score.Extra)
 	}
-	if out := opt.stdout.(*strings.Builder).String(); !strings.Contains(out, "wrote ") {
-		t.Errorf("stdout does not mention the report:\n%s", out)
+	// The stdout total too, on the corpus that has visual expectations.
+	if out := opt.stdout.(*strings.Builder).String(); !strings.Contains(out, "wrote ") ||
+		!strings.Contains(out, fmt.Sprintf("seeded %d", seeded)) {
+		t.Errorf("stdout does not mention the report and seeded %d:\n%s", seeded, out)
 	}
 }
 
