@@ -11,12 +11,14 @@ import (
 	"github.com/trick77/noergler/internal/evals"
 )
 
-// sampledReport runs a three-sample run against a stub that answers every
-// seeded bug every time, and returns the report it wrote.
-func sampledReport(t *testing.T, name string) string {
+// sampledReport runs a three-sample run on corpus (a -cases value, empty for
+// all of it) against a stub that answers every seeded bug every time, and
+// returns the report it wrote.
+func sampledReport(t *testing.T, name, corpus string) string {
 	t.Helper()
 	client, _ := perfectFindings(t)
 	opt := baseOptions(t, client)
+	opt.only = corpus
 	opt.samples = 3
 	opt.jsonOut = filepath.Join(t.TempDir(), name)
 	if missed, err := run(context.Background(), opt); err != nil || missed {
@@ -26,7 +28,8 @@ func sampledReport(t *testing.T, name string) string {
 }
 
 func TestRun_SampledWritesItsOwnReport(t *testing.T) {
-	path := sampledReport(t, "s.json")
+	t.Parallel()
+	path := sampledReport(t, "s.json", smallCorpus)
 	blob, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +51,8 @@ func TestRun_SampledWritesItsOwnReport(t *testing.T) {
 // A sampled run is judged by the vote: a reviewer that never finds anything
 // is exit 1, and the report is on disk before that verdict.
 func TestRun_SampledMissIsExitOneAfterTheReportIsWritten(t *testing.T) {
-	opt := baseOptions(t, stubClient{})
+	t.Parallel()
+	opt := smallOptions(t, stubClient{})
 	opt.samples = 3
 	opt.jsonOut = filepath.Join(t.TempDir(), "s.json")
 	missed, err := run(context.Background(), opt)
@@ -62,6 +66,7 @@ func TestRun_SampledMissIsExitOneAfterTheReportIsWritten(t *testing.T) {
 
 // Two samples form neither the series run nor a vote.
 func TestRun_TwoSamplesIsRefused(t *testing.T) {
+	t.Parallel()
 	opt := baseOptions(t, stubClient{})
 	opt.samples = 2
 	missed, err := run(context.Background(), opt)
@@ -71,11 +76,14 @@ func TestRun_TwoSamplesIsRefused(t *testing.T) {
 }
 
 // -mix needs no gateway: it must work with no credentials and no client.
+// -mix scores the whole corpus, so the report covers all of it; one report
+// stands in for both runs, the mixing itself is internal/evals' to test.
 func TestRun_MixScoresTwoReportsWithoutAGateway(t *testing.T) {
-	primary, secondary := sampledReport(t, "p.json"), sampledReport(t, "s.json")
+	t.Parallel()
+	report := sampledReport(t, "p.json", "")
 	out := &strings.Builder{}
 	opt := options{
-		mix:     primary + "," + secondary,
+		mix:     report + "," + report,
 		jsonOut: filepath.Join(t.TempDir(), "mix.json"),
 		getenv:  func(string) string { return "" },
 		stdout:  out,
@@ -100,7 +108,8 @@ func TestRun_MixScoresTwoReportsWithoutAGateway(t *testing.T) {
 }
 
 func TestRun_MixNamesWhatIsWrong(t *testing.T) {
-	good := sampledReport(t, "p.json")
+	t.Parallel()
+	good := sampledReport(t, "p.json", smallCorpus)
 	notJSON := filepath.Join(t.TempDir(), "bad.json")
 	if err := os.WriteFile(notJSON, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -122,7 +131,8 @@ func TestRun_MixNamesWhatIsWrong(t *testing.T) {
 // -rescore scores a finished report again from its own samples, with no
 // gateway and no credentials.
 func TestRun_RescoreReadsOnlyTheReport(t *testing.T) {
-	src := sampledReport(t, "s.json")
+	t.Parallel()
+	src := sampledReport(t, "s.json", smallCorpus)
 	out := &strings.Builder{}
 	opt := options{
 		rescore: src,
@@ -159,19 +169,16 @@ func TestRun_RescoreReadsOnlyTheReport(t *testing.T) {
 // -confirm consolidates a finished report with one more call per group, on
 // the client this run builds, and writes its own report.
 func TestRun_ConfirmConsolidatesASampledReport(t *testing.T) {
-	src := sampledReport(t, "s.json")
+	t.Parallel()
+	src := sampledReport(t, "s.json", smallCorpus)
 	client, _ := perfectFindings(t)
 	// Findings only: a confirmed report, like a sampled one, does not score
 	// screenshot lines.
-	cases, err := evals.LoadCorpus()
-	if err != nil {
-		t.Fatal(err)
-	}
 	seeded := 0
-	for _, c := range cases {
+	for _, c := range smallCases(t) {
 		seeded += len(c.Expected)
 	}
-	opt := baseOptions(t, client)
+	opt := smallOptions(t, client)
 	opt.confirm = src
 	opt.consolidatePath = "../../internal/evals/briefs/merge.txt"
 	opt.confirmGroups = 0 // below one is one
@@ -206,7 +213,7 @@ func TestRun_ConfirmConsolidatesASampledReport(t *testing.T) {
 		"missing brief":  func(o *options) { o.consolidatePath = "/nonexistent/brief.txt" },
 		"empty report":   func(o *options) { o.confirm = writeFile(t, `{"Samples":3}`) },
 	} {
-		bad := baseOptions(t, client)
+		bad := smallOptions(t, client)
 		bad.confirm, bad.consolidatePath = src, opt.consolidatePath
 		mutate(&bad)
 		if missed, err := run(context.Background(), bad); err == nil || missed {
@@ -227,6 +234,7 @@ func writeFile(t *testing.T, content string) string {
 // -cases runs only what it names, and a name the corpus does not have is an
 // error, never a smaller run.
 func TestRun_CasesLimitsTheRun(t *testing.T) {
+	t.Parallel()
 	client, _ := perfectFindings(t)
 	opt := baseOptions(t, client)
 	opt.only = "nil-deref, clean-rename"
