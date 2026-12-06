@@ -26,7 +26,7 @@ decision, not a cleanup.
   column. Regenerate in `backend/`: `SCHEMADOC_UPDATE=1` with a `SHIP_TEST_DSN`
   (doc header names the command).
 - Commit subjects + PR titles: Go style `area: what` (`review: …`, `store: …`), gated by ship; release notes list them by area.
-- Fresh clone: `ship hooks` before the first push (check, conform and init install it too); without the pre-push hook a push skips the gate.
+- Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
 - Merge ships nothing; release = `gh workflow run Release`, GitHub-hosted
   runners only, never a laptop.
 - `./scripts/smoke.sh` boots `serve` against `scripts/fakes`.
