@@ -1344,7 +1344,7 @@ describe("MetricsPage", () => {
         .getAttribute("aria-pressed"),
     ).toBe("false");
     // So does the address bar: a copied link names the window shown.
-    expect(window.location.search).toBe("");
+    await waitFor(() => expect(window.location.search).toBe(""));
     window.history.replaceState({}, "", "/metrics");
   });
 
