@@ -82,8 +82,8 @@ github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/tiktoken-go/tokenizer v0.10.0 h1:xcMbdR1D/rTF2/yEj1GQg3/jl5D9n5aQ546mr32di/w=
 github.com/tiktoken-go/tokenizer v0.10.0/go.mod h1:eLA0t6nGvn9mDc7gt90qt7pMat+gE9ViqwQ6l9B+tA4=
-github.com/trick77/ship/kit v0.23.1 h1:WcA2XqMaEAVIPl4YAM3nbbJ+eK6Wu+pjDuldlU3zcw0=
-github.com/trick77/ship/kit v0.23.1/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
+github.com/trick77/ship/kit v0.24.1 h1:n5rUa7TMqzx2rIPItGdCuEOtJFERhwp9MZEDfkWOOEU=
+github.com/trick77/ship/kit v0.24.1/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
 github.com/trick77/toolkit v0.15.0 h1:h/F4BMQb/4YfnsOc8sajgxxNR0PhOgg3CYJ7VdcK1ec=
 github.com/trick77/toolkit v0.15.0/go.mod h1:Nn9AYdxVVuDBfeW5cx3QK+E57FDToq3frAUyf5ftMQ0=
 github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM=
