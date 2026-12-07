@@ -20,6 +20,7 @@ import (
 
 	"github.com/trick77/noergler/internal/config"
 	"github.com/trick77/noergler/internal/httpstats"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // recorded is one request the fake server saw.
@@ -1600,17 +1601,13 @@ func TestDrainStopsOnAStalledBody(t *testing.T) {
 		done <- err
 	}()
 
-	select {
-	case err := <-done:
-		var tooLarge *ContentTooLarge
-		if !errors.As(err, &tooLarge) {
-			t.Fatalf("err = %v, want ContentTooLarge even when the drain is cut short", err)
-		}
-		if !tooLarge.Truncated {
-			t.Error("Truncated = false, want true when the drain was cut short")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("drain did not give up: the review worker would be held indefinitely")
+	err := waittest.Recv(t, "the drain giving up instead of holding the review worker", done)
+	var tooLarge *ContentTooLarge
+	if !errors.As(err, &tooLarge) {
+		t.Fatalf("err = %v, want ContentTooLarge even when the drain is cut short", err)
+	}
+	if !tooLarge.Truncated {
+		t.Error("Truncated = false, want true when the drain was cut short")
 	}
 }
 
@@ -1646,13 +1643,9 @@ func TestStalledBodyGivesUp(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() { done <- call(c) }()
-			select {
-			case err := <-done:
-				if !errors.Is(err, ErrBodyIdle) {
-					t.Fatalf("err = %v, want ErrBodyIdle", err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("read did not give up: the review worker would be held indefinitely")
+			err := waittest.Recv(t, "the read giving up instead of holding the review worker", done)
+			if !errors.Is(err, ErrBodyIdle) {
+				t.Fatalf("err = %v, want ErrBodyIdle", err)
 			}
 		})
 	}
@@ -1692,7 +1685,7 @@ func TestStalledBodyReachesTheObserver(t *testing.T) {
 // every read and the download completes.
 func TestTricklingBodyCompletes(t *testing.T) {
 	restore := bodyIdleTimeout
-	bodyIdleTimeout = time.Second
+	bodyIdleTimeout = 2 * time.Second
 	defer func() { bodyIdleTimeout = restore }()
 
 	_, c := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -1700,9 +1693,9 @@ func TestTricklingBodyCompletes(t *testing.T) {
 		for range 6 {
 			_, _ = io.WriteString(w, "x")
 			w.(http.Flusher).Flush()
-			// 1.2 s in all, past the bound, never 1 s silent: a loaded
-			// runner keeps ten times the gap in hand.
-			time.Sleep(200 * time.Millisecond)
+			// 2.4 s in all, past the 2 s bound, each gap far below it: a
+			// loaded runner may be 1.6 s late on any of them.
+			time.Sleep(400 * time.Millisecond)
 		}
 	})
 	got, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0)
