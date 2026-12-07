@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // gate is a controllable fake inference call: it reports entry, then blocks
@@ -84,10 +85,11 @@ func (g *gate) teamPeak(t string) int {
 // than hanging if they never do.
 func (g *gate) waitEntered(t *testing.T, n int) {
 	t.Helper()
+	ctx := waittest.Context(t)
 	for i := 0; i < n; i++ {
 		select {
 		case <-g.entered:
-		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
 			t.Fatalf("only %d of %d inference calls started", i, n)
 		}
 	}
@@ -125,7 +127,7 @@ func TestInferenceOverlapsAcrossPRs(t *testing.T) {
 	q := stagedQueue(g, 3, 3, &posted)
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	// Registered after Stop, so it runs BEFORE it: a failed assertion must
 	// unblock the gate or Stop waits on goroutines that never finish.
 	defer g.releaseAll()
@@ -150,7 +152,7 @@ func TestGlobalCapBinds(t *testing.T) {
 	q := stagedQueue(g, 2, 2, &posted)
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	// Registered after Stop, so it runs BEFORE it: a failed assertion must
 	// unblock the gate or Stop waits on goroutines that never finish.
 	defer g.releaseAll()
@@ -179,7 +181,7 @@ func TestConcurrencyOneIsSerial(t *testing.T) {
 	q := stagedQueue(g, 1, 1, &posted)
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	// Registered after Stop, so it runs BEFORE it: a failed assertion must
 	// unblock the gate or Stop waits on goroutines that never finish.
 	defer g.releaseAll()
@@ -206,7 +208,7 @@ func TestPerTeamCapLimitsOneTeam(t *testing.T) {
 	q := stagedQueue(g, 6, 2, &posted)
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	// Registered after Stop, so it runs BEFORE it: a failed assertion must
 	// unblock the gate or Stop waits on goroutines that never finish.
 	defer g.releaseAll()
@@ -234,7 +236,7 @@ func TestPerTeamCapAllowsOtherTeams(t *testing.T) {
 	q := stagedQueue(g, 6, 2, &posted)
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	// Registered after Stop, so it runs BEFORE it: a failed assertion must
 	// unblock the gate or Stop waits on goroutines that never finish.
 	defer g.releaseAll()
@@ -261,7 +263,7 @@ func TestGlobalCapBoundsAllTeams(t *testing.T) {
 	q := stagedQueue(g, 3, 2, &posted)
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	// Registered after Stop, so it runs BEFORE it: a failed assertion must
 	// unblock the gate or Stop waits on goroutines that never finish.
 	defer g.releaseAll()
@@ -314,7 +316,7 @@ func TestPostStagesNeverOverlap(t *testing.T) {
 	}, 3, 3, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	// Registered after Stop, so it runs BEFORE it: a failed assertion must
 	// unblock the gate or Stop waits on goroutines that never finish.
 	defer g.releaseAll()
@@ -355,7 +357,7 @@ func TestPanicInInferenceReleasesEverything(t *testing.T) {
 	}, 2, 2, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), prFor(1), "t")
 
@@ -364,11 +366,7 @@ func TestPanicInInferenceReleasesEverything(t *testing.T) {
 
 	// The pool slots must be free: a later review still completes.
 	q.Submit(key(2), prFor(2), "t")
-	select {
-	case <-ran:
-	case <-time.After(2 * time.Second):
-		t.Fatal("a panic leaked a pool slot or the hold")
-	}
+	waittest.Done(t, "the review after the panic (a leaked pool slot or hold blocks it)", ran)
 }
 
 // Stop drains the fixpoint: it must not return until the inference in flight
@@ -402,11 +400,7 @@ func TestStopWaitsForInferenceAndItsPost(t *testing.T) {
 
 	g.releaseAll()
 
-	select {
-	case <-stopped:
-	case <-time.After(3 * time.Second):
-		t.Fatal("Stop did not return after the work finished")
-	}
+	waittest.Done(t, "Stop after the work finished", stopped)
 
 	select {
 	case <-postDone:
@@ -430,7 +424,7 @@ func TestNestedSemaphoreNoDeadlock(t *testing.T) {
 	}, 3, 2, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	for i := 1; i <= total; i++ {
 		q.Submit(key(i), prFor(i), fmt.Sprintf("team-%d", i%4))
@@ -438,11 +432,7 @@ func TestNestedSemaphoreNoDeadlock(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() { posted.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("nested acquire deadlocked")
-	}
+	waittest.Done(t, "all posts (a nested acquire that deadlocks blocks them)", done)
 }
 
 // Stop finishes the round of work already in flight, and does NOT start
@@ -487,11 +477,7 @@ func TestStopDoesNotStartQueuedReviews(t *testing.T) {
 	})
 	g.releaseAll()
 
-	select {
-	case <-stopped:
-	case <-time.After(3 * time.Second):
-		t.Fatal("Stop did not return")
-	}
+	waittest.Done(t, "Stop", stopped)
 
 	// The bound that matters: shutdown ran the round already staged, not the
 	// backlog behind it. Some queued reviews must be left untouched.
@@ -533,7 +519,7 @@ func TestJobCannotOvertakeAReviewSkippedBySaturation(t *testing.T) {
 	}, 1, 1, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	defer g.releaseAll()
 
 	// Saturate: pool 1 plus stagedSlack prompts may be resident.
@@ -595,7 +581,7 @@ func TestJobThatStagesKeepsTheHold(t *testing.T) {
 	}), 2, 2, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	defer g.releaseAll()
 
 	// A job that stages, the way a keyword mention does.
@@ -658,7 +644,7 @@ func TestDequeueWithNoPayloadDoesNotHangStop(t *testing.T) {
 
 	select {
 	case <-stopped:
-	case <-time.After(2 * time.Second):
+	case <-waittest.Context(t).Done():
 		q.mu.Lock()
 		running := q.running
 		q.mu.Unlock()
@@ -684,7 +670,7 @@ func TestSaturatedPoolStopsPreparingReviews(t *testing.T) {
 	}, 1, 1, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	defer g.releaseAll()
 
 	// Pool of 1 plus stagedSlack: that many prompts may be resident, no more.
@@ -703,11 +689,7 @@ func TestSaturatedPoolStopsPreparingReviews(t *testing.T) {
 
 	// A job is still runnable despite the saturated pool.
 	q.SubmitJob(key(99), "t", "job", func(context.Context, Scheduler) bool { close(jobRan); return false })
-	select {
-	case <-jobRan:
-	case <-time.After(2 * time.Second):
-		t.Fatal("a job was blocked by the saturated pool")
-	}
+	waittest.Done(t, "the job beside the saturated pool", jobRan)
 }
 
 // The post stage runs on the review's own context, not the worker's job
@@ -727,16 +709,11 @@ func TestPostStageRunsOnTheReviewContext(t *testing.T) {
 	}, 2, 2, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	q.Submit(key(1), prFor(1), "t")
 
-	select {
-	case v := <-got:
-		if v != "from-the-review" {
-			t.Fatalf("post ctx value = %v, want the review's", v)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("post stage never ran")
+	if v := waittest.Recv(t, "the post stage", got); v != "from-the-review" {
+		t.Fatalf("post ctx value = %v, want the review's", v)
 	}
 }
 
@@ -746,7 +723,7 @@ func TestSpawnRunsUnderThePoolWithoutAHold(t *testing.T) {
 	g := newGate()
 	q := New(syncReview(func(context.Context, string, *webhook.Payload) {}), 4, 2, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	defer g.releaseAll()
 
 	for i := 0; i < 4; i++ {
@@ -785,16 +762,12 @@ func TestSpawnPanicReleasesTheSlot(t *testing.T) {
 	ran := make(chan struct{}, 1)
 	q := New(syncReview(func(context.Context, string, *webhook.Payload) {}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Spawn(context.Background(), key(1), "t", "note", func(context.Context) { panic("note exploded") })
 	q.Spawn(context.Background(), key(1), "t", "note", func(context.Context) { ran <- struct{}{} })
 
-	select {
-	case <-ran:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the panic leaked the only pool slot")
-	}
+	waittest.Done(t, "the call after the panic (a leaked slot blocks it)", ran)
 	waitFor(t, func() bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
@@ -818,15 +791,10 @@ func TestSpawnFromPostDoesNotDisturbTheReview(t *testing.T) {
 		return true
 	}, 2, 2, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), prFor(1), "t")
-	for _, ch := range []chan struct{}{posted, spawned} {
-		select {
-		case <-ch:
-		case <-time.After(2 * time.Second):
-			t.Fatal("the review's post or the spawned call never ran")
-		}
-	}
+	waittest.Done(t, "the review's post", posted)
+	waittest.Done(t, "the spawned call", spawned)
 	waitFor(t, func() bool { return !held(q, key(1)) })
 }

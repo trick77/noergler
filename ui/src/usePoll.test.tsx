@@ -183,8 +183,8 @@ describe("usePoll", () => {
       get: () => visibility,
     });
 
-    // An interval far past waitFor's second: only the return can explain a
-    // second request.
+    // An interval past waitFor's 30 s: only the return can explain a second
+    // request.
     render(<SleepProbe interval={60_000} />);
     await waitFor(() => expect(screen.getByText("n=1 awake")).toBeDefined());
 

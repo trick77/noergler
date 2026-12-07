@@ -9,6 +9,7 @@ import (
 
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // hold marks a key in flight the way the staged pipeline will: the review
@@ -52,7 +53,7 @@ func TestHeldKeyIsSkippedAndOthersProceed(t *testing.T) {
 	q.Submit(key(1), p1, "t")
 	q.Submit(key(2), p2, "t")
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	waitFor(t, func() bool {
 		mu.Lock()
@@ -100,9 +101,9 @@ func TestJobRunsWhileAnotherPRIsHeld(t *testing.T) {
 	q.SubmitJob(key(2), "t", "job", func(context.Context, Scheduler) bool { close(done); return false })
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
-	<-done
+	waittest.Done(t, "the unheld PR's job", done)
 }
 
 // Depth counts held items: they are genuinely waiting. The in-flight item
@@ -144,7 +145,7 @@ func TestSupersedeReplacesHeldPayload(t *testing.T) {
 	}
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	q.done1(key(1))
 
 	waitFor(t, func() bool {
@@ -168,10 +169,10 @@ func TestSynchronousReviewReleasesItsHold(t *testing.T) {
 	}), 1, 1, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 	q.Submit(key(1), payload("one"), "t")
 
-	<-ran
+	waittest.Done(t, "the review to run", ran)
 	waitFor(t, func() bool { return !held(q, key(1)) })
 }
 
@@ -190,14 +191,14 @@ func TestPanicReleasesTheHold(t *testing.T) {
 	}), 1, 1, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("one"), "t")
-	<-done
+	waittest.Done(t, "the panicking review", done)
 	waitFor(t, func() bool { return !held(q, key(1)) })
 
 	q.Submit(key(1), payload("two"), "t")
-	<-done
+	waittest.Done(t, "the review after the panic", done)
 }
 
 // A review that hands off keeps its PR held after it returns. This is the
@@ -216,10 +217,10 @@ func TestHandoffKeepsTheHold(t *testing.T) {
 	}, 1, 1, quietLogger())
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("one"), "t")
-	<-ran
+	waittest.Done(t, "the review to run", ran)
 
 	// Still held: the review returned but its work is outstanding.
 	if !held(q, key(1)) {
@@ -238,7 +239,7 @@ func TestHandoffKeepsTheHold(t *testing.T) {
 	// Whatever finishes the work releases the key, and the queued newer
 	// payload then runs.
 	q.done1(key(1))
-	<-ran
+	waittest.Done(t, "the review after the release", ran)
 	if got := runs.Load(); got != 2 {
 		t.Fatalf("runs = %d, want 2", got)
 	}
@@ -275,7 +276,7 @@ func TestJobForHeldPRWaitsForTheReview(t *testing.T) {
 	q.SubmitJob(key(2), "t", "job", record("merge-2"))
 
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	waitFor(t, func() bool {
 		mu.Lock()

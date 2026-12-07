@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
 	"github.com/trick77/ship/kit/logging"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func quietLogger() *slog.Logger {
@@ -38,18 +39,23 @@ func payload(title string) *webhook.Payload {
 	return p
 }
 
-// waitFor polls until cond holds or the deadline passes, so the tests do not
-// depend on a fixed sleep.
+// waitFor polls until cond holds, so the tests do not depend on a fixed sleep.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
+	waittest.For(t, "condition", cond)
+}
+
+// stopQueue is the deferred Stop. Stop has no timeout: after a failure it can
+// wait forever on the very goroutine the test found stuck, so a failed test
+// does not wait for it, and the failure is reported at once.
+func stopQueue(t *testing.T, q *Queue) {
+	t.Helper()
+	stopped := make(chan struct{})
+	go func() { q.Stop(); close(stopped) }()
+	if t.Failed() {
+		return
 	}
-	t.Fatal("condition not met within the deadline")
+	waittest.Done(t, "Stop", stopped)
 }
 
 func TestSingleReviewRunsAndCompletes(t *testing.T) {
@@ -62,7 +68,7 @@ func TestSingleReviewRunsAndCompletes(t *testing.T) {
 		mu.Unlock()
 	}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("first"), "t1")
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 1 })
@@ -92,7 +98,7 @@ func TestWorkerBindsTeamPerItem(t *testing.T) {
 
 	q := New(syncReview(func(ctx context.Context, _ string, _ *webhook.Payload) { record(ctx) }), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("a"), "payments")
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(teams) == 1 })
@@ -122,7 +128,7 @@ func TestDedupeCollapsesPendingSubmits(t *testing.T) {
 		}
 	}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("first"), "t1")
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(order) == 1 })
@@ -162,7 +168,7 @@ func TestReviewsAreSerializedAcrossPRs(t *testing.T) {
 		done.Add(1)
 	}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	for i := 1; i <= 5; i++ {
 		q.Submit(key(i), payload("p"), "t1")
@@ -198,7 +204,7 @@ func TestPanicInReviewDoesNotKillTheWorker(t *testing.T) {
 		mu.Unlock()
 	}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("boom"), "t1")
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 1 })
@@ -211,7 +217,7 @@ func TestPanicInJobDoesNotKillTheWorker(t *testing.T) {
 
 	q := New(syncReview(func(context.Context, string, *webhook.Payload) {}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.SubmitJob(key(1), "t1", "job", func(context.Context, Scheduler) bool { panic(errors.New("job exploded")) })
 	q.SubmitJob(key(2), "t1", "job", func(context.Context, Scheduler) bool { ran.Add(1); return false })
@@ -232,7 +238,7 @@ func TestJobsShareTheWorkerInArrivalOrderWithoutDedupe(t *testing.T) {
 		<-release
 	}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("p"), "t1")
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(order) == 1 })
@@ -293,10 +299,10 @@ func TestDepthExcludesTheItemInFlight(t *testing.T) {
 		<-release
 	}), 1, 1, quietLogger())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("a"), "t1")
-	<-started
+	waittest.Done(t, "the review to start", started)
 	q.Submit(key(2), payload("b"), "t1")
 
 	if got := q.Depth(); got != 1 {
@@ -320,7 +326,7 @@ func TestStartIsIdempotent(t *testing.T) {
 	q := New(syncReview(func(context.Context, string, *webhook.Payload) { runs.Add(1) }), 1, 1, quietLogger())
 	q.Start(context.Background())
 	q.Start(context.Background())
-	defer q.Stop()
+	defer stopQueue(t, q)
 
 	q.Submit(key(1), payload("a"), "t1")
 	waitFor(t, func() bool { return runs.Load() == 1 })
@@ -342,11 +348,7 @@ func TestSubmitNeverBlocks(t *testing.T) {
 		}
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Submit blocked on a backlog")
-	}
+	waittest.Done(t, "Submit on a backlog", done)
 	if got := q.Depth(); got != 500 {
 		t.Errorf("Depth() = %d, want 500", got)
 	}

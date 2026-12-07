@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/noergler/internal/config"
 	"github.com/trick77/noergler/internal/review"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func newTestRuntime(t *config.Team) *Runtime {
@@ -183,11 +184,7 @@ func TestRuntime_PersistDoesNotHoldTheWriteLock(t *testing.T) {
 				rt.ApplyClaims([]config.ProjectScope{{Key: "PLAT"}})
 				close(done)
 			}()
-			select {
-			case <-done:
-			case <-time.After(time.Second):
-				t.Error("ApplyClaims blocked behind the settings persist")
-			}
+			waittest.Done(t, "ApplyClaims during the settings persist", done)
 		})
 		return nil
 	})

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/trick77/noergler/internal/webhook"
 	"github.com/trick77/ship/kit/logging"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // syncBuf is a log sink the test may read while the worker still writes it.
@@ -34,11 +34,7 @@ func (b *syncBuf) String() string {
 // await fails the test instead of hanging the package when ch never closes.
 func await(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("%s did not happen", what)
-	}
+	waittest.Done(t, what, ch)
 }
 
 // The worker's end-of-turn line says what the turn did. A staged review has

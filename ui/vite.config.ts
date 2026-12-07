@@ -23,6 +23,10 @@ export default defineConfig({
     // test's DOM and every findByText hits duplicates.
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // Hang guards. Above asyncUtilTimeout (src/test/setup.ts), so a wait
+    // that fails reports what it waited for, not a bare test timeout.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     coverage: {
       provider: "v8",
       reporter: ["text-summary", "lcov"],

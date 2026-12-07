@@ -5,11 +5,13 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/trick77/noergler/internal/config"
 	"github.com/trick77/noergler/internal/lang"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func newOnboarder(t *testing.T, tm *config.Team, admin *fakeAdmin, bot *fakeBot, opts Options) *Onboarder {
@@ -286,8 +288,19 @@ func TestStrayRepoHooksKeepsListingOrderUnderConcurrency(t *testing.T) {
 		admin.repos["BIG"] = append(admin.repos["BIG"], map[string]any{"slug": s})
 		admin.hooks["BIG/"+s] = []map[string]any{goodHook(map[string]any{"id": float64(100 + i)})}
 	}
-	// Later slugs answer first.
+	// The first two listings wait for each other, so the overlap does not
+	// depend on scheduling; sequential listings run into the guard and fail
+	// the in-flight check below. Then later slugs answer first.
+	var entered atomic.Int64
+	gate := make(chan struct{})
 	admin.onList = func(_, repo string) {
+		if entered.Add(1) == 2 {
+			close(gate)
+		}
+		select {
+		case <-gate:
+		case <-time.After(waittest.HangGuard):
+		}
 		for i, s := range slugs {
 			if s == repo {
 				time.Sleep(time.Duration(len(slugs)-i) * 2 * time.Millisecond)
