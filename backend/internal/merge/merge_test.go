@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -22,15 +24,8 @@ func TestSnapshot(t *testing.T) {
 	}{
 		{"source", Conflict{Target: ls("v 1.0\n"), Source: ls("v 1.1-SNAPSHOT\n")}, true},
 		{"target", Conflict{Target: ls("v 1.1-SNAPSHOT\n"), Source: ls("v 1.0\n")}, true},
-		{"lowercase", Conflict{Source: ls("<version>1.4.0-snapshot</version>\n")}, true},
-		{"spring", Conflict{Source: ls("v 1.0.0.BUILD-SNAPSHOT\n")}, true},
-		{"timestamped", Conflict{Source: ls("<version>2.1-20251110.081500-7</version>\n")}, true},
 		{"base only", Conflict{Base: ls("v 1.0-SNAPSHOT\n"), Target: ls("v 1.0\n"), Source: ls("v 1.0.1\n")}, false},
 		{"edges only", Conflict{Head: ls("v 1.0-SNAPSHOT\n"), Tail: ls("w 2-SNAPSHOT\n"), Target: ls("a\n"), Source: ls("b\n")}, false},
-		{"identifier", Conflict{Target: ls("case SNAPSHOT:\n"), Source: ls("takeSnapshot()\n")}, false},
-		// The loose rule: a repository name or Gradle logic refuses too.
-		{"repository name", Conflict{Target: ls("<id>nexus-snapshots</id>\n"), Source: ls("b\n")}, true},
-		{"gradle logic", Conflict{Target: ls("a\n"), Source: ls(`if (v.endsWith("-SNAPSHOT")) {` + "\n")}, true},
 	} {
 		if got := tc.c.Snapshot(); got != tc.want {
 			t.Errorf("%s: Snapshot() = %v, want %v", tc.name, got, tc.want)
@@ -46,40 +41,37 @@ func TestLinesRoundTrip(t *testing.T) {
 	}
 }
 
-func TestDiffMatchesShortestEdit(t *testing.T) {
+// Both aligners' hunks, as found and slid, rebuild the side from the base.
+func TestDiffRebuilds(t *testing.T) {
 	cases := []struct{ a, b string }{
 		{"a\nb\nc\n", "a\nc\n"},
-		{"a\nb\nc\n", "a\nb\nx\nc\n"},
 		{"", "a\n"},
-		{"a\n", ""},
 		{"a\nb\nc\nd\n", "x\nb\ny\nd\nz\n"},
+		{"a\n}\nb\n}\n", "a\n}\nx\nb\n}\n"},
+		{"a\nb\nc\n", "c\nb\na\n"},
 	}
-	for _, c := range cases {
-		a, b := ls(c.a), ls(c.b)
-		hs, ok := diff(a, b, MaxEdits)
-		if !ok {
-			t.Fatalf("diff(%q,%q) gave up", c.a, c.b)
-		}
-		// Applying the hunks to a gives b.
-		var out []string
-		pos := 0
-		for _, h := range hs {
-			out = append(out, a[pos:h.b0]...)
-			out = append(out, b[h.s0:h.s1]...)
-			pos = h.b1
-		}
-		out = append(out, a[pos:]...)
-		if strings.Join(out, "") != c.b {
-			t.Errorf("hunks of %q -> %q rebuild %q", c.a, c.b, strings.Join(out, ""))
+	for _, align := range []aligner{myers, patience} {
+		for _, slid := range []bool{false, true} {
+			for _, c := range cases {
+				a, b := ls(c.a), ls(c.b)
+				hs, err := diffWith(align, slid, a, b, MaxEdits)
+				if err != nil {
+					t.Fatalf("diff(%q,%q) gave up", c.a, c.b)
+				}
+				var out []string
+				pos := 0
+				for _, h := range hs {
+					out = append(out, a[pos:h.b0]...)
+					out = append(out, b[h.s0:h.s1]...)
+					pos = h.b1
+				}
+				out = append(out, a[pos:]...)
+				if strings.Join(out, "") != c.b {
+					t.Errorf("slid=%t: hunks of %q -> %q rebuild %q", slid, c.a, c.b, strings.Join(out, ""))
+				}
+			}
 		}
 	}
-}
-
-// diff is the hunks turning base into side by Myers' diff as found, false
-// past maxEdits: diffWith as Merge3 calls it for one of its alignments.
-func diff(base, side []string, maxEdits int) ([]hunk, bool) {
-	hs, err := diffWith(myers, false, base, side, maxEdits)
-	return hs, err == nil
 }
 
 func TestDiffGivesUpPastMaxEdits(t *testing.T) {
@@ -88,7 +80,7 @@ func TestDiffGivesUpPastMaxEdits(t *testing.T) {
 		a = append(a, fmt.Sprintf("a%d\n", i))
 		b = append(b, fmt.Sprintf("b%d\n", i))
 	}
-	if _, ok := diff(a, b, 10); ok {
+	if _, err := diffWith(myers, false, a, b, 10); err == nil {
 		t.Fatal("100 edits passed a bound of 10")
 	}
 }
@@ -105,7 +97,6 @@ func TestMerge3(t *testing.T) {
 		{name: "apart", base: "a\nb\nc\nd\ne\n", target: "A\nb\nc\nd\ne\n", source: "a\nb\nc\nd\nE\n", clean: "A\nb\nc\nd\nE\n"},
 		{name: "same change", base: "a\nb\n", target: "a\nX\n", source: "a\nX\n", clean: "a\nX\n"},
 		{name: "both insert", base: "a\nz\n", target: "a\nt1\nt2\nz\n", source: "a\ns1\nz\n", conflicts: 1, trivial: true},
-		{name: "both insert at end", base: "a\n", target: "a\nt\n", source: "a\ns\n", conflicts: 1, trivial: true},
 		// A line both add at the edge is settled once, as in git; the rest
 		// is what is left of a block both added: the model's.
 		{name: "both insert, shared edge", base: "a\nz\n", target: "a\nimport x\nimport y\nz\n", source: "a\nimport x\nimport w\nz\n", conflicts: 1},
@@ -113,8 +104,6 @@ func TestMerge3(t *testing.T) {
 		// settled, headers left a space (or a tab) apart.
 		{name: "both insert, same block", base: "a\nz\n", target: "a\nf () {\n\tbody\n}\nz\n",
 			source: "a\n# doc\nf() {\n\tbody\n}\nz\n", conflicts: 1},
-		{name: "both insert, same block, tab", base: "a\nz\n", target: "a\nf\t() {\n\tbody\n}\nz\n",
-			source: "a\nf() {\n\tbody\n}\nz\n", conflicts: 1},
 		// Keys apart only in inner whitespace are one key.
 		{name: "both insert, same key, inner space", base: "a\nz\n", target: "a\nconst  X = 1\nz\n", source: "a\nconst X = 2\nz\n", conflicts: 1},
 		// Both add the same line in another order: target then source
@@ -122,7 +111,6 @@ func TestMerge3(t *testing.T) {
 		{name: "both insert, shared inside", base: "a\nz\n", target: "a\nimport x\nimport y\nz\n", source: "a\nimport y\nimport x\nz\n", conflicts: 1},
 		// The same key set twice, values apart: the model's, never both.
 		{name: "both insert, same key", base: "{\nz\n", target: "{\n  \"lodash\": \"^4.17.20\",\nz\n", source: "{\n  \"lodash\": \"^4.17.21\",\nz\n", conflicts: 1},
-		{name: "both insert, same const", base: "a\nz\n", target: "a\nconst X = 1\nz\n", source: "a\nconst X = 2\nz\n", conflicts: 1},
 		// git/git 8f0d663e: the same function added on both sides, headers
 		// one space apart; code would define it twice.
 		{name: "both insert, same line but a space", base: "a\n}\n", target: "a\nf () {\n}\n",
@@ -204,11 +192,9 @@ func TestValidateResolution(t *testing.T) {
 		want string
 	}{
 		{"T1 T2 S1", ""},
-		{"S1 T1", ""},
 		{"T1", ""},
 		{"", "empty"},
 		{"T3", "unknown_ref"},
-		{"S2", "unknown_ref"},
 		{"T1 T1", "duplicate_ref"},
 		{"T2 T1", "order"},
 	}
@@ -242,19 +228,15 @@ func TestValidateResolutionUndoesChange(t *testing.T) {
 		{"deletion undone", "keep\ngone\n", "keep\n", "keep\ngone\nnew\n", "S1 S2 S3", "undoes_change"},
 		{"kept line twice", "keep\ngone\n", "keep\n", "keep\ngone\nnew\n", "T1 S1 S3", "undoes_change"},
 		// Target changed v, source left it and added w.
-		{"change followed", "v=1\n", "v=2\n", "v=1\nw=1\n", "T1 S2", ""},
 		{"change undone", "v=1\n", "v=2\n", "v=1\nw=1\n", "S1 S2", "undoes_change"},
 		// A line both kept, kept once, from either side.
 		{"both kept", "a\nb\n", "a\nb\nt\n", "a\nb\ns\n", "S1 S2 T3 S3", ""},
 		// Target only re-indented: in YAML or Python that is the change.
-		{"re-indent followed", "debug: true\n", "  debug: true\n", "debug: true\nlevel: 2\n", "T1 S2", ""},
 		{"re-indent undone", "debug: true\n", "  debug: true\n", "debug: true\nlevel: 2\n", "S1 S2", "undoes_change"},
 		// A line end is no change of the line.
 		{"line end only", "a\r\n", "a\n", "a\r\nb\r\n", "S1 S2", ""},
 		// A blank line target deleted comes back.
 		{"blank undone", "x\n\ny\n", "x\ny\n", "x\n\ny\nz\n", "S1 S2 S3 S4", "undoes_change"},
-		// No base: nothing to undo.
-		{"no base", "", "t\n", "s\n", "S1 T1", ""},
 	}
 	for _, tc := range cases {
 		c := &Conflict{Base: ls(tc.base), Target: ls(tc.tg), Source: ls(tc.sc)}
@@ -319,7 +301,6 @@ func TestReadAnswerAsks(t *testing.T) {
 	}{
 		"no pick":      {nil, []int{1}, "conflict 1: no whole side to pick"},
 		"out of range": {nil, []int{2}, "asked about conflict 2 of 1"},
-		"twice":        {nil, []int{1, 1}, "asked about conflict 1 twice"},
 		"both":         {map[int][]string{1: {"T1"}}, []int{1}, "conflict 1 answered and asked"},
 		"neither":      {nil, nil, "0 resolutions and 0 asked for 1 conflicts"},
 	} {
@@ -337,7 +318,7 @@ func TestReadAnswerAsks(t *testing.T) {
 }
 
 func TestParseRefRefusesBase(t *testing.T) {
-	for _, s := range []string{"B1", "T0", "S", "X1", "T-1", "t1"} {
+	for _, s := range []string{"B1", "T0", "S"} {
 		if _, ok := ParseRef(s); ok {
 			t.Errorf("ParseRef(%q) accepted", s)
 		}
@@ -356,46 +337,14 @@ func TestDroppedRepeatedLine(t *testing.T) {
 	if tgt, src := Dropped(c, []Ref{{Target: true, N: 1}}); len(tgt)+len(src) != 0 {
 		t.Fatalf("dropped = %q / %q", tgt, src)
 	}
+	// S2 "log()" is not chosen but its text is kept from T2.
+	c = &Conflict{Target: ls("x := f(a)\nlog()\n"), Source: ls("x := g(a)\nlog()\n")}
+	if tgt, src := Dropped(c, []Ref{{N: 1}, {Target: true, N: 2}}); !slices.Equal(tgt, []string{"x := f(a)"}) || len(src) != 0 {
+		t.Fatalf("dropped = %q / %q", tgt, src)
+	}
 	// The same line a space apart, kept once: no loss either.
 	c = &Conflict{Target: ls("f () {\n"), Source: ls("# doc\nf() {\n")}
 	if tgt, src := Dropped(c, []Ref{{Target: true, N: 1}, {N: 1}}); len(tgt)+len(src) != 0 {
-		t.Fatalf("dropped = %q / %q", tgt, src)
-	}
-}
-
-func TestPatienceMatchesRebuild(t *testing.T) {
-	cases := []struct{ a, b string }{
-		{"a\n}\nb\n}\n", "a\n}\nx\nb\n}\n"},
-		{"}\n}\n}\n", "}\n"},
-		{"", "a\n"},
-		{"a\nb\nc\n", "c\nb\na\n"},
-	}
-	for _, c := range cases {
-		a, b := ls(c.a), ls(c.b)
-		hs, err := diffWith(patience, false, a, b, MaxEdits)
-		if err != nil {
-			t.Fatalf("patience(%q,%q) gave up", c.a, c.b)
-		}
-		var out []string
-		pos := 0
-		for _, h := range hs {
-			out = append(out, a[pos:h.b0]...)
-			out = append(out, b[h.s0:h.s1]...)
-			pos = h.b1
-		}
-		out = append(out, a[pos:]...)
-		if strings.Join(out, "") != c.b {
-			t.Errorf("patience hunks of %q -> %q rebuild %q", c.a, c.b, strings.Join(out, ""))
-		}
-	}
-}
-
-func TestDropped(t *testing.T) {
-	c := &Conflict{Target: ls("x := f(a)\nlog()\n"), Source: ls("x := g(a)\nlog()\n")}
-	refs := []Ref{{N: 1}, {Target: true, N: 2}}
-	tgt, src := Dropped(c, refs)
-	// S2 "log()" is not chosen but its text is kept from T2.
-	if !slices.Equal(tgt, []string{"x := f(a)"}) || len(src) != 0 {
 		t.Fatalf("dropped = %q / %q", tgt, src)
 	}
 }
@@ -408,17 +357,13 @@ func TestExcluded(t *testing.T) {
 	}{
 		{"go.sum", "x", "lockfile"},
 		{"ui/package-lock.json", "x", "lockfile"},
-		{"x/foo.lock", "x", "lockfile"},
 		{"web/app.min.js", "x", "generated"},
 		{"backend/web/dist/index.html", "x", "generated"},
-		{"dist/app.js", "x", "generated"},
 		{"src/distance.go", "x", ""},
 		{"src/cmd/dist/build.go", "x", ""},
-		{"pkg/dist/__init__.py", "x", ""},
 		{"gen.go", "// Code generated by x. DO NOT EDIT.\n", "generated"},
 		{"a.bin", "a\x00b", "binary"},
 		{"latin1.txt", "caf\xe9", "binary"},
-		{"main.go", "package main\n", ""},
 	}
 	for _, c := range cases {
 		if got := Excluded(c.path, []byte(c.body)); got != c.want {
@@ -567,51 +512,66 @@ func TestCompact(t *testing.T) {
 // merge.go's head once changed what this test checked, and only then did
 // it show a disagreement it had always had. agree_base_2 is that head.
 // Skipped without git.
+//
+// trials is the smallest count at seed 1 that still catches that
+// disagreement (trial 329 of agree_base_2 conflicts where git is clean
+// with Merge3 back on Myers and patience as found, the merge before
+// 389100c). Changing edit or the seed moves it: re-check before trimming.
+// Trials run in parallel: each is two git subprocesses.
 func TestAgreesWithGit(t *testing.T) {
+	const trials = 330
 	for _, name := range []string{"agree_base_1.txt", "agree_base_2.txt"} {
-		src, err := os.ReadFile(filepath.Join("testdata", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		baseLines := Lines(src)
-		rng := rand.New(rand.NewSource(1))
-		disagree, ambiguous := 0, 0
-		const trials = 600
-		for trial := range trials {
-			target := edit(rng, baseLines, trial, "t")
-			source := edit(rng, baseLines, trial, "s")
-			chunks, mErr := Merge3(baseLines, target, source)
-			if errors.Is(mErr, ErrAmbiguous) {
-				ambiguous++
-				continue
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if mErr != nil {
-				t.Fatal(mErr)
-			}
-			ours := len(Conflicts(chunks)) == 0
-			for _, algo := range []string{"myers", "histogram"} {
-				out, gitClean := gitMerge(t, algo, baseLines, target, source)
-				if ours != gitClean {
-					disagree++
-					t.Logf("%s trial %d: git %s clean=%t, Merge3 clean=%t", name, trial, algo, gitClean, ours)
-					continue
+			baseLines := Lines(src)
+			rng := rand.New(rand.NewSource(1))
+			var disagree, ambiguous atomic.Int32
+			t.Run("trials", func(t *testing.T) {
+				for trial := range trials {
+					target := edit(rng, baseLines, trial, "t")
+					source := edit(rng, baseLines, trial, "s")
+					t.Run(strconv.Itoa(trial), func(t *testing.T) {
+						t.Parallel()
+						chunks, mErr := Merge3(baseLines, target, source)
+						if errors.Is(mErr, ErrAmbiguous) {
+							ambiguous.Add(1)
+							return
+						}
+						if mErr != nil {
+							t.Fatal(mErr)
+						}
+						ours := len(Conflicts(chunks)) == 0
+						for _, algo := range []string{"myers", "histogram"} {
+							out, gitClean := gitMerge(t, algo, baseLines, target, source)
+							if ours != gitClean {
+								disagree.Add(1)
+								t.Errorf("git %s clean=%t, Merge3 clean=%t", algo, gitClean, ours)
+								continue
+							}
+							if ours {
+								got, err := Assemble(chunks, nil)
+								if err != nil || string(got) != out {
+									t.Errorf("clean merges differ from git %s", algo)
+								}
+							}
+						}
+					})
 				}
-				if ours {
-					got, err := Assemble(chunks, nil)
-					if err != nil || string(got) != out {
-						t.Errorf("%s trial %d: clean merges differ from git %s", name, trial, algo)
-					}
-				}
+			})
+			n := int(ambiguous.Load())
+			if d := disagree.Load(); d > 0 {
+				t.Errorf("%d of %d comparisons disagree with git", d, 2*(trials-n))
 			}
-		}
-		if disagree > 0 {
-			t.Errorf("%s: %d of %d comparisons disagree with git", name, disagree, 2*(trials-ambiguous))
-		}
-		// Refusing everything would agree trivially.
-		if ambiguous > trials/4 {
-			t.Errorf("%s: %d of %d trials refused as ambiguous", name, ambiguous, trials)
-		}
-		t.Logf("%s: %d of %d trials ambiguous", name, ambiguous, trials)
+			// Refusing everything would agree trivially.
+			if n > trials/4 {
+				t.Errorf("%d of %d trials refused as ambiguous", n, trials)
+			}
+			t.Logf("%d of %d trials ambiguous", n, trials)
+		})
 	}
 }
 

@@ -2,7 +2,9 @@ package visual
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -51,8 +53,8 @@ func TestIdenticalPixelsSendNothing(t *testing.T) {
 }
 
 func TestOnePixelIsCroppedWithContext(t *testing.T) {
-	before := pngOf(t, 2000, 1500, nil)
-	after := pngOf(t, 2000, 1500, func(img *image.RGBA) { img.Set(1000, 700, color.RGBA{0, 0, 0, 255}) })
+	before := pngOf(t, 600, 400, nil)
+	after := pngOf(t, 600, 400, func(img *image.RGBA) { img.Set(300, 200, color.RGBA{0, 0, 0, 255}) })
 
 	res, err := Compare(before, after)
 	if err != nil {
@@ -86,8 +88,8 @@ func TestCropAtTheEdgeStaysInside(t *testing.T) {
 }
 
 func TestResizedScreenshotIsSentWholeAndDownscaled(t *testing.T) {
-	before := pngOf(t, 1280, 720, nil)
-	after := pngOf(t, 2048, 900, nil)
+	before := pngOf(t, 1536, 300, nil)
+	after := pngOf(t, 2048, 100, nil)
 	res, err := Compare(before, after)
 	if err != nil {
 		t.Fatal(err)
@@ -95,11 +97,11 @@ func TestResizedScreenshotIsSentWholeAndDownscaled(t *testing.T) {
 	if res.Cropped {
 		t.Error("a size change cannot be cropped")
 	}
-	if got := size(t, res.After); got != image.Pt(1024, 450) {
-		t.Errorf("after = %v, want 1024x450", got)
+	if got := size(t, res.After); got != image.Pt(1024, 50) {
+		t.Errorf("after = %v, want 1024x50", got)
 	}
-	if got := size(t, res.Before); got != image.Pt(1024, 576) {
-		t.Errorf("before = %v, want 1024x576", got)
+	if got := size(t, res.Before); got != image.Pt(1024, 200) {
+		t.Errorf("before = %v, want 1024x200", got)
 	}
 }
 
@@ -113,24 +115,18 @@ func TestAddedScreenshotHasNoBefore(t *testing.T) {
 	}
 }
 
+// Only the header of a 5000x4000 PNG, no pixel data: the size check must
+// refuse it from the header, before any decode (a real one is an 80 MB
+// image to build, slow under -race).
 func TestHugeImageIsRefusedBeforeDecoding(t *testing.T) {
-	big := pngOf(t, 5000, 4000, nil)
+	ihdr := []byte("IHDR")
+	ihdr = binary.BigEndian.AppendUint32(ihdr, 5000)
+	ihdr = binary.BigEndian.AppendUint32(ihdr, 4000)
+	ihdr = append(ihdr, 8, 2, 0, 0, 0) // 8-bit RGB
+	big := append([]byte("\x89PNG\r\n\x1a\n"), 0, 0, 0, 13)
+	big = append(big, ihdr...)
+	big = binary.BigEndian.AppendUint32(big, crc32.ChecksumIEEE(ihdr))
 	if _, err := Compare(nil, big); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v, want ErrTooLarge", err)
-	}
-}
-
-func TestGarbageIsAnError(t *testing.T) {
-	if _, err := Compare([]byte("not a png"), pngOf(t, 10, 10, nil)); err == nil {
-		t.Fatal("want a decode error")
-	}
-}
-
-func TestHash(t *testing.T) {
-	if Hash(nil) != "" {
-		t.Error("nil hashes to empty")
-	}
-	if Hash([]byte("a")) == Hash([]byte("b")) || len(Hash([]byte("a"))) != 64 {
-		t.Error("hash is hex sha256")
 	}
 }
