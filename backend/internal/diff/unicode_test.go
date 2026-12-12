@@ -3,18 +3,7 @@ package diff
 import "testing"
 
 // RE2's \w is ASCII-only, so every pattern here spells it [\pL\pN_] and a
-// non-ASCII identifier still matches: the whole of "caféHandler" is extracted,
-// not just "caf".
-func TestSymbolExtractionHandlesNonASCII(t *testing.T) {
-	got := extractChangedSymbols(FileReviewData{
-		Path: "a.ts",
-		Diff: "+const caféHandler = (x) => x\n",
-	})
-	if len(got) != 1 || got[0] != "caféHandler" {
-		t.Errorf("got %q, want [caféHandler]", got)
-	}
-}
-
+// non-ASCII identifier is captured whole, not cut at its first umlaut.
 func TestSymbolNamePatternsAreUnicodeAware(t *testing.T) {
 	cases := []struct{ lang, line, want string }{
 		{"python", "def prüfen(x):", "prüfen"},

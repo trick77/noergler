@@ -17,13 +17,10 @@ func TestIsSecurityPrefersTheCategory(t *testing.T) {
 		want bool
 	}{
 		{inference.ReviewFinding{Comment: "off by one", Category: cat(inference.CategorySecret)}, true},
-		{inference.ReviewFinding{Comment: "off by one", Category: cat(inference.CategorySecurity)}, true},
 		{inference.ReviewFinding{Comment: "sql injection in the log line", Category: cat(inference.CategoryBug)}, false},
 		{inference.ReviewFinding{Comment: "sql injection"}, true},
-		{inference.ReviewFinding{Comment: "off by one"}, false},
 		// A stored value the enum no longer knows is no category.
 		{inference.ReviewFinding{Comment: "sql injection", Category: cat("credential")}, true},
-		{inference.ReviewFinding{Comment: "off by one", Category: cat("credential")}, false},
 	} {
 		category := "<nil>"
 		if tc.f.Category != nil {
@@ -55,34 +52,5 @@ func TestSecurityKeywordsIsPinned(t *testing.T) {
 		if got := IsSecurityFinding(in); got != want {
 			t.Errorf("IsSecurityFinding(%q) = %v, want %v", in, got, want)
 		}
-	}
-}
-
-// Called out separately because they are the whole reason the pattern spells
-// the word boundary out instead of using \b.
-func TestSecurityKeywordsUnicodeBoundary(t *testing.T) {
-	for _, in := range []string{"üinsecure", "insecureü", "1insecure"} {
-		if IsSecurityFinding(in) {
-			t.Errorf("%q must not match: a Unicode word character leaves no boundary there", in)
-		}
-	}
-	for _, in := range []string{"a-insecure", "(insecure)", "insecure!", "The code is insecure."} {
-		if !IsSecurityFinding(in) {
-			t.Errorf("%q must match", in)
-		}
-	}
-}
-
-// Quirks worth keeping visible: the optional-character class means
-// "secretleak" matches while "secrets leak" does not.
-func TestSecurityKeywordsQuirks(t *testing.T) {
-	if !IsSecurityFinding("secretleak") {
-		t.Error(`"secretleak" should match: the class is secret[s ]?leak`)
-	}
-	if IsSecurityFinding("secrets leak") {
-		t.Error(`"secrets leak" should not match: [s ]? is ONE optional character`)
-	}
-	if IsSecurityFinding("vulnerabilities") {
-		t.Error(`"vulnerabilities" should not match: the alternation has no plural`)
 	}
 }

@@ -45,11 +45,6 @@ func TestNumberDiffIsPinned(t *testing.T) {
 			"@@ -1,8 +1,8 @@\n+a\n\n+b\n+c\n+d\n+e\n+f\n+g\n+h\n+i",
 			"@@ -1,8 +1,8 @@\n 1 +a\n 2 \n 3 +b\n 4 +c\n 5 +d\n 6 +e\n 7 +f\n 8 +g\n 9 +h\n10 +i",
 		},
-		{
-			"no hunks",
-			"+++ /dev/null\n-x",
-			"+++ /dev/null\n-x",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

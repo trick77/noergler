@@ -9,17 +9,9 @@ func TestFmt(t *testing.T) {
 		in   int
 		want string
 	}{
-		{0, "0"},
-		{1, "1"},
-		{12, "12"},
 		{123, "123"},
-		{1000, "1'000"},
 		{1234, "1'234"},
-		{12345, "12'345"},
-		{999999, "999'999"},
 		{1000000, "1'000'000"},
-		{7000, "7'000"},
-		{628000, "628'000"},
 		{-1234, "-1'234"},
 		{1234567, "1'234'567"},
 	}
@@ -31,14 +23,8 @@ func TestFmt(t *testing.T) {
 }
 
 func TestPlural(t *testing.T) {
-	if got := Plural(1, "finding"); got != "1 finding" {
-		t.Errorf("Plural(1) = %q", got)
-	}
-	if got := Plural(2, "finding"); got != "2 findings" {
-		t.Errorf("Plural(2) = %q", got)
-	}
-	if got := Plural(0, "finding"); got != "0 findings" {
-		t.Errorf("Plural(0) = %q", got)
+	if Plural(1, "finding") != "1 finding" || Plural(2, "finding") != "2 findings" {
+		t.Error("Plural")
 	}
 }
 

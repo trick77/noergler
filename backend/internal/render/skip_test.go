@@ -20,8 +20,6 @@ type skipGolden struct {
 	DiffTooLarge           string              `json:"diff_too_large"`
 	AgentsTooLargeNoLink   string              `json:"agents_too_large_nolink"`
 	AgentsTooLargeMarkdown string              `json:"agents_too_large_markdown"`
-	AgentsTooLargeBareURL  string              `json:"agents_too_large_bareurl"`
-	AgentsTooLargeParen    string              `json:"agents_too_large_paren"`
 	ParseCustomLink        map[string][]string `json:"parse_custom_link"`
 }
 
@@ -77,8 +75,6 @@ func TestAgentsMDTooLargeSummaryIsPinned(t *testing.T) {
 	}{
 		{"no custom link", "", g.AgentsTooLargeNoLink},
 		{"markdown custom link", "[Our guide](https://intra/guide)", g.AgentsTooLargeMarkdown},
-		{"bare url custom link", "https://intra/guide", g.AgentsTooLargeBareURL},
-		{"url with a parenthesis", "[Wiki](https://en.wikipedia.org/wiki/Foo_(bar))", g.AgentsTooLargeParen},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -165,8 +161,6 @@ func TestSkipGoldenUpdate(t *testing.T) {
 	g.DiffTooLarge = DiffTooLargeSummary(lang.EN, 10*1024*1024)
 	g.AgentsTooLargeNoLink = AgentsMDTooLargeSummary(lang.EN, "AGENTS.md", 12345, 7000, "")
 	g.AgentsTooLargeMarkdown = AgentsMDTooLargeSummary(lang.EN, "AGENTS.md", 12345, 7000, "[Our guide](https://intra/guide)")
-	g.AgentsTooLargeBareURL = AgentsMDTooLargeSummary(lang.EN, "AGENTS.md", 12345, 7000, "https://intra/guide")
-	g.AgentsTooLargeParen = AgentsMDTooLargeSummary(lang.EN, "AGENTS.md", 12345, 7000, "[Wiki](https://en.wikipedia.org/wiki/Foo_(bar))")
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

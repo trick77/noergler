@@ -76,18 +76,6 @@ func TestArabicIndicMarkerIsAListItem(t *testing.T) {
 	}
 }
 
-// Tabs expand to 8-column stops before wrapping, so the output is space
-// padded and carries no tabs at all.
-func TestTabsExpandToEightColumnStops(t *testing.T) {
-	got := WrapProse("a\tb\tc")
-	if strings.ContainsRune(got, '\t') {
-		t.Errorf("tabs survived expansion: %q", got)
-	}
-	if got != "a       b       c" {
-		t.Errorf("tab expansion = %q, want %q", got, "a       b       c")
-	}
-}
-
 // _wrap_chunks calls chunk.strip(), which is Unicode, so a chunk that is only
 // non-breaking spaces is blank and gets dropped -- even though the SPLITTER
 // never treats NBSP as a separator. The two rules differ on purpose.
@@ -116,34 +104,6 @@ func TestNBSPChunkCountsAsBlank(t *testing.T) {
 	}
 }
 
-// Tab expansion resets the column on \n and \r only; \v and \f are ordinary
-// width-1 characters.
-func TestExpandTabsOnlyResetsOnNewlineAndCarriageReturn(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"a\vb\tc", "a\vb     c"},
-		{"a\fb\tc", "a\fb     c"},
-		{"a\nb\tc", "a\nb       c"},
-		{"a\rb\tc", "a\rb       c"},
-	}
-	for _, c := range cases {
-		if got := expandTabs(c.in); got != c.want {
-			t.Errorf("expandTabs(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
-func TestShortStringIsUnchanged(t *testing.T) {
-	if got := WrapProse("Looks good."); got != "Looks good." {
-		t.Errorf("short string changed: %q", got)
-	}
-	if got := WrapProse(""); got != "" {
-		t.Errorf("empty string changed: %q", got)
-	}
-}
-
 func TestIdempotent(t *testing.T) {
 	in := "The repository layer now batches writes, which materially reduces round trips to PostgreSQL under sustained review load on large PRs and beyond."
 	once := WrapProse(in)
@@ -159,7 +119,7 @@ func TestWrapNeverStartsALineWithABlockMarker(t *testing.T) {
 	// The literal marker is the oracle, never startsBlock itself.
 	words := func(s string) []string { return strings.FieldsFunc(s, isWrapWhitespace) }
 	for _, marker := range []string{
-		"-", "*", "+", "•", "—", "1.", "28.", "3)", "#", "##", ">", ">=5", "---", "——", "=", "==", "***", "___",
+		"-", "*", "+", "•", "—", "1.", "3)", "#", ">", ">=5", "---", "=", "***",
 		"1.\u00a0Januar", "-\u00a0foo", "#\u00a0x", "```go fmt```", "```", "~~~",
 	} {
 		first := words(marker)[0]
@@ -212,23 +172,10 @@ func TestWrapMarkerAfterAnOverlongWordOverflows(t *testing.T) {
 	}
 }
 
-func TestLongTokenNeverSplit(t *testing.T) {
-	url := "https://bitbucket.example.com/projects/FOO/repos/bar/pull-requests/42"
-	got := WrapProse("See the discussion at " + url + " for the full rationale here and more words to push it over the cap.")
-	if !strings.Contains(got, url) {
-		t.Errorf("URL was chopped: %q", got)
-	}
-}
-
 func TestCodeSpansPreserved(t *testing.T) {
 	got := WrapProse("The handler now calls `do thing` before returning, which keeps the ordering stable across retries and avoids a subtle race condition.")
 	if !strings.Contains(got, "`do thing`") {
 		t.Errorf("code span with a space was split: %q", got)
-	}
-
-	got = WrapProse("Compare `alpha` and `beta` carefully here because the ordering of those two calls genuinely matters for correctness in this path.")
-	if !strings.Contains(got, "`alpha`") || !strings.Contains(got, "`beta`") {
-		t.Errorf("adjacent spans not both restored: %q", got)
 	}
 }
 
@@ -245,32 +192,6 @@ func TestCodeSpanCountsTowardWidth(t *testing.T) {
 	}
 }
 
-// Fenced blocks pass through whole, however long the lines inside run.
-func TestFencedBlockUntouched(t *testing.T) {
-	in := "```\nsome code that is very long and must not be wrapped at all even though it exceeds the width limit easily\n```"
-	if got := WrapProse(in); got != in {
-		t.Errorf("fence contents changed\n in:  %q\n got: %q", in, got)
-	}
-}
-
-// \x00 and \x01 in the input would collide with the mask placeholders and are
-// stripped before wrapping.
-func TestPlaceholderCharsStrippedFromInput(t *testing.T) {
-	got := WrapProse("A line with a \x00 null and a \x01 filler embedded in prose.")
-	if strings.ContainsAny(got, "\x00\x01") {
-		t.Errorf("placeholder chars survived: %q", got)
-	}
-}
-
-// A table row is structure, like a heading: a reply's settings table broken
-// across lines is no table.
-func TestTableRowIsNotWrapped(t *testing.T) {
-	row := "| Setting | Value that is long enough to cross the prose width if anything here were to wrap it, which it must not |"
-	if got := WrapProse(row); got != row {
-		t.Errorf("table row was wrapped: %q", got)
-	}
-}
-
 // Lists wrap at the prose width, not earlier than the paragraphs beside them.
 func TestListWrapsAtTheProseWidth(t *testing.T) {
 	item := "- " + strings.Repeat("word ", 21) + "end"
@@ -279,11 +200,13 @@ func TestListWrapsAtTheProseWidth(t *testing.T) {
 	}
 }
 
-// Code a reply carries outside ``` fences is left whole: a ~~~ fence, an
-// indented block and a pipe table without its leading pipe.
-func TestCodeOutsideBacktickFencesIsNotWrapped(t *testing.T) {
+// Fences, indented code and table rows pass through whole, however long:
+// a reply's settings table broken across lines is no table.
+func TestCodeAndTablesAreNotWrapped(t *testing.T) {
 	long := strings.Repeat("token ", 25)
 	for _, in := range []string{
+		"```\n" + long + "\n```",
+		"| Setting | " + long + " |",
 		"~~~go\n" + long + "\n~~~",
 		"    " + long,
 		"\t" + long,

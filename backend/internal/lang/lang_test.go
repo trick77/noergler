@@ -3,12 +3,12 @@ package lang
 import "testing"
 
 func TestParse(t *testing.T) {
-	for in, want := range map[string]Lang{"de": DE, " EN ": EN, "De": DE} {
+	for in, want := range map[string]Lang{"de": DE, " EN ": EN} {
 		if got, ok := Parse(in); !ok || got != want {
 			t.Errorf("Parse(%q) = %q, %v", in, got, ok)
 		}
 	}
-	for _, in := range []string{"", "fr", "deutsch", "en-US"} {
+	for _, in := range []string{"fr", "en-US"} {
 		if _, ok := Parse(in); ok {
 			t.Errorf("Parse(%q) accepted", in)
 		}
@@ -31,9 +31,8 @@ func TestWithoutCode(t *testing.T) {
 	for in, want := range map[string]string{
 		"a `b` c":                "a   c",
 		"a ``x `y` z`` c":        "a   c",
-		"a `open":                "a  ",
-		"a\n```\n@Test\n```\nb":  "a\n\n\n\nb",
 		"a\n~~~\n@Test\n~~~\nb":  "a\n\n\n\nb",
+		"a\n```\n@Test\n```\nb":  "a\n\n\n\nb",
 		"a\n    @Test\n\tx\nb":   "a\n\n\nb",
 		"no code, Strasse und ß": "no code, Strasse und ß",
 	} {

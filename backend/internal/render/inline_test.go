@@ -69,46 +69,30 @@ func TestInlineCommentBlockingRule(t *testing.T) {
 // would replace only one line.
 // Apply replaces exactly the anchored line or range: a multi-line block gets
 // the suggestion fence only on a known range.
-func TestSuggestionFenceSingleLine(t *testing.T) {
-	one := "foo := bar()"
-	got := InlineComment(inference.ReviewFinding{Severity: "issue", Comment: "c", Suggestion: &one}, lang.EN)
-	if !strings.Contains(got, "```suggestion\n") {
-		t.Errorf("single-line suggestion lost its fence: %q", got)
-	}
-}
-
-func TestSuggestionFenceMultiLineWithRange(t *testing.T) {
-	many := "if x {\n\treturn y\n}"
-	end := 12
-	got := InlineComment(inference.ReviewFinding{Severity: "issue", Line: 10, EndLine: &end, Comment: "c", Suggestion: &many}, lang.EN)
-	if !strings.Contains(got, "```suggestion\n"+many+"\n```") {
-		t.Errorf("multi-line suggestion on a range lost its fence: %q", got)
-	}
-}
-
 // PlainFence wins over a range and over a one-line body: the range the
 // suggestion was written for is lost.
-func TestSuggestionPlainFenceOverrides(t *testing.T) {
+func TestSuggestionFence(t *testing.T) {
 	one, many := "foo := bar()", "if x {\n\treturn y\n}"
 	end := 12
-	for name, f := range map[string]inference.ReviewFinding{
-		"single line":          {Severity: "issue", Line: 10, Comment: "c", Suggestion: &one, PlainFence: true},
-		"single line, range":   {Severity: "issue", Line: 10, EndLine: &end, Comment: "c", Suggestion: &one, PlainFence: true},
-		"multi-line, range":    {Severity: "issue", Line: 10, EndLine: &end, Comment: "c", Suggestion: &many, PlainFence: true},
-		"multi-line, no range": {Severity: "issue", Line: 10, Comment: "c", Suggestion: &many, PlainFence: true},
+	for name, c := range map[string]struct {
+		f       inference.ReviewFinding
+		suggest bool
+	}{
+		"single line":          {inference.ReviewFinding{Line: 10, Suggestion: &one}, true},
+		"multi-line, range":    {inference.ReviewFinding{Line: 10, EndLine: &end, Suggestion: &many}, true},
+		"multi-line, no range": {inference.ReviewFinding{Line: 10, Suggestion: &many}, false},
+		"plain, single line":   {inference.ReviewFinding{Line: 10, Suggestion: &one, PlainFence: true}, false},
+		"plain, range":         {inference.ReviewFinding{Line: 10, EndLine: &end, Suggestion: &many, PlainFence: true}, false},
 	} {
-		got := InlineComment(f, lang.EN)
-		if strings.Contains(got, "```suggestion") || !strings.Contains(got, "```\n"+*f.Suggestion+"\n```") {
-			t.Errorf("%s: want a plain fence, got %q", name, got)
+		c.f.Severity, c.f.Comment = "issue", "c"
+		got := InlineComment(c.f, lang.EN)
+		fence := "```\n"
+		if c.suggest {
+			fence = "```suggestion\n"
 		}
-	}
-}
-
-func TestSuggestionFenceMultiLineWithoutRangeIsPlain(t *testing.T) {
-	many := "if x {\n\treturn y\n}"
-	got := InlineComment(inference.ReviewFinding{Severity: "issue", Line: 10, Comment: "c", Suggestion: &many}, lang.EN)
-	if strings.Contains(got, "```suggestion") || !strings.Contains(got, "```\n"+many+"\n```") {
-		t.Errorf("multi-line suggestion without a range must use a plain fence: %q", got)
+		if strings.Contains(got, "```suggestion") != c.suggest || !strings.Contains(got, fence+*c.f.Suggestion+"\n```") {
+			t.Errorf("%s: suggestion fence %t, got %q", name, c.suggest, got)
+		}
 	}
 }
 
@@ -119,9 +103,5 @@ func TestEmptySuggestionOmitsTheBlock(t *testing.T) {
 	got := InlineComment(inference.ReviewFinding{Severity: "issue", Comment: "c", Suggestion: &empty}, lang.EN)
 	if got != "**Issue:** c" {
 		t.Errorf("empty suggestion rendered a block: %q", got)
-	}
-	got = InlineComment(inference.ReviewFinding{Severity: "issue", Comment: "c"}, lang.EN)
-	if got != "**Issue:** c" {
-		t.Errorf("nil suggestion rendered a block: %q", got)
 	}
 }

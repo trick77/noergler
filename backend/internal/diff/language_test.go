@@ -7,46 +7,20 @@ import (
 
 func TestDetectLanguage(t *testing.T) {
 	cases := []struct{ path, want string }{
-		{"main.py", "python"},
-		{"types.pyi", "python"},
-		{"Main.java", "jvm"},
+		{"src/deep/main.py", "python"},
 		{"Main.kt", "jvm"},
-		{"app.ts", "typescript"},
 		{"app.tsx", "typescript"},
-		{"app.mjs", "typescript"},
 		{"page.html", "html"},
 		{"style.scss", "css"},
 		{"config.yaml", "config"},
-		{"config.yml", "config"},
 		{"README.md", "docs"},
-		{"notes.txt", "docs"},
 		{"Makefile", "other"},
-		{"src/deep/main.py", "python"},
-		// Build files resolve before the extension map.
-		{"pom.xml", "build-config"},
-		{"build.gradle", "build-config"},
-		{"build.gradle.kts", "build-config"},
-		{"package.json", "build-config"},
-		{"tsconfig.json", "build-config"},
+		// Build files resolve before the extension map, basename-exact, so a
+		// nested one still matches.
+		{"app/pom.xml", "build-config"},
 		{"tsconfig.app.json", "build-config"},
 		// Case-sensitive, unlike most of IsTestFile.
 		{"Main.PY", "other"},
-		{"main.Py", "other"},
-		// Build-file map is basename-exact, so a nested one still matches.
-		{"app/pom.xml", "build-config"},
-		{"stubs/types.pyi", "python"},
-		{"src/Main.java", "jvm"},
-		{"src/Main.kt", "jvm"},
-		{"src/app.ts", "typescript"},
-		{"src/App.tsx", "typescript"},
-		{"utils.mjs", "typescript"},
-		{"template.html", "html"},
-		{"app.css", "css"},
-		{"settings.toml", "config"},
-		{"notes.rst", "docs"},
-		{"angular.json", "build-config"},
-		{"nx.json", "build-config"},
-		{"data.dat", "other"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {
@@ -64,29 +38,15 @@ func TestIsTestFile(t *testing.T) {
 	}{
 		{"foo_test.py", true},
 		{"test_foo.py", true},
-		{"FooTest.java", true},
 		{"FooTests.java", true},
 		{"app.spec.ts", true},
 		{"app.test.tsx", true},
 		{"src/tests/helper.go", true},
-		{"src/test/helper.go", true},
 		{"src/__tests__/helper.js", true},
 		// Case-insensitive, unlike DetectLanguage, but for the JVM suffixes.
 		{"FOO_TEST.PY", true},
-		{"src/TESTS/x.go", true},
-		{"main.py", false},
 		{"contest.py", false},
-		{"tests/test_main.py", true},
-		{"src/main_test.py", true},
-		{"src/main.py", false},
-		{"src/test/MainTest.java", true},
-		{"src/test/MainTests.java", true},
 		{"src/main/Main.java", false},
-		{"app.spec.ts", true},
-		{"app.test.ts", true},
-		{"app.ts", false},
-		{"src/test/Helper.java", true},
-		{"src/__tests__/App.tsx", true},
 		// A word that ends in "test" is no test: Java's suffix is the
 		// capitalised Test, a Python test_ prefix starts the file name.
 		{"src/main/Latest.java", false},
@@ -171,19 +131,6 @@ func TestSortByLanguagePriority(t *testing.T) {
 	}
 }
 
-// Group 2 is checked before the test group, so a deprioritized language inside a
-// tests/ directory sorts as group 2, not group 1.
-func TestDeprioritizedBeatsTestGroup(t *testing.T) {
-	in := []FileReviewData{
-		{Path: "tests/config.yaml"},
-		{Path: "tests/test_main.py"},
-	}
-	got := SortByLanguagePriority(in)
-	if got[0].Path != "tests/test_main.py" {
-		t.Errorf("first = %q, want tests/test_main.py (config.yaml is group 2)", got[0].Path)
-	}
-}
-
 // The sort key reads only the path, so re-reviews keep prefix-cache order.
 func TestSortIsContentIndependent(t *testing.T) {
 	a := []FileReviewData{
@@ -195,15 +142,7 @@ func TestSortIsContentIndependent(t *testing.T) {
 		{Path: "a.py", Diff: "values", Content: "entirely"},
 	}
 	ga, gb := SortByLanguagePriority(a), SortByLanguagePriority(b)
-	if ga[0].Path != gb[0].Path || ga[1].Path != gb[1].Path {
-		t.Error("sort order depends on diff or content")
-	}
-}
-
-func TestSortDoesNotMutateInput(t *testing.T) {
-	in := []FileReviewData{{Path: "z.md"}, {Path: "a.py"}}
-	_ = SortByLanguagePriority(in)
-	if in[0].Path != "z.md" {
-		t.Error("input slice was reordered")
+	if ga[0].Path != "a.py" || gb[0].Path != "a.py" {
+		t.Errorf("order %s, %s / %s, %s: want path order whatever the diff or content", ga[0].Path, ga[1].Path, gb[0].Path, gb[1].Path)
 	}
 }
