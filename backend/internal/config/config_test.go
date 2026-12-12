@@ -500,6 +500,9 @@ func TestTeams_FaultDisablesOnlyThatTeam(t *testing.T) {
 		}, "riptide.url must be non-empty"},
 		{"bad slug", func(s string) string { return strings.Replace(s, "slug: payments", "slug: Payments", 1) },
 			"slug: Value error, slug 'Payments' must match"},
+		{"negative max_comments", func(s string) string {
+			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      max_comments: -1\n", 1)
+		}, "review.max_comments: Input should be greater than or equal to 0"},
 		{"zero max_pr_cost_usd", func(s string) string {
 			return strings.Replace(s, "max_pr_cost_usd: 8.5", "max_pr_cost_usd: 0", 1)
 		}, "review.max_pr_cost_usd: Input should be greater than 0"},

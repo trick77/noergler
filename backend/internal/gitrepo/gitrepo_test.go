@@ -59,12 +59,17 @@ func newFixture(t *testing.T) *fixture {
 		f.run(work, "add", "-A")
 		f.run(work, "commit", "-q", "-m", msg)
 	}
-	// Two commits on each side of the base: depth 1 misses it.
+	// A history deeper than one commit on both sides of the base; the
+	// extra base commits also keep the pack past the MaxBytes test's cap.
 	write("list.txt", "a\nz\n")
 	write("dir/keep.go", "package dir\n")
 	write("dir/sub/deep.txt", "deep\n")
 	write("README", "readme\n")
 	commit("base")
+	for i := range 3 {
+		write("old.txt", strings.Repeat("x\n", i+1))
+		commit("more base")
+	}
 	f.run(work, "checkout", "-q", "-b", "feature")
 	write("list.txt", "a\ns\nz\n")
 	commit("source 1")
