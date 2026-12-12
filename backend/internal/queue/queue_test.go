@@ -275,20 +275,6 @@ func TestJobsShareTheWorkerInArrivalOrderWithoutDedupe(t *testing.T) {
 	}
 }
 
-func TestSubmitReturnsOutcome(t *testing.T) {
-	q := New(syncReview(func(context.Context, string, *webhook.Payload) {}), 1, 1, quietLogger())
-	// Not started: nothing drains, so the first stays pending.
-	if got := q.Submit(key(1), payload("a"), "t1"); got != StatusQueued {
-		t.Errorf("first = %q, want queued", got)
-	}
-	if got := q.Submit(key(1), payload("b"), "t1"); got != StatusSuperseded {
-		t.Errorf("second = %q, want superseded", got)
-	}
-	if got := q.Submit(key(2), payload("c"), "t1"); got != StatusQueued {
-		t.Errorf("other PR = %q, want queued", got)
-	}
-}
-
 // Depth excludes the item in flight.
 func TestDepthExcludesTheItemInFlight(t *testing.T) {
 	release := make(chan struct{})

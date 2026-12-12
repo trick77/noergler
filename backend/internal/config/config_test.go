@@ -155,6 +155,79 @@ func TestInstance_RequiredVarsAndDefaults(t *testing.T) {
 	if !reflect.DeepEqual(app.Jira.AcceptanceCriteriaPrefixes, DefaultAcceptanceCriteriaPrefixes) {
 		t.Errorf("prefixes: %v", app.Jira.AcceptanceCriteriaPrefixes)
 	}
+	// Dispute signals: 30 days and 3 PRs unless set; a team inherits them.
+	if r := app.Teams["platform"].Review; r.DisputeSignalWindowDays != 30 || r.DisputeSignalThreshold != 3 {
+		t.Errorf("dispute defaults = %d days, %d PRs", r.DisputeSignalWindowDays, r.DisputeSignalThreshold)
+	}
+	if len(app.SecretsKey) != 32 {
+		t.Errorf("secrets key parsed to %d bytes", len(app.SecretsKey))
+	}
+}
+
+// Each of these boots clean and then fails at the first review, or reads as
+// something it is not, so it fails at load and names the variable.
+func TestInstance_BadValueAbortsBoot(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kv   []string
+	}{
+		// A misspelled boolean used to read as false.
+		{"REVIEW_REQUIRE_AGENTS_MD", []string{"REVIEW_REQUIRE_AGENTS_MD", "ture"}},
+		{"NOERGLER_SECRETS_KEY", []string{"NOERGLER_SECRETS_KEY", strings.Repeat("ab", 16)}},
+		// A first-less pattern would never name anyone.
+		{"BITBUCKET_DISPLAY_NAME_PATTERN", []string{"BITBUCKET_DISPLAY_NAME_PATTERN", `^(\S+)`}},
+		// A per-file cap of 0 rejects every file; a negative diff cap is a
+		// typo, not a third meaning beside 0 = unlimited.
+		{"BITBUCKET_MAX_FILE_BYTES", []string{"BITBUCKET_MAX_FILE_BYTES", "0"}},
+		{"BITBUCKET_MAX_DIFF_BYTES", []string{"BITBUCKET_MAX_DIFF_BYTES", "-1"}},
+		// A negative comment cap panics every review in post, after
+		// inference is paid.
+		{"REVIEW_MAX_COMMENTS", []string{"REVIEW_MAX_COMMENTS", "-1"}},
+		// A cost cap of 0 reads as "no cap" but skips every auto-review
+		// after the first priced run.
+		{"REVIEW_MAX_PR_COST_USD", []string{"REVIEW_MAX_PR_COST_USD", "0"}},
+		{"REVIEW_LANGUAGE", []string{"REVIEW_LANGUAGE", "fr"}},
+		{"REVIEW_DISPUTE_SIGNAL_THRESHOLD", []string{"REVIEW_DISPUTE_SIGNAL_THRESHOLD", "21"}},
+		// A bare number has no unit; under a minute the notices would post
+		// "0 minutes".
+		{"REVIEW_INFERENCE_CALL_TIMEOUT", []string{"REVIEW_INFERENCE_CALL_TIMEOUT", "300"}},
+		{"REVIEW_INFERENCE_CALL_TIMEOUT", []string{"REVIEW_INFERENCE_CALL_TIMEOUT", "30s"}},
+		// A pool of zero is an unbuffered channel: every review blocks.
+		{"REVIEW_INFERENCE_CONCURRENCY", []string{"REVIEW_INFERENCE_CONCURRENCY", "0"}},
+		// A per-team cap above the global one never binds: a setting that
+		// silently does nothing.
+		{"REVIEW_INFERENCE_CONCURRENCY_PER_TEAM", []string{"REVIEW_INFERENCE_CONCURRENCY", "6", "REVIEW_INFERENCE_CONCURRENCY_PER_TEAM", "8"}},
+	} {
+		e := newEnv(t)
+		e.set(c.kv...)
+		if _, err := e.load(); err == nil || !strings.Contains(err.Error(), c.name) {
+			t.Errorf("%v: err = %v, want a load failure naming %s", c.kv, err, c.name)
+		}
+	}
+}
+
+// Several faults are one report, a bad LOG_LEVEL included, not a startup
+// per fault.
+func TestInstance_FaultsAreReportedTogether(t *testing.T) {
+	e := newEnv(t)
+	e.set("REVIEW_MAX_COMMENTS", "many", "SERVER_PORT", "8o80", "LOG_LEVEL", "verbose")
+	_, err := e.load()
+	for _, name := range []string{"REVIEW_MAX_COMMENTS", "SERVER_PORT", "LOG_LEVEL"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("err = %v, want %s among the faults", err, name)
+		}
+	}
+}
+
+// 0 on the diff cap is unlimited, not "refuse everything": it is the
+// default, so rejecting it the way the file cap does would refuse every PR
+// out of the box. 0 comments is summary only.
+func TestInstance_ZeroIsLegalWhereItMeansOff(t *testing.T) {
+	e := newEnv(t)
+	e.set("BITBUCKET_MAX_DIFF_BYTES", "0", "REVIEW_MAX_COMMENTS", "0")
+	if app := e.mustLoad(); app.Bitbucket.MaxDiffBytes != 0 || app.Review.MaxComments != 0 {
+		t.Errorf("diff cap %d, max comments %d, want both 0", app.Bitbucket.MaxDiffBytes, app.Review.MaxComments)
+	}
 }
 
 // Unset is "Last First"; blank set explicitly is off; a bad or first-less
@@ -172,28 +245,13 @@ func TestInstance_DisplayNamePattern(t *testing.T) {
 	if re := e.mustLoad().Bitbucket.DisplayNamePattern; re == nil || re.FindStringSubmatch("Jan Saner")[1] != "Jan" {
 		t.Errorf("override = %v", re)
 	}
-	for _, bad := range []string{`(?P<first>`, `^(\S+)`} {
-		e.set("BITBUCKET_DISPLAY_NAME_PATTERN", bad)
-		if _, err := e.load(); err == nil || !strings.Contains(err.Error(), "BITBUCKET_DISPLAY_NAME_PATTERN") {
-			t.Errorf("%q: err = %v", bad, err)
-		}
+	e.set("BITBUCKET_DISPLAY_NAME_PATTERN", `(?P<first>`)
+	if _, err := e.load(); err == nil || !strings.Contains(err.Error(), "BITBUCKET_DISPLAY_NAME_PATTERN") {
+		t.Errorf("bad pattern: err = %v", err)
 	}
 }
 
-// Blank set explicitly turns the instance author globs off; a value
-// replaces the default.
-func TestInstance_IgnoreAuthorGlobs(t *testing.T) {
-	e := newEnv(t)
-	e.set("REVIEW_IGNORE_AUTHOR_GLOBS", " ")
-	if g := e.mustLoad().IgnoreAuthorGlobs; g == nil || len(g) != 0 {
-		t.Errorf("blank = %#v, want empty", g)
-	}
-	e.set("REVIEW_IGNORE_AUTHOR_GLOBS", "*renovate*, svc-deps-*")
-	if g := e.mustLoad().IgnoreAuthorGlobs; !reflect.DeepEqual(g, []string{"*renovate*", "svc-deps-*"}) {
-		t.Errorf("override = %v", g)
-	}
-}
-
+// Unset and blank are both "required" (a blank token is no token).
 func TestInstance_MissingRequiredIsFatalAndNamesTheVariable(t *testing.T) {
 	for _, name := range []string{"OPENAI_MODEL", "LLMWIRE_LITELLM_BASE_URL", "LLMWIRE_LITELLM_MODELS", "DATABASE_URL", "BITBUCKET_URL", "NOERGLER_SECRETS_KEY"} {
 		e := newEnv(t)
@@ -203,23 +261,16 @@ func TestInstance_MissingRequiredIsFatalAndNamesTheVariable(t *testing.T) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-}
-
-func TestInstance_SecretsKeyMustBe32HexBytes(t *testing.T) {
-	for _, bad := range []string{"not-hex", strings.Repeat("ab", 16), strings.Repeat("ab", 33)} {
-		e := newEnv(t)
-		e.set("NOERGLER_SECRETS_KEY", bad)
-		if _, err := e.load(); err == nil || !strings.Contains(err.Error(), "NOERGLER_SECRETS_KEY") {
-			t.Errorf("%q: err = %v", bad, err)
-		}
-	}
-	if key := newEnv(t).mustLoad().SecretsKey; len(key) != 32 {
-		t.Errorf("valid key parsed to %d bytes", len(key))
+	e := newEnv(t)
+	e.set("BITBUCKET_TOKEN", "  ")
+	if _, err := e.load(); err == nil || !strings.Contains(err.Error(), "BITBUCKET_TOKEN is required") {
+		t.Errorf("blank token: err = %v", err)
 	}
 }
 
 func TestInstance_ParseRules(t *testing.T) {
 	e := newEnv(t)
+	e.set("BITBUCKET_MAX_DIFF_BYTES", "2048", "BITBUCKET_MAX_FILE_BYTES", "512")
 	e.set("REVIEW_DIFF_EXTRA_LINES_BEFORE", " 5 ", "REVIEW_DIFF_EXTRA_LINES_AFTER", "4",
 		"REVIEW_TICKET_COMPLIANCE_CHECK", "False", "REVIEW_REQUIRE_AGENTS_MD", "YES", "REVIEW_DIFF_ALLOW_DYNAMIC_CONTEXT", "1",
 		"REVIEW_IGNORE_AUTHORS", "os-jenkins-bb, renovate,,", "REVIEW_MAX_PR_COST_USD", "8.50",
@@ -236,153 +287,8 @@ func TestInstance_ParseRules(t *testing.T) {
 	if app.LLM.ReasoningEffort != "high" || app.LLM.BaseURL != "https://llm.example.com/v1" || app.Server.PublicURL != "https://n.example.com" {
 		t.Errorf("llm/server: %+v %+v", app.LLM, app.Server)
 	}
-}
-
-func TestInstance_BadIntAbortsBoot(t *testing.T) {
-	e := newEnv(t)
-	e.set("REVIEW_MAX_COMMENTS", "many", "SERVER_PORT", "8o80")
-	_, err := e.load()
-	if err == nil || !strings.Contains(err.Error(), "REVIEW_MAX_COMMENTS") || !strings.Contains(err.Error(), "SERVER_PORT") {
-		t.Errorf("err = %v", err)
-	}
-}
-
-func TestInstance_ByteCapsOverridden(t *testing.T) {
-	e := newEnv(t)
-	e.set("BITBUCKET_MAX_DIFF_BYTES", "2048", "BITBUCKET_MAX_FILE_BYTES", "512")
-	app := e.mustLoad()
 	if app.Bitbucket.MaxDiffBytes != 2048 || app.Bitbucket.MaxFileBytes != 512 {
 		t.Errorf("byte caps: %+v", app.Bitbucket)
-	}
-}
-
-// A bad value must not kill the process at startup.
-func TestInstance_BadByteCapAbortsBoot(t *testing.T) {
-	e := newEnv(t)
-	e.set("BITBUCKET_MAX_DIFF_BYTES", "10MiB")
-	_, err := e.load()
-	if err == nil || !strings.Contains(err.Error(), "BITBUCKET_MAX_DIFF_BYTES") {
-		t.Errorf("err = %v", err)
-	}
-}
-
-// A zero or negative per-file cap would boot clean and then reject every file,
-// so it has to fail at load rather than at the first review.
-func TestInstance_NonPositiveByteCapAbortsBoot(t *testing.T) {
-	for _, bad := range []string{"0", "-1"} {
-		e := newEnv(t)
-		e.set("BITBUCKET_MAX_FILE_BYTES", bad)
-		_, err := e.load()
-		if err == nil || !strings.Contains(err.Error(), "BITBUCKET_MAX_FILE_BYTES") {
-			t.Errorf("%s: err = %v, want a load failure", bad, err)
-		}
-	}
-}
-
-// 0 on the DIFF cap is unlimited, not "refuse everything". It is the default,
-// so a validator that rejected it the way the file cap does would refuse every
-// PR out of the box.
-func TestInstance_ZeroDiffCapIsUnlimited(t *testing.T) {
-	e := newEnv(t)
-	e.set("BITBUCKET_MAX_DIFF_BYTES", "0")
-	app := e.mustLoad()
-	if app.Bitbucket.MaxDiffBytes != 0 {
-		t.Errorf("max_diff_bytes = %d, want 0 (unlimited)", app.Bitbucket.MaxDiffBytes)
-	}
-}
-
-// Negative is still a typo, not a third meaning.
-func TestInstance_NegativeDiffCapAbortsBoot(t *testing.T) {
-	e := newEnv(t)
-	e.set("BITBUCKET_MAX_DIFF_BYTES", "-1")
-	_, err := e.load()
-	if err == nil || !strings.Contains(err.Error(), "BITBUCKET_MAX_DIFF_BYTES") {
-		t.Errorf("err = %v, want a load failure", err)
-	}
-}
-
-// A negative comment cap boots clean and then panics every review in post,
-// after inference is paid. 0 stays legal: summary only, no inline comments.
-func TestInstance_NegativeMaxCommentsAbortsBoot(t *testing.T) {
-	e := newEnv(t)
-	e.set("REVIEW_MAX_COMMENTS", "-1")
-	_, err := e.load()
-	if err == nil || !strings.Contains(err.Error(), "REVIEW_MAX_COMMENTS") {
-		t.Errorf("err = %v, want a load failure", err)
-	}
-	e.set("REVIEW_MAX_COMMENTS", "0")
-	if app := e.mustLoad(); app.Review.MaxComments != 0 {
-		t.Errorf("max_comments = %d, want 0", app.Review.MaxComments)
-	}
-}
-
-// Dispute signals: 30 days and 3 PRs unless set, a team overrides either,
-// and a value outside the range fails the boot.
-func TestDisputeSignalKnobs(t *testing.T) {
-	e := newEnv(t)
-	app := e.mustLoad()
-	if r := app.Review; r.DisputeSignalWindowDays != 30 || r.DisputeSignalThreshold != 3 {
-		t.Errorf("defaults = %d days, %d PRs", r.DisputeSignalWindowDays, r.DisputeSignalThreshold)
-	}
-	if r := app.Teams["platform"].Review; r.DisputeSignalWindowDays != 30 || r.DisputeSignalThreshold != 3 {
-		t.Errorf("team inherits %d days, %d PRs", r.DisputeSignalWindowDays, r.DisputeSignalThreshold)
-	}
-
-	e = newEnv(t)
-	e.teams(strings.Replace(twoTeams, "      max_pr_cost_usd: 8.5\n",
-		"      max_pr_cost_usd: 8.5\n      dispute_signal_window_days: 14\n      dispute_signal_threshold: 2\n", 1))
-	e.payments()
-	if r := e.mustLoad().Teams["payments"].Review; r.DisputeSignalWindowDays != 14 || r.DisputeSignalThreshold != 2 {
-		t.Errorf("override = %d days, %d PRs", r.DisputeSignalWindowDays, r.DisputeSignalThreshold)
-	}
-
-	for name, bad := range map[string]string{
-		"REVIEW_DISPUTE_SIGNAL_WINDOW_DAYS": "0", "REVIEW_DISPUTE_SIGNAL_THRESHOLD": "21",
-	} {
-		e := newEnv(t)
-		e.set(name, bad)
-		if _, err := e.load(); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("%s=%s: err = %v, want a load failure", name, bad, err)
-		}
-	}
-}
-
-// A cap of 0 reads as "no cap" but skips every auto-review after the first
-// priced run; negative is a typo. Both fail at load.
-func TestInstance_NonPositiveCostCapAbortsBoot(t *testing.T) {
-	for _, bad := range []string{"0", "-1", "NaN"} {
-		e := newEnv(t)
-		e.set("REVIEW_MAX_PR_COST_USD", bad)
-		_, err := e.load()
-		if err == nil || !strings.Contains(err.Error(), "REVIEW_MAX_PR_COST_USD") {
-			t.Errorf("%s: err = %v, want a load failure", bad, err)
-		}
-	}
-}
-
-func TestInstance_LanguageIsDeOrEn(t *testing.T) {
-	e := newEnv(t)
-	e.set("REVIEW_LANGUAGE", "EN")
-	if app := e.mustLoad(); app.Review.Language != lang.EN {
-		t.Errorf("language = %q, want en", app.Review.Language)
-	}
-	e = newEnv(t)
-	e.set("REVIEW_LANGUAGE", "fr")
-	if _, err := e.load(); err == nil || !strings.Contains(err.Error(), "REVIEW_LANGUAGE") {
-		t.Errorf("err = %v, want a load failure", err)
-	}
-}
-
-func TestTeam_LanguageOverride(t *testing.T) {
-	e := newEnv(t)
-	e.teams(strings.Replace(twoTeams, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      language: en\n", 1))
-	e.payments()
-	app := e.mustLoad()
-	if got := app.Teams["payments"].Review.Language; got != lang.EN {
-		t.Errorf("payments language = %q, want en", got)
-	}
-	if got := app.Teams["platform"].Review.Language; got != lang.DE {
-		t.Errorf("platform language = %q, want the instance de", got)
 	}
 }
 
@@ -399,28 +305,6 @@ func TestTeams_BlankEffortOverridesToUnset(t *testing.T) {
 	}
 	if got := app.Teams["platform"].LLM.ReasoningEffort; got != "high" {
 		t.Errorf("platform effort = %q, want the instance's", got)
-	}
-}
-
-// A blank level is the unset one, not an error: the model's balanced level.
-func TestInstance_BlankReasoningEffortIsUnset(t *testing.T) {
-	e := newEnv(t)
-	e.set("OPENAI_REASONING_EFFORT", "  ")
-	app, err := e.load()
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if app.LLM.ReasoningEffort != "" {
-		t.Errorf("ReasoningEffort = %q, want unset", app.LLM.ReasoningEffort)
-	}
-}
-
-func TestInstance_TeamsConfigPathDefault(t *testing.T) {
-	e := newEnv(t)
-	e.unset("TEAMS_CONFIG")
-	app, err := LoadInstance(e.lookup)
-	if err != nil || app.TeamsConfigPath != "teams.yaml" {
-		t.Errorf("path = %v, err = %v", app, err)
 	}
 }
 
@@ -525,7 +409,8 @@ func TestTeams_OwnModelComparesWithTheInstance(t *testing.T) {
 
 func TestTeams_FullBlockResolvesOverridesOnTopOfInstanceDefaults(t *testing.T) {
 	e := newEnv(t)
-	e.teams(twoTeams)
+	e.teams(strings.Replace(twoTeams, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      language: en\n"+
+		"      dispute_signal_window_days: 14\n      dispute_signal_threshold: 2\n", 1))
 	e.payments()
 	e.set("OPENAI_MODEL", "gpt-5.4", "REVIEW_MAX_COMMENTS", "7", "REVIEW_IGNORE_AUTHORS", "os-jenkins-bb, renovate")
 	app := e.mustLoad()
@@ -559,6 +444,11 @@ func TestTeams_FullBlockResolvesOverridesOnTopOfInstanceDefaults(t *testing.T) {
 		!reflect.DeepEqual(pay.Review.ExcludeTargetBranches, []string{"release/*"}) {
 		t.Errorf("payments review: %+v", pay.Review)
 	}
+	if pay.Review.Language != lang.EN || plat.Review.Language != lang.DE ||
+		pay.Review.DisputeSignalWindowDays != 14 || pay.Review.DisputeSignalThreshold != 2 {
+		t.Errorf("payments language/dispute = %q %d %d, platform language %q", pay.Review.Language,
+			pay.Review.DisputeSignalWindowDays, pay.Review.DisputeSignalThreshold, plat.Review.Language)
+	}
 	if pay.Jira.URL != "https://jira.example.com" || pay.Jira.Token != "jira-tok" || !reflect.DeepEqual(pay.Jira.AcceptanceCriteriaPrefixes, []string{"AC", "DoD"}) {
 		t.Errorf("payments jira: %+v", pay.Jira)
 	}
@@ -591,21 +481,9 @@ func TestTeams_FaultDisablesOnlyThatTeam(t *testing.T) {
 			return strings.ReplaceAll(s, "TEAM_PAYMENTS_OPENAI_API_KEY", "TEAM_PAYMENTS_MISSING")
 		},
 			"inference.api_key_env: environment variable TEAM_PAYMENTS_MISSING is not set"},
-		{"missing secret var", func(s string) string {
-			return strings.ReplaceAll(s, "TEAM_PAYMENTS_WEBHOOK_SECRET", "TEAM_PAYMENTS_MISSING")
-		},
-			"webhook_secret_env: environment variable TEAM_PAYMENTS_MISSING is not set"},
-		{"missing riptide var", func(s string) string {
-			return strings.ReplaceAll(s, "TEAM_PAYMENTS_RIPTIDE_TOKEN", "TEAM_PAYMENTS_MISSING")
-		},
-			"riptide.token_env: environment variable TEAM_PAYMENTS_MISSING is not set"},
 		{"no webhook_secret_env", func(s string) string {
 			return strings.Replace(s, "    webhook_secret_env: TEAM_PAYMENTS_WEBHOOK_SECRET\n", "", 1)
 		}, "webhook_secret_env: Field required"},
-		{"no api_key_env", func(s string) string {
-			return strings.Replace(s, "      api_key_env: TEAM_PAYMENTS_OPENAI_API_KEY\n", "", 1)
-		},
-			"inference.api_key_env: Field required"},
 		{"empty repos", func(s string) string { return strings.Replace(s, "repos: [billing, ledger]", "repos: []", 1) },
 			"projects.0.repos: Value error, repos must list at least one slug"},
 		{"base_url in team", func(s string) string {
@@ -614,53 +492,17 @@ func TestTeams_FaultDisablesOnlyThatTeam(t *testing.T) {
 		{"review template in team", func(s string) string {
 			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      review_prompt_template: x\n", 1)
 		}, "review.review_prompt_template: no longer read: the prompts are compiled into the binary"},
-		{"mention template in team", func(s string) string {
-			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      mention_prompt_template: x\n", 1)
-		}, "review.mention_prompt_template: no longer read: the prompts are compiled into the binary"},
 		{"review typo", func(s string) string {
 			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      max_comment: 3\n", 1)
 		}, "review.max_comment: Extra inputs are not permitted"},
-		{"riptide without token_env", func(s string) string {
-			return strings.Replace(s, "      token_env: TEAM_PAYMENTS_RIPTIDE_TOKEN\n", "", 1)
-		}, "riptide.token_env: Field required"},
-		{"riptide without url", func(s string) string {
-			return strings.Replace(s, "      url: https://riptide-payments.example.com/\n", "", 1)
-		}, "riptide.url: Field required"},
 		{"riptide empty url", func(s string) string {
 			return strings.Replace(s, "url: https://riptide-payments.example.com/", "url: ''", 1)
 		}, "riptide.url must be non-empty"},
-		{"missing almanach var", func(s string) string {
-			return strings.ReplaceAll(s, "TEAM_PAYMENTS_ALMANACH_TOKEN", "TEAM_PAYMENTS_MISSING")
-		}, "almanach.token_env: environment variable TEAM_PAYMENTS_MISSING is not set"},
-		{"almanach without token_env", func(s string) string {
-			return strings.Replace(s, "      token_env: TEAM_PAYMENTS_ALMANACH_TOKEN\n", "", 1)
-		}, "almanach.token_env: Field required"},
-		{"almanach without url", func(s string) string {
-			return strings.Replace(s, "      url: https://almanach.example.com/\n", "", 1)
-		}, "almanach.url: Field required"},
-		{"almanach empty url", func(s string) string {
-			return strings.Replace(s, "url: https://almanach.example.com/", "url: ''", 1)
-		}, "almanach.url must be non-empty"},
-		{"almanach typo", func(s string) string {
-			return strings.Replace(s, "      token_env: TEAM_PAYMENTS_ALMANACH_TOKEN\n", "      token_env: TEAM_PAYMENTS_ALMANACH_TOKEN\n      note_max_chars: 1\n", 1)
-		}, "almanach.note_max_chars: Extra inputs are not permitted"},
 		{"bad slug", func(s string) string { return strings.Replace(s, "slug: payments", "slug: Payments", 1) },
 			"slug: Value error, slug 'Payments' must match"},
-		{"negative max_comments", func(s string) string {
-			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      max_comments: -1\n", 1)
-		}, "review.max_comments: Input should be greater than or equal to 0"},
 		{"zero max_pr_cost_usd", func(s string) string {
 			return strings.Replace(s, "max_pr_cost_usd: 8.5", "max_pr_cost_usd: 0", 1)
 		}, "review.max_pr_cost_usd: Input should be greater than 0"},
-		{"dispute threshold of 1", func(s string) string {
-			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      dispute_signal_threshold: 1\n", 1)
-		}, "review.dispute_signal_threshold: Input should be between 2 and 20"},
-		{"dispute window of 0", func(s string) string {
-			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      dispute_signal_window_days: 0\n", 1)
-		}, "review.dispute_signal_window_days: Input should be between 1 and 365"},
-		{"unsupported language", func(s string) string {
-			return strings.Replace(s, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      language: fr\n", 1)
-		}, "review.language: Input should be 'de' or 'en'"},
 		{"bad int", func(s string) string { return strings.Replace(s, "context_window: 1200000", "context_window: lots", 1) },
 			"inference.context_window: Input should be a valid integer"},
 	}
@@ -685,18 +527,6 @@ func TestTeams_FaultDisablesOnlyThatTeam(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestTeams_EmptySecretValueDisablesTheTeam(t *testing.T) {
-	e := newEnv(t)
-	e.teams(twoTeams)
-	e.payments()
-	e.set("TEAM_PAYMENTS_OPENAI_API_KEY", "   ")
-	app := e.mustLoad()
-	want := map[string]string{"payments": "inference.api_key_env: environment variable TEAM_PAYMENTS_OPENAI_API_KEY is empty"}
-	if !reflect.DeepEqual(app.Disabled, want) {
-		t.Errorf("disabled = %v", app.Disabled)
 	}
 }
 

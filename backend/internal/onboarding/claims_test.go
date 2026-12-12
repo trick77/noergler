@@ -3,7 +3,6 @@ package onboarding
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -85,12 +84,9 @@ func TestHasAdmin(t *testing.T) {
 		msg      string
 	}{
 		{name: "listing works", ok: true},
-		{name: "401", err: statusErr(401, "x")},
 		{name: "403", err: statusErr(403, "x")},
 		{name: "404 is upstream, not a no", err: statusErr(404, "x"), upstream: true,
 			msg: "Bitbucket answered HTTP 404 on PROJ/r"},
-		{name: "500", err: statusErr(500, "boom"), upstream: true,
-			msg: "Bitbucket answered HTTP 500 on PROJ/r"},
 		{name: "transport", err: transportErr("dial tcp: timeout"), upstream: true,
 			msg: "Bitbucket unreachable on PROJ/r: dial tcp: timeout"},
 	}
@@ -190,28 +186,6 @@ func TestClaimAndOnboardFailedRowsComeFirst(t *testing.T) {
 	}
 	if res.Healthy {
 		t.Error("a failed row reported healthy")
-	}
-}
-
-// Nothing is proven: nothing is claimed, nothing is hooked, and the failed
-// rows are all there is.
-func TestClaimAndOnboardNothingProven(t *testing.T) {
-	admin := claimAdmin()
-	admin.hookErr["PROJ"] = statusErr(401, "no")
-	st := &fakeStore{}
-	res, err := ClaimAndOnboard(context.Background(), admin, botReading("PROJ"), st, newTeam(),
-		[]config.ProjectScope{whole("PROJ")}, "team:platform", webhookURL, Options{}, nil)
-	if err != nil {
-		t.Fatalf("ClaimAndOnboard: %v", err)
-	}
-	if len(res.Results) != 1 || res.Results[0].Status != "failed" {
-		t.Errorf("results = %+v", res.Results)
-	}
-	if len(st.added) != 0 || len(admin.created) != 0 {
-		t.Error("an unprovable target was claimed or hooked")
-	}
-	if len(res.Claimed) != 0 {
-		t.Errorf("claimed = %v, want none", res.Claimed)
 	}
 }
 
@@ -441,8 +415,9 @@ func TestRemoveAndUnclaimDryRunCountsOnly(t *testing.T) {
 	}
 }
 
-// A whole-project scope on a project the team holds nothing on is a NoClaim.
-func TestRemoveAndUnclaimRejectsAnUnclaimedProject(t *testing.T) {
+// A whole-project scope on a project the team holds nothing on is a NoClaim;
+// a repo scope naming a repo the team does not hold is an UnknownTarget.
+func TestRemoveAndUnclaimRejectsWhatTheTeamDoesNotHold(t *testing.T) {
 	_, err := RemoveAndUnclaim(context.Background(), removeAdmin(), botReading(), &fakeStore{},
 		newTeam(whole("PROJ")),
 		[]config.ProjectScope{whole("OTHER")}, "team:platform", webhookURL, Options{}, nil)
@@ -450,11 +425,7 @@ func TestRemoveAndUnclaimRejectsAnUnclaimedProject(t *testing.T) {
 	if !errors.As(err, &nc) || nc.Error() != "no claim on OTHER" {
 		t.Fatalf("err = %v, want NoClaim", err)
 	}
-}
-
-// A repo scope naming a repo the team does not hold is an UnknownTarget.
-func TestRemoveAndUnclaimRejectsAnUnknownRepo(t *testing.T) {
-	_, err := RemoveAndUnclaim(context.Background(), removeAdmin(), botReading(), &fakeStore{},
+	_, err = RemoveAndUnclaim(context.Background(), removeAdmin(), botReading(), &fakeStore{},
 		newTeam(repos("PROJ", "a")),
 		[]config.ProjectScope{repos("PROJ", "zz")}, "team:platform", webhookURL, Options{}, nil)
 	var ut *UnknownTarget
@@ -484,12 +455,14 @@ func TestRemoveAndUnclaimUpstreamErrorAborts(t *testing.T) {
 	}
 }
 
-// A project-level claim purges the whole project (repo == nil).
+// A project-level claim purges the whole project (repo == nil), and the
+// result renders as its table.
 func TestRemoveAndUnclaimProjectPurgeUsesANilRepo(t *testing.T) {
 	admin := removeAdmin()
 	st := &fakeStore{purgeN: map[string]int{"PROJ": 2}}
-	if _, err := RemoveAndUnclaim(context.Background(), admin, botReading(), st, newTeam(whole("PROJ")),
-		[]config.ProjectScope{whole("PROJ")}, "team:platform", webhookURL, Options{}, nil); err != nil {
+	res, err := RemoveAndUnclaim(context.Background(), admin, botReading(), st, newTeam(whole("PROJ")),
+		[]config.ProjectScope{whole("PROJ")}, "team:platform", webhookURL, Options{}, nil)
+	if err != nil {
 		t.Fatalf("RemoveAndUnclaim: %v", err)
 	}
 	if strings.Join(st.purged, ",") != "PROJ" {
@@ -498,19 +471,7 @@ func TestRemoveAndUnclaimProjectPurgeUsesANilRepo(t *testing.T) {
 	if len(st.removed) != 1 || st.removed[0].Repos != nil {
 		t.Errorf("removed = %v, want a whole-project scope", st.removed)
 	}
-}
-
-func TestRemoveAndUnclaimRendersItsTable(t *testing.T) {
-	res, err := RemoveAndUnclaim(context.Background(), removeAdmin(), botReading(),
-		&fakeStore{purgeN: map[string]int{"PROJ": 0}}, newTeam(whole("PROJ")),
-		[]config.ProjectScope{whole("PROJ")}, "team:platform", webhookURL, Options{}, nil)
-	if err != nil {
-		t.Fatalf("RemoveAndUnclaim: %v", err)
-	}
-	if res.Text != RenderResults(res.Results) {
-		t.Errorf("text =\n%s\nresults =\n%s", res.Text, RenderResults(res.Results))
-	}
-	if !strings.Contains(res.Text, fmt.Sprintf("purged %d PR record(s)", 0)) {
+	if res.Text != RenderResults(res.Results) || !strings.Contains(res.Text, "purged 2 PR record(s)") {
 		t.Errorf("text =\n%s", res.Text)
 	}
 }

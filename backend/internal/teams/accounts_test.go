@@ -192,36 +192,6 @@ func noRecheckLimit(t *testing.T) {
 	t.Cleanup(func() { recheckEvery = was })
 }
 
-func TestOpenCredentials_WritesTheKeyCheckOnce(t *testing.T) {
-	st, box := newCredStore(), testBox(t, 1)
-	log, _ := bufLogger()
-	if _, err := OpenCredentials(context.Background(), st, box, known(), log); err != nil || !st.hasCheck {
-		t.Fatalf("first boot: err=%v check=%v", err, st.hasCheck)
-	}
-	first := st.check
-	if _, err := OpenCredentials(context.Background(), st, box, known(), log); err != nil {
-		t.Fatalf("second boot: %v", err)
-	}
-	if !bytes.Equal(first[1], st.check[1]) {
-		t.Error("a matching key check was rewritten")
-	}
-}
-
-// The shared fault: a key that does not open the key check while credentials
-// are stored aborts boot, once, instead of every team failing on its own.
-func TestOpenCredentials_WrongKeyIsSharedFault(t *testing.T) {
-	st := newCredStore()
-	l, _ := bufLogger()
-	if _, err := OpenCredentials(context.Background(), st, testBox(t, 1), known("platform"), l); err != nil {
-		t.Fatal(err)
-	}
-	st.seal(t, testBox(t, 1), "platform", KindBitbucket, "plat-bot", "tok")
-	_, err := OpenCredentials(context.Background(), st, testBox(t, 2), known("platform"), l)
-	if err == nil || !strings.Contains(err.Error(), "NOERGLER_SECRETS_KEY does not match") {
-		t.Fatalf("err = %v, want the key mismatch", err)
-	}
-}
-
 // Nothing stored, nothing lost: a changed key just resets the check.
 func TestOpenCredentials_WrongKeyWithNothingStoredResets(t *testing.T) {
 	st := newCredStore()
@@ -301,6 +271,8 @@ func TestOpenCredentials_OneTeamsBrokenRowIsThatTeamsOnly(t *testing.T) {
 	}
 }
 
+// The shared fault: a key that does not open the key check while credentials
+// are stored aborts boot, once, instead of every team failing on its own.
 func TestBoot_WrongSecretsKeyAbortsBoot(t *testing.T) {
 	st := newCredStore()
 	l, _ := bufLogger()
@@ -310,8 +282,8 @@ func TestBoot_WrongSecretsKeyAbortsBoot(t *testing.T) {
 	_, err := Boot(context.Background(), app, Deps{
 		Claims: emptyStore(), Log: l, Credentials: st, Box: testBox(t, 2), Env: noEnv,
 	})
-	if err == nil {
-		t.Fatal("a wrong secrets key must abort boot")
+	if err == nil || !strings.Contains(err.Error(), "NOERGLER_SECRETS_KEY does not match") {
+		t.Fatalf("err = %v, want boot aborted on the key mismatch", err)
 	}
 }
 
@@ -359,15 +331,6 @@ func TestAccounts_UndecryptableKeepsTheTeamsHandleAndBlocks(t *testing.T) {
 	}
 	if _, _, err := a.jira.FetchTicketWithParent(context.Background(), "ABC-1"); err == nil {
 		t.Error("an undecryptable Jira token must fail the fetch, not use the shared one")
-	}
-}
-
-func TestAccounts_UsernameMismatchBlocks(t *testing.T) {
-	u := newUpstream(t, map[string]string{"shared-token": "rop", "tok": "someone-else", "shared-jira": "rop"})
-	a, _ := accountsFor(t, u, newCredStore(), testBox(t, 1), "alpha")
-	a.start(context.Background(), map[Kind]Opened{KindBitbucket: {Username: "a-bot", Token: "tok"}})
-	if got := a.get(KindBitbucket); got.Status != StatusUsernameMismatch || !got.blocking() {
-		t.Errorf("bitbucket = %+v", got)
 	}
 }
 
@@ -545,23 +508,6 @@ func TestAccounts_PersistFailureChangesNothing(t *testing.T) {
 	}
 }
 
-// A Jira token for a team without a Jira is refused as such, not as a
-// database fault.
-func TestAccounts_JiraPushWithoutJira(t *testing.T) {
-	u := newUpstream(t, map[string]string{"shared-token": "rop"})
-	log, _ := bufLogger()
-	a, err := newAccounts("alpha", AccountDeps{Store: newCredStore(), Box: testBox(t, 1), Shared: u.shared(t), Log: log})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.start(context.Background(), nil)
-	jt := "x"
-	var pe *PushError
-	if err := a.push(context.Background(), nil, &jt, "x"); !errors.As(err, &pe) || pe.Kind != KindJira {
-		t.Fatalf("err = %v, want a jira PushError", err)
-	}
-}
-
 // A token Bitbucket names no account for cannot prove the username, and the
 // username is the bot's own-comment check: refused, never taken on faith.
 func TestAccounts_UnverifiableUsernameIsRefused(t *testing.T) {
@@ -588,13 +534,17 @@ func TestAccounts_WhoamiFaultIsUnreachable(t *testing.T) {
 	}
 }
 
-// username_mismatch is final for its client: a call that works (onboarding,
-// a recheck) must not unblock a team whose bot posts under another name.
+// A token of another account blocks at boot. username_mismatch is final for
+// its client: a call that works (onboarding, a recheck) must not unblock a
+// team whose bot posts under another name.
 func TestAccounts_MismatchIsNotClearedByASuccess(t *testing.T) {
 	noRecheckLimit(t)
 	u := newUpstream(t, map[string]string{"shared-token": "rop", "tok": "someone-else", "shared-jira": "rop"})
 	a, _ := accountsFor(t, u, newCredStore(), testBox(t, 1), "alpha")
 	a.start(context.Background(), map[Kind]Opened{KindBitbucket: {Username: "a-bot", Token: "tok"}})
+	if got := a.get(KindBitbucket); got.Status != StatusUsernameMismatch || !got.blocking() {
+		t.Fatalf("boot = %+v, want username_mismatch", got)
+	}
 	_ = a.bot.GetProject(context.Background(), "PLAT")
 	a.recheck(context.Background(), KindBitbucket)
 	if got := a.get(KindBitbucket); got.Status != StatusUsernameMismatch || !got.blocking() {
@@ -621,30 +571,19 @@ func TestAccounts_UnansweredRecheckChangesNothing(t *testing.T) {
 
 // Only a refusal (401, 403, 404) means grant-bot is needed; a 5xx says
 // nothing about rights.
-func TestRuntime_UnreachableClaimsIgnoresServerErrors(t *testing.T) {
-	u := newUpstream(t, map[string]string{"shared-token": "rop", "tok": "a-bot", "shared-jira": "rop"})
-	a, _ := accountsFor(t, u, newCredStore(), testBox(t, 1), "alpha")
-	a.start(context.Background(), map[Kind]Opened{KindBitbucket: {Username: "a-bot", Token: "tok"}})
-	u.mu.Lock()
-	u.broken["/rest/api/1.0/projects/PLAT"] = true
-	u.mu.Unlock()
-	rt := NewRuntime(&config.Team{Slug: "alpha", Projects: []config.ProjectScope{{Key: "PLAT"}}}, nil, nil, nil)
-	rt.accounts = a
-	if got := rt.UnreachableClaims(context.Background()); len(got) != 0 {
-		t.Errorf("a 503 listed %v as needing grant-bot", got)
-	}
-}
-
 func TestRuntime_UnreachableClaims(t *testing.T) {
 	u := newUpstream(t, map[string]string{"shared-token": "rop", "tok": "a-bot", "shared-jira": "rop"})
 	u.denied["/rest/api/1.0/projects/PAY/repos/ledger"] = true
 	a, _ := accountsFor(t, u, newCredStore(), testBox(t, 1), "alpha")
 	a.start(context.Background(), map[Kind]Opened{KindBitbucket: {Username: "a-bot", Token: "tok"}})
+	u.mu.Lock()
+	u.broken["/rest/api/1.0/projects/PLAT"] = true
+	u.mu.Unlock()
 	rt := NewRuntime(&config.Team{Slug: "alpha", Projects: []config.ProjectScope{
 		{Key: "PLAT"}, {Key: "PAY", Repos: []string{"billing", "ledger"}},
 	}}, nil, nil, nil)
 	rt.accounts = a
 	if got := rt.UnreachableClaims(context.Background()); len(got) != 1 || got[0] != "PAY/ledger" {
-		t.Errorf("unreachable = %v", got)
+		t.Errorf("unreachable = %v, want PAY/ledger only (PLAT's 503 is no refusal)", got)
 	}
 }

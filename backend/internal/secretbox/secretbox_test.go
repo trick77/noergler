@@ -31,8 +31,9 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// A row copied to another team, or another kind, must not open.
-func TestOpen_WrongAADFails(t *testing.T) {
+// A row copied to another team or kind, a wrong key and a damaged row
+// must not open.
+func TestOpen_MismatchFails(t *testing.T) {
 	b := box(t, 1)
 	nonce, ct, _ := b.Seal([]byte("token"), []byte("platform|bitbucket"))
 	for _, aad := range []string{"payments|bitbucket", "platform|jira"} {
@@ -40,24 +41,15 @@ func TestOpen_WrongAADFails(t *testing.T) {
 			t.Errorf("aad %q: err = %v, want ErrOpen", aad, err)
 		}
 	}
-}
-
-func TestOpen_WrongKeyFails(t *testing.T) {
-	nonce, ct, _ := box(t, 1).Seal([]byte("token"), []byte("a|b"))
-	if _, err := box(t, 2).Open(nonce, ct, []byte("a|b")); !errors.Is(err, ErrOpen) {
-		t.Fatalf("err = %v, want ErrOpen", err)
+	if _, err := box(t, 2).Open(nonce, ct, []byte("platform|bitbucket")); !errors.Is(err, ErrOpen) {
+		t.Errorf("wrong key: err = %v, want ErrOpen", err)
 	}
-}
-
-func TestOpen_DamagedRowFails(t *testing.T) {
-	b := box(t, 1)
-	nonce, ct, _ := b.Seal([]byte("token"), []byte("a|b"))
+	if _, err := b.Open(nonce[:3], ct, []byte("platform|bitbucket")); !errors.Is(err, ErrOpen) {
+		t.Errorf("short nonce: err = %v, want ErrOpen", err)
+	}
 	ct[0] ^= 0xff
-	if _, err := b.Open(nonce, ct, []byte("a|b")); !errors.Is(err, ErrOpen) {
-		t.Fatalf("err = %v, want ErrOpen", err)
-	}
-	if _, err := b.Open(nonce[:3], ct, []byte("a|b")); !errors.Is(err, ErrOpen) {
-		t.Fatalf("short nonce: err = %v, want ErrOpen", err)
+	if _, err := b.Open(nonce, ct, []byte("platform|bitbucket")); !errors.Is(err, ErrOpen) {
+		t.Errorf("damaged: err = %v, want ErrOpen", err)
 	}
 }
 

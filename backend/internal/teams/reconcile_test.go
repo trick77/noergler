@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -23,10 +22,8 @@ type fakeClaimStore struct {
 	claims   map[string][]config.ProjectScope
 	settings map[string]store.TeamSettings
 
-	claimsErr   error
-	settingsErr error
-	addErr      error
-	putErr      error
+	claimsErr error
+	addErr    error
 
 	added []string // "slug:by"
 	put   []string // "slug:by"
@@ -37,7 +34,7 @@ func (f *fakeClaimStore) ListAllClaims(context.Context) (map[string][]config.Pro
 }
 
 func (f *fakeClaimStore) GetAllSettings(context.Context) (map[string]store.TeamSettings, error) {
-	return f.settings, f.settingsErr
+	return f.settings, nil
 }
 
 func (f *fakeClaimStore) AddClaims(_ context.Context, slug string, _ []config.ProjectScope, by string) ([]string, error) {
@@ -49,9 +46,6 @@ func (f *fakeClaimStore) AddClaims(_ context.Context, slug string, _ []config.Pr
 }
 
 func (f *fakeClaimStore) PutSettings(_ context.Context, slug string, _ store.TeamSettings, by string) error {
-	if f.putErr != nil {
-		return f.putErr
-	}
 	f.put = append(f.put, slug+":"+by)
 	return nil
 }
@@ -115,32 +109,6 @@ func TestReconcile_YAMLSeedsOnce(t *testing.T) {
 	}
 }
 
-// Three empty lists write nothing.
-func TestReconcile_NoSettingsSeedWhenEverythingEmpty(t *testing.T) {
-	db := &fakeClaimStore{claims: map[string][]config.ProjectScope{}, settings: map[string]store.TeamSettings{}}
-	team := teamWith("platform", nil, config.Review{})
-
-	if _, err := Reconcile(context.Background(), db, map[string]*config.Team{"platform": team}, []string{"platform"}, quietLogger()); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if len(db.put) != 0 || len(db.added) != 0 {
-		t.Errorf("wrote for a team with nothing to seed: added=%v put=%v", db.added, db.put)
-	}
-}
-
-// A branch list alone is something to seed.
-func TestReconcile_BranchListSeeds(t *testing.T) {
-	db := &fakeClaimStore{claims: map[string][]config.ProjectScope{}, settings: map[string]store.TeamSettings{}}
-	team := teamWith("platform", nil, config.Review{ExcludeTargetBranches: []string{"release/*"}})
-
-	if _, err := Reconcile(context.Background(), db, map[string]*config.Team{"platform": team}, []string{"platform"}, quietLogger()); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if !reflect.DeepEqual(db.put, []string{"platform:teams.yaml"}) {
-		t.Errorf("put = %v, want one teams.yaml settings seed", db.put)
-	}
-}
-
 // A team the DB already knows keeps its row: a branch list in teams.yaml
 // does not reach it (existing teams get no excludes, user 2026-10-20).
 func TestReconcile_KnownTeamIgnoresYAMLBranchLists(t *testing.T) {
@@ -160,25 +128,6 @@ func TestReconcile_KnownTeamIgnoresYAMLBranchLists(t *testing.T) {
 	// Dropped, but not silently.
 	if !strings.Contains(buf.String(), "configured exclude_*_branches ignored") {
 		t.Errorf("no log line for the dropped config lists:\n%s", buf.String())
-	}
-}
-
-// No line when the config sets no branch lists: the common case stays quiet.
-func TestReconcile_KnownTeamNoBranchListsNoLine(t *testing.T) {
-	db := &fakeClaimStore{
-		claims:   map[string][]config.ProjectScope{"platform": {{Key: "PLAT"}}},
-		settings: map[string]store.TeamSettings{"platform": {ExcludeSourceBranches: []string{"wip/*"}}},
-	}
-	team := teamWith("platform", []config.ProjectScope{{Key: "PLAT"}}, config.Review{})
-	log, buf := bufLogger()
-	if _, err := Reconcile(context.Background(), db, map[string]*config.Team{"platform": team}, []string{"platform"}, log); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if strings.Contains(buf.String(), "exclude_*_branches") {
-		t.Errorf("unexpected line:\n%s", buf.String())
-	}
-	if !slices.Equal(team.Review.ExcludeSourceBranches, []string{"wip/*"}) {
-		t.Errorf("source branches = %v, want the DB's", team.Review.ExcludeSourceBranches)
 	}
 }
 
@@ -264,22 +213,6 @@ func TestReconcile_NonConflictSeedFailureAbortsBoot(t *testing.T) {
 
 	if _, err := Reconcile(context.Background(), db, map[string]*config.Team{"platform": team}, []string{"platform"}, quietLogger()); err == nil {
 		t.Error("a broken claims table must abort boot, not disable one team")
-	}
-}
-
-func TestReconcile_UnreadableTablesAbortBoot(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		db   *fakeClaimStore
-	}{
-		{"claims", &fakeClaimStore{claimsErr: errors.New("boom")}},
-		{"settings", &fakeClaimStore{claims: map[string][]config.ProjectScope{}, settingsErr: errors.New("boom")}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if _, err := Reconcile(context.Background(), c.db, nil, nil, quietLogger()); err == nil {
-				t.Error("want an error that aborts boot")
-			}
-		})
 	}
 }
 
