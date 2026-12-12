@@ -59,16 +59,12 @@ func newFixture(t *testing.T) *fixture {
 		f.run(work, "add", "-A")
 		f.run(work, "commit", "-q", "-m", msg)
 	}
-	// A history deeper than one commit on both sides of the base.
+	// Two commits on each side of the base: depth 1 misses it.
 	write("list.txt", "a\nz\n")
 	write("dir/keep.go", "package dir\n")
 	write("dir/sub/deep.txt", "deep\n")
 	write("README", "readme\n")
 	commit("base")
-	for i := range 3 {
-		write("old.txt", strings.Repeat("x\n", i+1))
-		commit("more base")
-	}
 	f.run(work, "checkout", "-q", "-b", "feature")
 	write("list.txt", "a\ns\nz\n")
 	commit("source 1")
@@ -115,6 +111,7 @@ func (f *fixture) run(dir string, args ...string) string {
 }
 
 func TestFetchMergeBaseAndPush(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 
@@ -198,16 +195,23 @@ func TestFetchMergeBaseAndPush(t *testing.T) {
 	}
 }
 
+// Both caps: the wire bytes, and the inflated objects a small pack can
+// grow to.
 func TestFetchStopsAtMaxBytes(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	r := f.remote
-	r.MaxBytes = 200
-	if _, _, err := Fetch(context.Background(), r, 50, "feature", "master"); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("err = %v, want ErrTooLarge", err)
+	wire, inflated := f.remote, f.remote
+	wire.MaxBytes = 200
+	inflated.MaxInflated = 100
+	for name, r := range map[string]Remote{"wire": wire, "inflated": inflated} {
+		if _, _, err := Fetch(context.Background(), r, 50, "feature", "master"); !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: err = %v, want ErrTooLarge", name, err)
+		}
 	}
 }
 
 func TestPushWithoutWritePermission(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	repo, heads, err := Fetch(context.Background(), f.remote, 50, "feature")
 	if err != nil {
@@ -231,6 +235,7 @@ func TestPushWithoutWritePermission(t *testing.T) {
 }
 
 func TestRedirectIsNotFollowed(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	var leaked bool
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +261,7 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 // that branch's history lies past the shallow edge, on the target's side
 // only. The source's walk ends without an edge, so the base found stands.
 func TestMergeBasePastAOneSidedEdge(t *testing.T) {
+	t.Parallel()
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git binary")
@@ -300,14 +306,5 @@ func TestMergeBasePastAOneSidedEdge(t *testing.T) {
 	}
 	if want := f.run(f.bare, "merge-base", "feature", "master"); base.String() != want {
 		t.Fatalf("merge base %s, git says %s", base, want)
-	}
-}
-
-func TestFetchStopsAtMaxInflated(t *testing.T) {
-	f := newFixture(t)
-	r := f.remote
-	r.MaxInflated = 100
-	if _, _, err := Fetch(context.Background(), r, 50, "feature", "master"); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("err = %v, want ErrTooLarge", err)
 	}
 }
