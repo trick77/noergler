@@ -10,6 +10,7 @@ import (
 // A run's tasks are its own figure, never among its findings (user,
 // 2026-11-17): every page that reads the run gets both.
 func TestRunTasksPostedReadBack(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")
@@ -46,6 +47,7 @@ func TestRunTasksPostedReadBack(t *testing.T) {
 // findings rows: an open task and one whose rule left AGENTS.md since; a
 // task Bitbucket refused went up as a comment and stays a finding.
 func TestTasksPostedBackfill(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")

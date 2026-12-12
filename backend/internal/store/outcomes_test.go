@@ -10,6 +10,7 @@ import (
 // noergler committed is fixed without a later claim. An open PR, a task, a
 // rule-removed task and a legacy row without a thread count nothing.
 func TestFindingOutcomesSince_ClassifiesMergedFindings(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	merged := upsert(t, s, key, "a")

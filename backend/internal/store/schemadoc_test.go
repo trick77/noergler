@@ -10,9 +10,10 @@ import (
 )
 
 // TestSchemaDoc keeps docs/schema.md in step with the migrations and the
-// model.go row types. testStore migrates a fresh schema, the search_path
-// current_schema() names, so the doc lists the migrations' tables only.
+// model.go row types. testStore's database holds the migrations' tables
+// only, so the doc lists nothing else.
 func TestSchemaDoc(t *testing.T) {
+	t.Parallel()
 	// An asked-for rewrite without a database would skip and pass, leaving
 	// the doc stale until the gate.
 	if os.Getenv("SCHEMADOC_UPDATE") != "" && os.Getenv("SHIP_TEST_DSN") == "" {

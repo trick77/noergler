@@ -8,6 +8,7 @@ import (
 // A pair's line is read back for its PR only, the first stored line stands,
 // a merged PR reads nothing, and the lines go with the PR row.
 func TestVisualChanges_CachedPerPairAndGoneWithThePR(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")

@@ -8,6 +8,7 @@ import (
 // pr_status reads this row's life and this team's attempts only: a purged
 // repo claimed again, maybe by another team, starts from nothing.
 func TestPRStatus_BoundedToTheRowAndTeam(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	k := PRKey{Project: "PROJ", Repo: "r", PRID: 7}

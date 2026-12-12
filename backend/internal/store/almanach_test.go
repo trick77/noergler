@@ -48,6 +48,7 @@ func finalize(t *testing.T, s *Store, k PRKey, team string, f AlmanachFinal) boo
 // team slug follows the latest round, as the PR row follows a repo that
 // changed hands.
 func TestAlmanachNoteFollowsTheLatestRound(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	upsert(t, s, key, "a")
@@ -84,6 +85,7 @@ func TestAlmanachNoteFollowsTheLatestRound(t *testing.T) {
 // before any round leaves a stub that is not pending until the note lands;
 // a merge of a PR noergler has no row for leaves nothing.
 func TestAlmanachFinalizeStampsOnceAndFillsAStub(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")
@@ -147,6 +149,7 @@ func TestAlmanachFinalizeStampsOnceAndFillsAStub(t *testing.T) {
 // a round that landed in between stays pending, an emitted note leaves the
 // list, and a straggler after the emit is told so.
 func TestAlmanachEmitIsPerRound(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	upsert(t, s, key, "a")
@@ -184,6 +187,7 @@ func TestAlmanachEmitIsPerRound(t *testing.T) {
 // An ignored note counts for its team, inside the window only; a taken
 // one never does.
 func TestAlmanachIgnoredByTeam(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	ignored := PRKey{Project: "PROJ", Repo: "a", PRID: 1}
@@ -213,6 +217,7 @@ func TestAlmanachIgnoredByTeam(t *testing.T) {
 // A round whose PR was declined, deleted or purged while its note call ran
 // writes nothing: the upsert needs an open PR row, and says so.
 func TestAlmanachNoteNeedsAnOpenPR(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	never := PRKey{Project: "PLAT", Repo: "api", PRID: 70}
@@ -251,6 +256,7 @@ func TestAlmanachNoteNeedsAnOpenPR(t *testing.T) {
 }
 
 func TestAlmanachDeleteKeepsAFinalNote(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	open := PRKey{Project: "PLAT", Repo: "api", PRID: 8}
@@ -278,6 +284,7 @@ func TestAlmanachDeleteKeepsAFinalNote(t *testing.T) {
 // neither the PR's cost, nor the team's spend, nor whether a rollup emits.
 // The pending note still carries the round's call and the PR's round totals.
 func TestAlmanachCallCountsTowardNothing(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	upsert(t, s, key, "a")
@@ -328,6 +335,7 @@ func TestAlmanachCallCountsTowardNothing(t *testing.T) {
 // not final; a final note stays, with zero review totals, because the
 // forwarder still has to send it.
 func TestAlmanachNotesAcrossPurge(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	open := PRKey{Project: "PLAT", Repo: "api", PRID: 8}

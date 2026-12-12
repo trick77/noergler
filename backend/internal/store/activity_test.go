@@ -10,6 +10,7 @@ import (
 // comment once; a PR without a row records nothing; the schema refuses an
 // engagement without its trigger and outcome.
 func TestActivityEventsCountOnce(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")

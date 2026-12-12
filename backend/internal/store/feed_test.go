@@ -10,6 +10,7 @@ import (
 // fix with its commit and source, a SNAPSHOT task. failed reaches a failed
 // engagement and an errored fix too; skipped stays a review's.
 func TestFeedListsEveryAct(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")

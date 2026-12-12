@@ -9,6 +9,7 @@ import (
 // A push is all or none: a bad second row takes the good first one down
 // with it. A second push replaces, never adds. The key check is one row.
 func TestCredentials_RoundTrip(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	err := s.PutCredentials(ctx, []SealedCredential{

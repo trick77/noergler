@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -16,49 +15,52 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/trick77/ship/kit/pgtest"
 
 	"github.com/trick77/noergler/internal/config"
 )
 
-// testStore opens a store on a fresh schema, migrates it and drops the
-// schema at cleanup. SHIP_TEST_DSN comes from ship check, which starts the
-// Postgres of ship.yaml; a plain go test without it skips.
+// schema is migrated once per test process; each test gets a clone.
+var schema = pgtest.Template{Driver: "pgx", Migrate: func(ctx context.Context, dsn string) error {
+	s, err := Open(ctx, dsn, quiet)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.Migrate(ctx)
+}}
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	schema.Close()
+	os.Exit(code)
+}
+
+// testStore opens a store on its own migrated database, dropped at cleanup.
+// SHIP_TEST_DSN comes from ship check, which starts the Postgres of
+// ship.yaml; a plain go test without it skips.
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	s := emptyStore(t)
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	return s
+	return openTest(t, schema.DSN(t))
 }
 
 // emptyStore is testStore before any migration ran.
 func emptyStore(t *testing.T) *Store {
 	t.Helper()
-	dsn := os.Getenv("SHIP_TEST_DSN")
-	if dsn == "" {
-		t.Skip("SHIP_TEST_DSN not set")
-	}
-	ctx := context.Background()
-	schema := fmt.Sprintf("t_%d_%d", time.Now().UnixNano(), os.Getpid())
+	return openTest(t, pgtest.Empty(t, "pgx"))
+}
+
+func openTest(t *testing.T, dsn string) *Store {
+	t.Helper()
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
-		admin.Close()
-	})
-	cfg2, _ := pgxpool.ParseConfig(dsn)
-	cfg2.ConnConfig.RuntimeParams["search_path"] = schema
-	s, err := openConfig(ctx, cfg2, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Parallel tests share one server's 100 connections (pgtest.MaxLive).
+	cfg.MaxConns = 3
+	s, err := openConfig(context.Background(), cfg, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +72,7 @@ func emptyStore(t *testing.T) *Store {
 // one passes. Concurrent callers serialise, and a second Migrate applies
 // nothing.
 func TestMigrate_GateConcurrentAndIdempotent(t *testing.T) {
+	t.Parallel()
 	s := emptyStore(t)
 	ctx := context.Background()
 	err := s.SchemaCurrent(ctx)
@@ -145,6 +148,7 @@ func run(t *testing.T, s *Store, prID int64, to string, cost *int64, model strin
 // opened_at sticks, the team follows the latest upsert; KeepPointer leaves
 // the stored pointer alone, without it nil writes NULL.
 func TestPullRequest_UpsertStickyOpenedAtAndTeamFollows(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	opened := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
@@ -180,6 +184,7 @@ func TestPullRequest_UpsertStickyOpenedAtAndTeamFollows(t *testing.T) {
 }
 
 func TestPullRequest_LastReviewedCommitExcludesClosedPRs(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if _, ok, _ := s.GetLastReviewedCommit(ctx, key); ok {
@@ -225,6 +230,7 @@ func TestPullRequest_LastReviewedCommitExcludesClosedPRs(t *testing.T) {
 // The PR row's open state: the merge-conflict offer, the open question to
 // the author (read back whole) and the SNAPSHOT tasks; each set and cleared.
 func TestPullRequest_ConflictAndSnapshotState(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if got, err := s.ConflictChoice(ctx, key); err != nil || got != nil {
@@ -277,6 +283,7 @@ func TestPullRequest_ConflictAndSnapshotState(t *testing.T) {
 }
 
 func TestPullRequest_SkipStateIgnoreReactivate(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if st, err := s.GetSkipState(ctx, key); err != nil || st != nil {
@@ -321,6 +328,7 @@ func TestPullRequest_SkipStateIgnoreReactivate(t *testing.T) {
 // A stopped PR keeps its summary and overview on resume; a stop never
 // downgrades a deleted summary, and a deleted summary upgrades a stop.
 func TestPullRequest_RateLimitIgnore(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if n, err := s.IncRateLimitFailures(ctx, key); err != nil || n != 0 {
@@ -391,6 +399,7 @@ func TestPullRequest_RateLimitIgnore(t *testing.T) {
 }
 
 func TestPullRequest_StopResume(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if got, err := s.MarkStopped(ctx, key, "bob"); err != nil || got != 0 {
@@ -466,6 +475,7 @@ func TestPullRequest_StopResume(t *testing.T) {
 }
 
 func TestRuns_CostAggregationWithNulls(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if c, err := s.PRCost(ctx, key); err != nil || c != nil {
@@ -506,6 +516,7 @@ func TestRuns_CostAggregationWithNulls(t *testing.T) {
 }
 
 func TestRollup_ClaimIsAtomicAndOnce(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if snap, err := s.ClaimRollup(ctx, key, RollupFinal{}); err != nil || snap != nil {
@@ -560,6 +571,7 @@ func TestRollup_ClaimIsAtomicAndOnce(t *testing.T) {
 }
 
 func TestFindings_ExistingOnlyForOpenPR(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -600,6 +612,7 @@ func TestFindings_ExistingOnlyForOpenPR(t *testing.T) {
 // A blocking claim's rule text and outcome come back with the finding; the
 // outcome is the closed vocabulary of inference.BlockingOutcome.
 func TestFindings_BlockingRuleRoundTrips(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -637,6 +650,7 @@ func TestFindings_BlockingRuleRoundTrips(t *testing.T) {
 // A fixed finding leaves the previously-posted block and dedup, so the same
 // bug coming back is posted again. The first stamp wins.
 func TestFindings_FixedLeavesExisting(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -682,6 +696,7 @@ func TestFindings_FixedLeavesExisting(t *testing.T) {
 // An applied suggestion stamps applied and fixed: out of ExistingFindings.
 // A fixed stamp already there is kept, the applied stamp lands once.
 func TestFindings_AppliedStampsFixed(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -743,6 +758,7 @@ func TestFindings_AppliedStampsFixed(t *testing.T) {
 // A closed finding stays in ExistingFindings (prompt and dedup still need
 // it), carrying its stamp; the first stamp wins.
 func TestFindings_ClosedStaysWithItsStamp(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -774,6 +790,7 @@ func TestFindings_ClosedStaysWithItsStamp(t *testing.T) {
 // A run's overview is kept for the next review, a run without one keeps it,
 // and Reactivate forgets it with the summary comment.
 func TestLastSummary_CarriedByTheRun(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if got, err := s.LastSummary(ctx, key); got != nil || err != nil {
@@ -815,6 +832,7 @@ func TestLastSummary_CarriedByTheRun(t *testing.T) {
 // answers it once, and a dispute rides along into the previously-posted
 // block.
 func TestFindings_ReplyIsFoundScopedAndRecordedOnce(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -866,6 +884,7 @@ func TestFindings_ReplyIsFoundScopedAndRecordedOnce(t *testing.T) {
 }
 
 func TestClaims_ListGroupsRepoClaimsAndKeepsWholeProjectsFirst(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	for _, ins := range [][]any{{"platform", "INFRA", "a"}, {"platform", "PLAT", nil}, {"platform", "INFRA", "b"}, {"payments", "PAY", "billing"}} {
@@ -896,6 +915,7 @@ func conflict(t *testing.T, err error, want string) {
 }
 
 func TestClaims_AddRules(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 
@@ -961,6 +981,7 @@ func TestClaims_AddRules(t *testing.T) {
 // named, with no scopes, so a restart's reconcile does not seed teams.yaml's
 // projects back. A team that never claimed anything is not named at all.
 func TestClaims_RemoveReportsWhatWentAndKeepsTheSlug(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	// A whole-project claim beside a repo claim of the same project only
@@ -990,6 +1011,7 @@ func TestClaims_RemoveReportsWhatWentAndKeepsTheSlug(t *testing.T) {
 }
 
 func TestClaims_ConcurrentFirstClaimsSerialise(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	// Two first claims on the same project: both FOR UPDATE reads would see
@@ -1029,6 +1051,7 @@ func TestClaims_ConcurrentFirstClaimsSerialise(t *testing.T) {
 // must emit again, cumulative, or its outcome and spend never reach riptide;
 // the reopen need not write a PR row (its review may be skipped or fail).
 func TestRollup_MergeAfterDeclineEmitsAgain(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -1080,6 +1103,7 @@ func TestRollup_MergeAfterDeclineEmitsAgain(t *testing.T) {
 // PRCost is what the PR spent: priced runs plus the run-less attempts that
 // were billed (an unparseable response). Nil only when neither is priced.
 func TestPRCost_IncludesBilledAttempts(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -1117,6 +1141,7 @@ func TestPRCost_IncludesBilledAttempts(t *testing.T) {
 // A PR billed only for unparseable responses tripped the cap and froze a
 // cost, yet its rollup needed a run row, so FinOps never saw the spend.
 func TestRollup_AttemptOnlySpendIsClaimed(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	upsert(t, s, key, "a")
@@ -1147,6 +1172,7 @@ func TestRollup_AttemptOnlySpendIsClaimed(t *testing.T) {
 // claim rows, PR rows, attempt rows. Claim rows alone missed a team that had
 // removed its last claim before the upgrade, and its first boot re-seeded it.
 func TestMigrate0004_BackfillsEverySlugThatHeldAClaim(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `DROP TABLE team_claims_seeded;
@@ -1179,6 +1205,7 @@ func TestMigrate0004_BackfillsEverySlugThatHeldAClaim(t *testing.T) {
 }
 
 func TestSettings_RoundTrip(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if all, err := s.GetAllSettings(ctx); err != nil || len(all) != 0 {
@@ -1213,6 +1240,7 @@ func TestSettings_RoundTrip(t *testing.T) {
 // row from before a column): infra repos excluded, no branch exclude it did
 // not set (user, 2026-10-20), PR description and tasks on.
 func TestSettings_Defaults(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO team_settings (team_slug) VALUES ('old')`); err != nil {
@@ -1247,6 +1275,7 @@ func TestSettings_Defaults(t *testing.T) {
 // A reply the bot posted is found by its comment id on its PR only, is
 // gone with the PR, and is not found once the PR is merged.
 func TestBotReplies_FoundScopedAndGoneWithThePR(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
