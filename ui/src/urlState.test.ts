@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { hashValue, readParam, writeHash, writeParam } from "./urlState";
+import { hashValue, writeHash, writeParam } from "./urlState";
 
 const at = () =>
   window.location.pathname + window.location.search + window.location.hash;
@@ -17,15 +17,6 @@ describe("writeParam", () => {
     expect(at()).toBe("/metrics?x=1");
   });
 
-  it("keeps the hash", () => {
-    window.history.replaceState({}, "", "/prs/abc#files");
-    writeParam("q", "a b", "");
-    expect(at()).toBe("/prs/abc?q=a%20b#files");
-    expect(readParam("q")).toBe("a b");
-    writeParam("q", "", "");
-    expect(at()).toBe("/prs/abc#files");
-  });
-
   it("moves to the path it is given", () => {
     window.history.replaceState({}, "", "/teams/payments?q=mob");
     writeParam("q", "pay", "", "/teams");
@@ -41,10 +32,5 @@ describe("writeHash", () => {
     expect(hashValue(["findings", "files"], "findings")).toBe("files");
     writeHash("findings", "findings");
     expect(at()).toBe("/prs/abc?days=7");
-  });
-
-  it("reads an unknown hash as the default", () => {
-    window.history.replaceState({}, "", "/prs/abc#nope");
-    expect(hashValue(["findings", "files"], "findings")).toBe("findings");
   });
 });

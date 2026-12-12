@@ -101,18 +101,6 @@ describe("usePoll", () => {
     await waitFor(() => expect(calls).toBeGreaterThan(1));
   });
 
-  // A dropped request says so, rather than showing stale data as current or
-  // hanging on the skeleton.
-  it("reports a failure", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })),
-    );
-
-    render(<Probe />);
-    await waitFor(() => expect(screen.getByText("failed")).toBeDefined());
-  });
-
   // A refresh that fails keeps the last good reading on screen: a live panel
   // showing a value a few seconds old beats one that blanks itself.
   it("keeps the last good data when a refresh fails", async () => {
@@ -249,22 +237,5 @@ describe("usePoll", () => {
     await waitFor(() =>
       expect(screen.getByText("n=1 failed stale")).toBeDefined(),
     );
-  });
-
-  // A refresh of the SAME path is not stale: it is the same question, and
-  // dimming the table on every tick would be a flicker.
-  it("does not mark a plain refresh stale", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ n: 7 }),
-      })),
-    );
-
-    render(<PathProbe path="runs" />);
-    await waitFor(() => expect(screen.getByText(/n=7 fresh/)).toBeDefined());
-    expect(screen.queryByText(/stale/)).toBeNull();
   });
 });

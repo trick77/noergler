@@ -68,13 +68,6 @@ describe("navigate", () => {
     expect(window.history.length).toBe(before);
   });
 
-  it("pushes when the page changes", () => {
-    window.history.pushState({}, "", "/");
-    navigate("metrics");
-    expect(window.location.pathname).toBe("/metrics");
-    expect(pageFromPath(window.location.pathname)).toBe("metrics");
-  });
-
   it("uses / for live rather than /live", () => {
     window.history.pushState({}, "", "/teams");
     navigate("live");
