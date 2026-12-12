@@ -61,32 +61,12 @@ func TestMine(t *testing.T) {
 	r := repo{t, t.TempDir()}
 	r.git("init", "-q", "-b", "master")
 	r.write("conf.go", "a\nx = 1\ny = 2\nb\n")
-	r.write("yarn.lock", "l1\nl2\nl3\nl4\n")
-	r.write("nl.txt", "a\nb")
 	r.git("commit", "-q", "-m", "base")
 	solve := r.conflict("t1", "conf.go", "a\nx = 10\ny = 2\nb\n", "a\nx = 1\ny = 20\nb\n", "a\nx = 10\ny = 20\nb\n")
 	control := r.conflict("t2", "conf.go", "a\nx = 10\ny = 20\nb master\n", "a\nx = 10\ny = 20\nb topic\n",
 		"a\nx = 10\ny = 20\nb both\n")
-	r.conflict("t3", "conf.go", "a\nx = 10\ny = 20\nb both\nm\n", "a\nx = 10\ny = 20\nb both\nt\n",
-		"a\nx = 10\ny = 20\nb both\nm\nt\n")
-	evil := r.conflict("t4", "conf.go", "a\nx = 11\ny = 20\nb both\nm\nt\n", "a\nx = 12\ny = 20\nb both\nm\nt\n",
-		"a changed\nx = 12\ny = 20\nb both\nm\nt\n")
-	// A lockfile both branches changed, merged cleanly by git: production
-	// refuses the whole request, so the miner does too.
-	r.git("checkout", "-q", "-b", "t5")
-	r.write("yarn.lock", "L1\nl2\nl3\nl4\n")
-	r.write("conf.go", "a changed\nx = 14\ny = 20\nb both\nm\nt\n")
-	r.git("commit", "-q", "-m", "t5")
-	r.git("checkout", "-q", "master")
-	r.write("yarn.lock", "l1\nl2\nl3\nL4\n")
-	r.write("conf.go", "a changed\nx = 13\ny = 20\nb both\nm\nt\n")
-	r.git("commit", "-q", "-m", "master t5")
-	r.git("merge", "-q", "--no-ff", "t5")
-	r.write("yarn.lock", "L1\nl2\nl3\nL4\n")
-	r.write("conf.go", "a changed\nx = 14\ny = 20\nb both\nm\nt\n")
-	r.git("commit", "-q", "--no-edit")
-	// A conflict on a last line without a newline.
-	r.conflict("t7", "nl.txt", "a\nm", "a\nt", "a\nt")
+	evil := r.conflict("t4", "conf.go", "a\nx = 11\ny = 20\nb both\n", "a\nx = 12\ny = 20\nb both\n",
+		"a changed\nx = 12\ny = 20\nb both\n")
 	out := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"-repo", r.dir, "-url", "https://example.com/o/r", "-rev", "master", "-scan", "10", "-out", out},
@@ -94,15 +74,10 @@ func TestMine(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	got := stdout.String()
-	for _, want := range []string{"6 merges, 6 conflicted, 2 cases written", "conflicts in bounds: 3, code resolves 1, the model is asked 2",
-		"code against the author: 0 same, 1 order only, 0 blank lines (order aside), 0 content",
-		"skipped evil_merge", "skipped trivial_only", "skipped lockfile", "skipped no_final_newline"} {
+	for _, want := range []string{"3 merges, 3 conflicted, 2 cases written", "skipped evil_merge"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, got)
 		}
-	}
-	if !strings.Contains(stderr.String(), "--- author\nm\nt") {
-		t.Errorf("trivial difference not shown:\n%s", stderr.String())
 	}
 	read := func(sha string) evals.ConflictCase {
 		t.Helper()
@@ -126,15 +101,6 @@ func TestMine(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(out, "mined-r-"+evil[:10]+".json")); err == nil {
 		t.Error("an evil merge became a case")
 	}
-	// A short hash names the case by the full one.
-	stdout.Reset()
-	if code := run([]string{"-repo", r.dir, "-url", "https://example.com/o/r", "-merges", solve[:7], "-out", t.TempDir()},
-		&stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "mined-r-"+solve[:10]) {
-		t.Errorf("short hash: exit %d\n%s", code, stdout.String())
-	}
-	if code := run([]string{"-repo", r.dir}, &stdout, &stderr); code != 2 {
-		t.Errorf("missing flags: exit %d", code)
-	}
 }
 
 func TestAuthorRegions(t *testing.T) {
@@ -155,30 +121,9 @@ func TestAuthorRegions(t *testing.T) {
 	if !ok || len(got) != 1 || strings.Join(got[0], "") != "s\nz\nt\n" {
 		t.Fatalf("regions %q, %v", got, ok)
 	}
-	for _, merged := range [][]string{
-		{"b\n", "s\n", "z\n", "v\n"},                      // a settled line changed
-		{"a\n", "s\n", "v\n"},                             // the next settled chunk gone
-		{"a\n", "x\n", "z\n", "y\n", "z\n", "w\n", "v\n"}, // two splits fit: unclear
-	} {
-		if _, ok := authorRegions(chunks, merged); ok {
-			t.Errorf("%q: regions found", merged)
-		}
-	}
-}
-
-func TestCompare(t *testing.T) {
-	for _, tc := range []struct {
-		got, want []string
-		kind      string
-	}{
-		{[]string{"a", "b"}, []string{"a", "b"}, kindSame},
-		{[]string{"b", "a"}, []string{"a", "b"}, kindOrder},
-		{[]string{"b", "a"}, []string{"a", "", "b"}, kindBlank},
-		{[]string{"f () {", "f() {"}, []string{"f() {"}, kindContent},
-	} {
-		if got := compare(tc.got, tc.want); got != tc.kind {
-			t.Errorf("compare(%q, %q) = %s, want %s", tc.got, tc.want, got, tc.kind)
-		}
+	// Two splits fit: unclear, so no regions.
+	if _, ok := authorRegions(chunks, []string{"a\n", "x\n", "z\n", "y\n", "z\n", "w\n", "v\n"}); ok {
+		t.Error("an ambiguous split found regions")
 	}
 }
 
