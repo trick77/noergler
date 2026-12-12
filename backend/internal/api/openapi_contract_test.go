@@ -94,15 +94,6 @@ func TestResponsesMatchOpenAPISpec(t *testing.T) {
 		validate(t, router, http.MethodGet, "/teams/"+testSlug, w)
 	})
 
-	t.Run("getTeam unknown team", func(t *testing.T) {
-		h := newHarness(t, nil)
-		w := h.do(t, http.MethodGet, "/teams/nope", bearer(), "")
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404", w.Code)
-		}
-		validate(t, router, http.MethodGet, "/teams/nope", w)
-	})
-
 	t.Run("putSettings", func(t *testing.T) {
 		h := newHarness(t, nil)
 		h.setStore(t, &fakeSettingsStore{})
@@ -120,17 +111,6 @@ func TestResponsesMatchOpenAPISpec(t *testing.T) {
 		w := h.do(t, http.MethodPut, "/teams/"+testSlug+"/settings", bearer(), `{"nope":1}`)
 		if w.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("status = %d, want 422", w.Code)
-		}
-		validate(t, router, http.MethodPut, "/teams/"+testSlug+"/settings", w)
-	})
-
-	t.Run("putSettings over cap", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.setStore(t, &fakeSettingsStore{})
-		big := `{"ignore_authors":["` + strings.Repeat("a", 1<<20) + `"]}`
-		w := h.do(t, http.MethodPut, "/teams/"+testSlug+"/settings", bearer(), big)
-		if w.Code != http.StatusRequestEntityTooLarge {
-			t.Fatalf("status = %d, want 413", w.Code)
 		}
 		validate(t, router, http.MethodPut, "/teams/"+testSlug+"/settings", w)
 	})

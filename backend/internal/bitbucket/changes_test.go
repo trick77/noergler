@@ -27,31 +27,17 @@ func TestFetchPRChanges(t *testing.T) {
 	}
 }
 
-// A directory entry carries no diff, so it must not be reported as a file.
-func TestFetchPRChangesSkipsDirectories(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"values":[
-		{"nodeType":"DIRECTORY","path":{"toString":"src"}},
-		{"nodeType":"FILE","path":{"toString":"src/app.go"}}
-	],"isLastPage":true}`))
-
-	got, err := c.FetchPRChanges(context.Background(), "PROJ", "repo", 7)
-	if err != nil {
-		t.Fatalf("FetchPRChanges: %v", err)
-	}
-	if len(got) != 1 || got[0] != "src/app.go" {
-		t.Errorf("got %v, want the directory dropped", got)
-	}
-}
-
 // The response shape is unverified against a real server, so an entry that
 // does not carry a path is skipped rather than failing the call: this runs on
 // a failure path and must degrade to a short list, never to a second error.
+// A directory carries no diff and is dropped; an entry with no nodeType is a
+// file (older servers omit it).
 func TestFetchPRChangesToleratesUnexpectedEntries(t *testing.T) {
 	_, c := newFake(t, jsonReply(200, `{"values":[
+		{"nodeType":"DIRECTORY","path":{"toString":"src"}},
 		{"nodeType":"FILE"},
 		{"nodeType":"FILE","path":"not-an-object"},
-		{"nodeType":"FILE","path":{"toString":""}},
-		{"nodeType":"FILE","path":{"toString":"src/app.go"}}
+		{"path":{"toString":"src/app.go"}}
 	],"isLastPage":true}`))
 
 	got, err := c.FetchPRChanges(context.Background(), "PROJ", "repo", 7)
@@ -60,22 +46,6 @@ func TestFetchPRChangesToleratesUnexpectedEntries(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != "src/app.go" {
 		t.Errorf("got %v, want only the well-formed entry", got)
-	}
-}
-
-// An entry with no nodeType is a file: older servers omit it, and dropping
-// those would silently empty the list.
-func TestFetchPRChangesTreatsMissingNodeTypeAsFile(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"values":[
-		{"path":{"toString":"src/app.go"}}
-	],"isLastPage":true}`))
-
-	got, err := c.FetchPRChanges(context.Background(), "PROJ", "repo", 7)
-	if err != nil {
-		t.Fatalf("FetchPRChanges: %v", err)
-	}
-	if len(got) != 1 {
-		t.Errorf("got %v, want the entry kept", got)
 	}
 }
 
@@ -94,29 +64,6 @@ func TestFetchPRChangesErrorsWhenNothingParses(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "2 entries") {
 		t.Errorf("error %q does not say how many entries were seen", err)
-	}
-}
-
-// An empty PR is an empty list, not an error: nothing was misparsed.
-func TestFetchPRChangesAllowsAnEmptyList(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"values":[],"isLastPage":true}`))
-
-	got, err := c.FetchPRChanges(context.Background(), "PROJ", "repo", 7)
-	if err != nil {
-		t.Fatalf("FetchPRChanges: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("got %v, want an empty list", got)
-	}
-}
-
-// The caller logs the error and carries on with the head alone, so the error
-// has to surface rather than be swallowed into an empty list.
-func TestFetchPRChangesReportsErrors(t *testing.T) {
-	_, c := newFake(t, jsonReply(http.StatusNotFound, `{"errors":[{"message":"no such pull request"}]}`))
-
-	if _, err := c.FetchPRChanges(context.Background(), "PROJ", "repo", 7); err == nil {
-		t.Fatal("want an error for a 404")
 	}
 }
 

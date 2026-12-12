@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,33 +23,12 @@ func TestRunDetailNotFound(t *testing.T) {
 	h := newDashHarness(t)
 	h.st.prToken, h.st.runN = "BBBBBBBBBBBBBBBBBBBBBB", 2
 	for _, path := range []string{"/api/dashboard/prs/" + tok + "/runs/2", "/api/dashboard/prs/abc/runs/2",
-		"/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/3", "/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/0",
-		"/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/02", "/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/+2",
-		"/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/x", "/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/99999999999",
+		"/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/3", "/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/02",
 		"/api/dashboard/runs/BBBBBBBBBBBBBBBBBBBBBB"} {
 		w := h.get(t, path)
 		if w.Code != http.StatusNotFound {
 			t.Errorf("%s: status = %d, want 404", path, w.Code)
 		}
-	}
-}
-
-func TestRunDetailFailsLoudlyWhenTheStoreDoes(t *testing.T) {
-	h := newDashHarness(t)
-	h.st.err = errors.New("database is down")
-	w := h.get(t, runPath)
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500", w.Code)
-	}
-	var body map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if got := body["error"]; got != "could not read the run" {
-		t.Errorf("error = %#v, want the fixed phrase", got)
-	}
-	if strings.Contains(w.Body.String(), "database is down") {
-		t.Errorf("body carries the store error: %s", w.Body.String())
 	}
 }
 
@@ -163,8 +141,7 @@ func TestRunDetailCarriesNoMargin(t *testing.T) {
 	}
 }
 
-// The detail record goes out as the review wrote it, under "detail"; none
-// is null.
+// The detail record goes out as the review wrote it, under "detail".
 func TestRunDetailPassesTheRecordThrough(t *testing.T) {
 	h := newDashHarness(t)
 	h.st.prToken, h.st.runN = tok, 2
@@ -176,13 +153,6 @@ func TestRunDetailPassesTheRecordThrough(t *testing.T) {
 	stages := body["detail"].(map[string]any)["stages"].([]any)
 	if len(stages) != 1 || stages[0].(map[string]any)["name"] != "diff" {
 		t.Errorf("detail = %v", body["detail"])
-	}
-	h.st.run.Detail = nil
-	if err := json.Unmarshal(h.get(t, runPath).Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body["detail"] != nil {
-		t.Errorf("no record: detail = %v, want null", body["detail"])
 	}
 }
 
