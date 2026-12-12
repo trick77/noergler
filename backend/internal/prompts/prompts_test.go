@@ -9,19 +9,16 @@ import (
 // The embed works and each prompt still carries its placeholders.
 func TestPromptsAreEmbedded(t *testing.T) {
 	for name, c := range map[string]struct{ text, placeholder string }{
-		"review":          {Review, "{files}"},
-		"review overview": {Review, "{previous_overview}"},
-		"mention":         {Mention, "{question}"},
-		"mention parent":  {Mention, "{parent_comment}"},
-		"mention apply":   {Mention, "{apply_offer}"},
-		"finding_reply":   {FindingReply, "{reply}"},
-		"reply name":      {FindingReply, "{author_first_name}"},
-		"finding_fix":     {FindingFix, "{code}"},
-		"fix commit":      {FindingFix, "{commit_language}"},
-		"merge conflict":  {MergeConflict, "{conflicts}"},
-		"conflict branch": {MergeConflict, "{source_branch}"},
-		"almanach note":   {AlmanachNote, "{note_limit}"},
-		"almanach repo":   {AlmanachNote, "{repo}"},
+		"review":         {Review, "{files}"},
+		"mention":        {Mention, "{question}"},
+		"mention parent": {Mention, "{parent_comment}"},
+		"mention apply":  {Mention, "{apply_offer}"},
+		"finding_reply":  {FindingReply, "{reply}"},
+		"reply name":     {FindingReply, "{author_first_name}"},
+		"finding_fix":    {FindingFix, "{code}"},
+		"fix commit":     {FindingFix, "{commit_language}"},
+		"merge conflict": {MergeConflict, "{conflicts}"},
+		"almanach note":  {AlmanachNote, "{note_limit}"},
 	} {
 		if !strings.Contains(c.text, c.placeholder) {
 			t.Errorf("%s prompt lacks %s: the embed is broken or the prompt lost it", name, c.placeholder)

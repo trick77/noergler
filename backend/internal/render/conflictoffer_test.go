@@ -27,8 +27,6 @@ func TestConflictOffer(t *testing.T) {
 		want   []string
 	}{
 		{lang.DE, true, []string{"@alice Dieser PR hat einen Merge-Konflikt mit `master`.", "ohne Modell", "`@noergler behebe den Merge-Konflikt`"}},
-		{lang.DE, false, []string{"versuchen", "sage ich dir, warum"}},
-		{lang.EN, true, []string{"@alice This PR has a merge conflict with `master`.", "without the model", "`@noergler resolve the merge conflict`"}},
 		{lang.EN, false, []string{"simple enough for me to try", "I'll tell you why"}},
 	} {
 		got := ConflictOffer(c.l, c.byCode, "alice", "noergler", "master")

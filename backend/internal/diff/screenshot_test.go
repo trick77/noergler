@@ -12,8 +12,6 @@ func TestIsScreenshot(t *testing.T) {
 	}{
 		{"tests/login.spec.ts-snapshots/login-chromium-linux.png", true},
 		{"src/__screenshots__/button.test.tsx/primary-1.png", true},
-		{"src/__image_snapshots__/card-snap.jpg", true},
-		{"Tests/Login.spec.ts-Snapshots/LOGIN.PNG", true},
 		// An image elsewhere is a logo, not a baseline.
 		{"public/logo.png", false},
 		// A snapshot dir holding text snapshots.

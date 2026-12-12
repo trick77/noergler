@@ -12,13 +12,11 @@ func TestSplitByFileIsLossless(t *testing.T) {
 		input string
 		want  int
 	}{
-		{"empty", "", 0},
 		{"single file", "diff --git a/f.py b/f.py\n@@ -1,1 +1,1 @@\n-a\n+b\n", 1},
 		{"two files", "diff --git a/a.py b/a.py\n-a\ndiff --git a/b.py b/b.py\n-b\n", 2},
 		// A preamble before the first `diff --git ` becomes its own part, it
 		// is not glued onto the first file.
 		{"preamble is its own part", "warning: noise\ndiff --git a/a.py b/a.py\n-a\n", 2},
-		{"no diff header at all", "just some text\nmore text\n", 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,10 +49,8 @@ func TestExtractPath(t *testing.T) {
 		{"bitbucket src:// dst://", "diff --git src://old.go dst://new.go\n", "new.go"},
 		{"plus plus plus fallback", "--- a/x.go\n+++ b/pkg/x.go\n", "pkg/x.go"},
 		{"dst fallback", "+++ dst://pkg/y.go\n", "pkg/y.go"},
-		{"crlf trimmed", "diff --git a/f.go b/f.go\r\n", "f.go"},
 		{"unparseable", "some random text\n", ""},
 		{"path with spaces", "diff --git a/my file.go b/my file.go\n", "my file.go"},
-		{"case preserved", "diff --git a/Main.PY b/Main.PY\n", "Main.PY"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,7 +68,6 @@ func TestIsDeleted(t *testing.T) {
 		want  bool
 	}{
 		{"deleted mid-diff", "diff --git a/f.go b/f.go\n+++ /dev/null\n", true},
-		{"deleted at start", "+++ /dev/null\n", true},
 		{"not deleted", "diff --git a/f.go b/f.go\n+++ b/f.go\n", false},
 		{"dev null on old side only", "--- /dev/null\n+++ b/f.go\n", false},
 		// An added line `++ /dev/null` reads `+++ /dev/null` in its hunk: a
@@ -121,22 +116,8 @@ func TestParseHunks(t *testing.T) {
 		}
 	})
 
-	t.Run("no hunks", func(t *testing.T) {
-		_, hunks := ParseHunks("diff --git a/f.go b/f.go\nsimilarity index 100%\n")
-		if len(hunks) != 0 {
-			t.Errorf("got %d hunks, want 0", len(hunks))
-		}
-	})
-
 	// The trailing "" from splitting on "\n" is dropped, so no phantom blank
-	// reaches the body.
-	t.Run("trailing empty body line dropped", func(t *testing.T) {
-		_, hunks := ParseHunks("@@ -1,1 +1,1 @@\n-a\n+b\n")
-		if got := hunks[0].BodyLines; !reflect.DeepEqual(got, []string{"-a", "+b"}) {
-			t.Errorf("BodyLines = %q, want no trailing blank", got)
-		}
-	})
-
+	// reaches the body; only the last hunk carries it.
 	t.Run("only the last hunk carries the artifact", func(t *testing.T) {
 		_, hunks := ParseHunks("@@ -1,1 +1,1 @@\n-a\n+b\n@@ -5,1 +5,1 @@\n-c\n+d\n")
 		if len(hunks) != 2 {

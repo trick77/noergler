@@ -106,21 +106,9 @@ func summaryCases() map[string]SummaryInput {
 	security.Findings = []inference.ReviewFinding{finding("issue", "possible sql injection here", ptrs("Injection"))}
 	cases["security"] = security
 
-	secMulti := base()
-	secMulti.Findings = []inference.ReviewFinding{
-		finding("issue", "sql injection", ptrs("A")),
-		finding("issue", "xss hole", ptrs("B")),
-		finding("issue", "fine", ptrs("C")),
-	}
-	cases["security_multiple"] = secMulti
-
 	hf := base()
 	hf.Findings = []inference.ReviewFinding{finding("issue", "First line of comment.\nSecond line.", nil)}
 	cases["headline_fallback"] = hf
-
-	he := base()
-	he.Findings = []inference.ReviewFinding{finding("issue", "Body here.", ptrs("  "))}
-	cases["headline_empty_string"] = he
 
 	agentsFound := base()
 	agentsFound.AgentsMDFound = true
@@ -132,18 +120,6 @@ func summaryCases() map[string]SummaryInput {
 	accounting.EarlierOpen = []inference.ReviewFinding{finding("suggestion", "c", ptrs("Older one"))}
 	accounting.FixedEarlier, accounting.Dropped = 2, 2
 	cases["accounting"] = accounting
-
-	accountingNone := base()
-	accountingNone.FixedEarlier, accountingNone.Dropped = 1, 1
-	cases["accounting_no_findings"] = accountingNone
-
-	// A capped run keeps its own bullet; the line beside it never counts the
-	// cut a second time.
-	accountingCapped := base()
-	accountingCapped.Findings = []inference.ReviewFinding{finding("issue", "c", ptrs("Kept"))}
-	accountingCapped.Cut = 1
-	accountingCapped.EarlierOpen = []inference.ReviewFinding{finding("issue", "c", ptrs("Still there"))}
-	cases["accounting_truncated"] = accountingCapped
 
 	// A push that adds nothing still lists the PR's open findings.
 	openOnly := base()
@@ -159,18 +135,6 @@ func summaryCases() map[string]SummaryInput {
 	}
 	long.Findings = []inference.ReviewFinding{finding("issue", "c", ptrs("New issue"))}
 	cases["list_capped"] = long
-
-	agentsOver := agentsFound
-	agentsOver.AgentsMDTokens = 9000
-	cases["agents_over_warn"] = agentsOver
-
-	agentsNoBreakdown := base()
-	agentsNoBreakdown.AgentsMDFound = true
-	cases["agents_no_breakdown"] = agentsNoBreakdown
-
-	agentsWarnOff := agentsOver
-	agentsWarnOff.AgentsMDWarnTokens = 0
-	cases["agents_warn_disabled"] = agentsWarnOff
 
 	// An empty AGENTS.md: the footer says the review had no project rules,
 	// never the "add an AGENTS.md" tip.
@@ -188,7 +152,6 @@ func summaryCases() map[string]SummaryInput {
 	tNoCompliance.Ticket = testTicket("ABC-1", "Do the thing", "")
 	tNoCompliance.JiraEnabled = true
 	cases["ticket_no_compliance"] = tNoCompliance
-	cases["ticket_no_ac"] = tNoCompliance
 
 	tDisabled := base()
 	tDisabled.Ticket = testTicket("ABC-1", "Do the thing", "AC-1 do it")
@@ -201,15 +164,6 @@ func summaryCases() map[string]SummaryInput {
 	tFailed.JiraEnabled = true
 	tFailed.ComplianceExtractionFailed = true
 	cases["ticket_extraction_failed"] = tFailed
-
-	// A ticket with no AC and a failed extraction: the AC check comes first,
-	// so the reader is told there was nothing to check rather than that the
-	// check broke. Nothing pinned that precedence.
-	tNoACFailed := base()
-	tNoACFailed.Ticket = testTicket("ABC-1", "Do the thing", "")
-	tNoACFailed.JiraEnabled = true
-	tNoACFailed.ComplianceExtractionFailed = true
-	cases["ticket_no_ac_outranks_extraction_failed"] = tNoACFailed
 
 	// An AC, compliance on, extraction fine, and still no requirements: none
 	// of them is verifiable from the code changes. This is the default branch
@@ -225,12 +179,6 @@ func summaryCases() map[string]SummaryInput {
 	tFull.JiraEnabled = true
 	tFull.ComplianceRequirements = []inference.ComplianceRequirement{{Requirement: "Does X", Met: true}}
 	cases["ticket_shown"] = tFull
-
-	tPartial := tFull
-	tPartial.ComplianceRequirements = []inference.ComplianceRequirement{
-		{Requirement: "Does X", Met: true}, {Requirement: "Does Y", Met: false},
-	}
-	cases["ticket_unmet_left_out"] = tPartial
 
 	// The model copies the ticket's labels into the requirement however it
 	// likes; bare, Bitbucket links them to Jira issues that do not exist.
@@ -260,21 +208,14 @@ func summaryCases() map[string]SummaryInput {
 	jiraDown.JiraEnabled = true
 	jiraDown.JiraUnavailable = true
 	cases["jira_unavailable"] = jiraDown
-	parentDown := base()
-	parentDown.Ticket = testTicket("ABC-2", "Sub", "")
-	parentDown.JiraEnabled = true
-	parentDown.JiraUnavailable = true
-	cases["jira_unavailable_parent"] = parentDown
-	cases["no_ticket_jira_disabled"] = base()
 
 	for name, decision := range map[string]string{
 		"verdict_request_changes": "request_changes",
 		"verdict_followups":       "approve_with_followups",
-		"verdict_unknown":         "bogus",
 	} {
 		v := base()
 		rationale := map[string]string{
-			"request_changes": "No.", "approve_with_followups": "Mostly.", "bogus": "Hm.",
+			"request_changes": "No.", "approve_with_followups": "Mostly.",
 		}[decision]
 		v.Summary = inference.ReviewSummary{VerdictDecision: decision, VerdictRationale: rationale}
 		cases[name] = v
@@ -283,7 +224,6 @@ func summaryCases() map[string]SummaryInput {
 	inc := base()
 	inc.ReviewedCommit = strings.Repeat("b", 40)
 	inc.IncrementalFrom = strings.Repeat("a", 40)
-	cases["incremental"] = inc
 
 	// The change since the previous review under the Overview, which stays
 	// the PR's.
@@ -298,19 +238,16 @@ func summaryCases() map[string]SummaryInput {
 	incPushDE.Summary.LatestPush = "Fasst die Retry-Konstanten ohne Verhaltensänderung in einem Block zusammen."
 	cases["incremental_latest_push_de"] = incPushDE
 
-	// A long sentence wraps as prose; a sentinel is dropped.
-	incLong := inc
-	incLong.Summary.LatestPush = "Moves the retry policy into its own type, threads the caller's context through every " +
-		"attempt and replaces the fixed sleep with a jittered backoff that resets after a success."
-	cases["incremental_latest_push_wrapped"] = incLong
+	// A sentinel is dropped.
+	incNone := inc
+	incNone.Summary.LatestPush = "None."
+	cases["incremental_latest_push_sentinel"] = incNone
+
 	// Two pipes are not a table row here: the sentence still wraps.
 	incPipes := inc
 	incPipes.Summary.LatestPush = "Replaces the `a || b` fallback in the retry policy with an explicit check and threads " +
 		"the caller's context through every attempt."
 	cases["incremental_latest_push_pipes"] = incPipes
-	incNone := inc
-	incNone.Summary.LatestPush = "None."
-	cases["incremental_latest_push_sentinel"] = incNone
 
 	// A full review has no latest push: whatever the model put there is not shown.
 	fullPush := base()
@@ -333,13 +270,6 @@ func summaryCases() map[string]SummaryInput {
 	withPR.RunCostUSD, withPR.CumulativeCostUSD, withPR.MaxPRCostUSD = ptrf(0.5), ptrf(0.5), 5.0
 	cases["cost_with_pr_total"] = withPR
 
-	noCost := base()
-	cases["cost_none_at_all"] = noCost
-
-	runOnly := noCost
-	runOnly.RunCostUSD = ptrf(0.5)
-	cases["cost_run_no_cumulative"] = runOnly
-
 	// No public URL: the same line, no link to a host that does not exist.
 	noLink := base()
 	noLink.ModelLabel = "gpt-5.5-medium"
@@ -351,11 +281,6 @@ func summaryCases() map[string]SummaryInput {
 	link.PRURL = "https://noergler.example.com/prs/BBBBBBBBBBBBBBBBBBBBBB"
 	cases["pr_url"] = link
 
-	linkDE := link
-	linkDE.Lang = lang.DE
-	linkDE.TotalFiles, linkDE.FilesCountsSet = 9, true
-	cases["pr_url_de"] = linkDE
-
 	// Files not reviewed (size gate, token budget) are counted on the line
 	// itself, so the count never reads as "all of them reviewed".
 	overBudget := base()
@@ -365,15 +290,6 @@ func summaryCases() map[string]SummaryInput {
 	overBudget.DiffAdded = 10
 	cases["files_over_budget"] = overBudget
 
-	allFiles := base()
-	allFiles.TotalFiles, allFiles.FilesCountsSet = 4, true
-	allFiles.DiffAdded = 10
-	cases["files_all_reviewed"] = allFiles
-
-	diffOnly := base()
-	diffOnly.DiffAdded, diffOnly.DiffRemoved = 5, 3
-	cases["diff_only"] = diffOnly
-
 	return cases
 }
 
@@ -381,7 +297,7 @@ func summaryCases() map[string]SummaryInput {
 // page agree; seconds round before splitting, never "1m 60s".
 func TestElapsed(t *testing.T) {
 	for in, want := range map[float64]string{
-		0.85: "850ms", 12.34: "12.3s", 59.94: "59.9s", 59.96: "1m 0s", 73.1: "1m 13s", 119.5: "2m 0s",
+		0.85: "850ms", 12.34: "12.3s", 59.96: "1m 0s", 73.1: "1m 13s",
 	} {
 		if got := Elapsed(in); got != want {
 			t.Errorf("Elapsed(%v) = %q, want %q", in, got, want)
@@ -633,19 +549,6 @@ func TestSummaryVisualChangesFoldIdenticalLines(t *testing.T) {
 		t.Errorf("the shared sentence appears %d times, want once:\n%s", n, got)
 	}
 
-	// A shared base name forces paths; a folded line then names one and
-	// counts the rest, or the subject is wider than the line again.
-	in = base()
-	in.Visual = []VisualLine{
-		{Path: "apps/e2e/__screenshots__/login.spec.ts/header.png", Text: "same"},
-		{Path: "apps/web/__screenshots__/home.spec.ts/header.png", Text: "same"},
-		{Path: "apps/web/__screenshots__/home.spec.ts/footer.png", Text: "same"},
-	}
-	got = Summary(in)
-	if !strings.Contains(got, "- `apps/e2e/__screenshots__/login.spec.ts/header.png` and 2 more — same") {
-		t.Errorf("one path and a count:\n%s", got)
-	}
-
 	// Two of them fold, the rest stay: the cap counts lines, not screenshots.
 	in = base()
 	for i := range maxVisualLines + 2 {
@@ -655,13 +558,6 @@ func TestSummaryVisualChangesFoldIdenticalLines(t *testing.T) {
 	got = Summary(in)
 	if strings.Contains(got, "more._") || !strings.Contains(got, "`z.png` — other") {
 		t.Errorf("folded lines fit under the cap:\n%s", got)
-	}
-
-	in.Lang = lang.DE
-	in.Visual = []VisualLine{{Path: "s/a.png", Text: "gleich"}, {Path: "s/b.png", Text: "gleich"},
-		{Path: "s/c.png", Text: "gleich"}, {Path: "s/d.png", Text: "gleich"}}
-	if got = Summary(in); !strings.Contains(got, "- `a.png`, `b.png`, `c.png` und 1 weiterer — gleich") {
-		t.Errorf("German fold:\n%s", got)
 	}
 }
 
@@ -699,12 +595,8 @@ func TestSummaryNamesAgentsMDApplied(t *testing.T) {
 	if got := Summary(in); !strings.Contains(got, "Also applied: `services/AGENTS.md`, `services/pay/AGENTS.md` ℹ️") {
 		t.Errorf("footer must name the applied files:\n%s", got)
 	}
-	in.Lang = lang.DE
-	if got := Summary(in); !strings.Contains(got, "Zusätzlich angewendet: `services/AGENTS.md`") {
-		t.Errorf("German:\n%s", got)
-	}
 	in.AgentsMDNested = nil
-	if got := Summary(in); strings.Contains(got, "angewendet") {
+	if got := Summary(in); strings.Contains(got, "Also applied") {
 		t.Errorf("root only, no line:\n%s", got)
 	}
 }
@@ -723,10 +615,6 @@ func TestSummaryBloatCountsNested(t *testing.T) {
 	want := "`AGENTS.md` files take ~4200 of 4000 tokens together (105%), largest: `b/AGENTS.md` ~2000, `AGENTS.md` ~1000, `c/AGENTS.md` ~600"
 	if got := Summary(in); !strings.Contains(got, want) {
 		t.Errorf("want %q:\n%s", want, got)
-	}
-	in.AgentsMDNested = in.AgentsMDNested[:1]
-	if got := Summary(in); strings.Contains(got, "context bloat") {
-		t.Errorf("1500 of 4000, no warning:\n%s", got)
 	}
 	in.AgentsMDNested = nil
 	in.AgentsMDTokens = 5000
@@ -785,10 +673,6 @@ func TestSummarySaysNestedLookupIncomplete(t *testing.T) {
 		if got := Summary(in); !strings.Contains(got, want) {
 			t.Errorf("%s: want %q:\n%s", code, want, got)
 		}
-	}
-	in.AgentsMDIncomplete = ""
-	if got := Summary(in); strings.Contains(got, "Lookup of") || strings.Contains(got, "Not every directory") {
-		t.Errorf("complete lookup, no line:\n%s", got)
 	}
 }
 

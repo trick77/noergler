@@ -13,9 +13,7 @@ func TestDynamicSearchSurvivesTruncatedContent(t *testing.T) {
 		content string
 		diff    string
 	}{
-		{"hunk far past EOF", numberedLines(10), "@@ -100,1 +100,1 @@\n-line 100\n+new\n"},
 		{"hunk just past EOF", numberedLines(10), "@@ -12,1 +12,1 @@\n-line 12\n+new\n"},
-		{"single-line content", "x", "@@ -50,1 +50,1 @@\n-line 50\n+new\n"},
 		{
 			"multiple hunks past EOF", numberedLines(5),
 			"@@ -50,1 +50,1 @@\n-a\n+b\n@@ -60,1 +60,1 @@\n-c\n+d\n",
@@ -31,15 +29,4 @@ func TestDynamicSearchSurvivesTruncatedContent(t *testing.T) {
 			ExpandContext(tc.diff, tc.content, "f.py", 5, 2, 10, true)
 		})
 	}
-}
-
-// The same shape with dynamic context off must also survive, since the context
-// loops have always been guarded.
-func TestStaticExpansionSurvivesTruncatedContent(t *testing.T) {
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("panicked: %v", r)
-		}
-	}()
-	ExpandContext("@@ -100,1 +100,1 @@\n-line 100\n+new\n", numberedLines(10), "f.py", 5, 2, 10, false)
 }

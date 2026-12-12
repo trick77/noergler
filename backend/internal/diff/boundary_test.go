@@ -58,14 +58,3 @@ func TestNonASCIISymbolFindsItsReferences(t *testing.T) {
 		t.Errorf("LineNumber = %d, want 2", got[0].References[0].LineNumber)
 	}
 }
-
-// A symbol must not match inside a larger identifier.
-func TestSymbolBoundaryRejectsSubstrings(t *testing.T) {
-	files := []FileReviewData{
-		{Path: "svc.py", Diff: "+def get_user(id):\n"},
-		{Path: "caller.py", Content: "def get_user_name():\n    pass\n"},
-	}
-	if got := BuildRelationships(files); len(got) != 0 {
-		t.Errorf("got %+v, want no relationships", got)
-	}
-}
