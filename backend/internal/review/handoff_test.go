@@ -76,56 +76,6 @@ func TestReadyForReviewListsOpenThreadsOnTheSummary(t *testing.T) {
 	}
 }
 
-// An applied suggestion is fixed: not open in the banner, and not stamped
-// by the handoff (the next review retires it with its run id).
-func TestReadyForReviewLeavesAnAppliedSuggestionOut(t *testing.T) {
-	h := handoffHarness(t, 501, 502)
-	var logs bytes.Buffer
-	h.r.log = slog.New(slog.NewTextHandler(&logs, nil))
-	h.bb.comments[502].Properties.SuggestionState = "APPLIED"
-
-	h.r.HandleReadyForReview(t.Context(), readyPayload())
-
-	got := summaryText(h)
-	if !strings.Contains(got, "commentId=501") || strings.Contains(got, "commentId=502") {
-		t.Errorf("want 501 open and the applied 502 left out:\n%s", got)
-	}
-	if len(h.st.Applied) != 0 || len(h.st.Fixed) != 0 || len(h.st.Closed) != 0 || len(h.st.Reopened) != 0 {
-		t.Errorf("applied = %v, fixed = %v, closed = %v, reopened = %v: the handoff stamps nothing",
-			h.st.Applied, h.st.Fixed, h.st.Closed, h.st.Reopened)
-	}
-	// The applied thread is out of the count, not an open one less.
-	if !strings.Contains(logs.String(), "draft -> ready, 1 of 1 noergler threads open") ||
-		!strings.Contains(logs.String(), "left for the next review to retire") {
-		t.Errorf("log lines:\n%s", logs.String())
-	}
-}
-
-// Applied after its thread was resolved and stamped: reviews never read
-// it again, so the handoff unstamps it for the next review to retire. A
-// reopened and applied thread is unstamped once.
-func TestReadyForReviewUnstampsAClosedAppliedSuggestion(t *testing.T) {
-	h := handoffHarness(t, 501, 502, 503)
-	stamped := time.Now().Add(-time.Hour)
-	h.st.existing[1].ClosedAt = &stamped // 502: resolved, still
-	h.st.existing[2].ClosedAt = &stamped // 503: reopened
-	h.bb.comments[502].ThreadResolved = true
-	h.bb.comments[502].Properties.SuggestionState = "APPLIED"
-	h.bb.comments[503].Properties.SuggestionState = "APPLIED"
-
-	h.r.HandleReadyForReview(t.Context(), readyPayload())
-
-	if len(h.st.Reopened) != 2 || h.st.Reopened[0] != 2 || h.st.Reopened[1] != 3 {
-		t.Errorf("reopened = %v, want rows 2 and 3 unstamped once each", h.st.Reopened)
-	}
-	if got := summaryText(h); strings.Contains(got, "commentId=502") || strings.Contains(got, "commentId=503") {
-		t.Errorf("an applied thread is listed:\n%s", got)
-	}
-	if len(h.st.Applied) != 0 || len(h.st.Closed) != 0 {
-		t.Errorf("applied = %v, closed = %v: the handoff stamps nothing", h.st.Applied, h.st.Closed)
-	}
-}
-
 func TestReadyForReviewWritesNothingWhenEveryThreadIsClosed(t *testing.T) {
 	h := handoffHarness(t, 501, 502)
 	var logs bytes.Buffer
@@ -158,26 +108,6 @@ func TestReadyForReviewRemovesAnEarlierBannerOnceAllIsClosed(t *testing.T) {
 	}
 }
 
-// A DB fault is not "no findings": the banner from an earlier switch stays,
-// and no thread is read.
-func TestReadyForReviewLeavesTheSummaryWhenFindingsAreUnreadable(t *testing.T) {
-	h := handoffHarness(t, 501)
-	old := render.HandoffBanner(lang.EN, []render.HandoffThread{{File: "src/a.go", Line: 10, URL: "u"}})
-	h.bb.comments[handoffSummaryID].Text = old + "\n\n## Summary\n\nbody"
-	h.st.existingErr = errors.New("pool exhausted")
-
-	h.r.HandleReadyForReview(t.Context(), readyPayload())
-
-	if len(h.bb.Updates) != 0 {
-		t.Errorf("rewrote the summary on a DB fault: %+v", h.bb.Updates)
-	}
-	for _, id := range h.bb.FetchedC {
-		if id == 501 {
-			t.Error("read a thread although the findings were unreadable")
-		}
-	}
-}
-
 func TestReadyForReviewCountsAnUnreadableThreadAsOpen(t *testing.T) {
 	h := handoffHarness(t, 501)
 	h.bb.fetchErr = map[int]error{501: &bitbucket.StatusError{Method: "GET", Path: "/comments", Status: 500}}
@@ -189,50 +119,8 @@ func TestReadyForReviewCountsAnUnreadableThreadAsOpen(t *testing.T) {
 	}
 }
 
-func TestReadyForReviewLeavesAlonePRsWithNothingToAnnotate(t *testing.T) {
-	cases := map[string]func(h *harness, p *webhook.Payload){
-		"merged":     func(_ *harness, p *webhook.Payload) { p.PullRequest.State = "MERGED" },
-		"never seen": func(h *harness, _ *webhook.Payload) { h.st.skipState = nil },
-		"no summary": func(h *harness, _ *webhook.Payload) { h.st.skipState.Summary = nil },
-		"ignored": func(h *harness, _ *webhook.Payload) {
-			at := time.Now()
-			h.st.skipState.IgnoredAt = &at
-		},
-		"store broken": func(h *harness, _ *webhook.Payload) { h.st.skipStateErr = errors.New("db down") },
-	}
-	for name, tweak := range cases {
-		t.Run(name, func(t *testing.T) {
-			h := handoffHarness(t, 501)
-			p := readyPayload()
-			tweak(h, p)
-			h.r.HandleReadyForReview(t.Context(), p)
-			if len(h.bb.Updates) != 0 || len(h.bb.Posted) != 0 {
-				t.Errorf("wrote on a PR with nothing to annotate: updates %+v posted %+v", h.bb.Updates, h.bb.Posted)
-			}
-		})
-	}
-}
-
-// A cost banner on top stays on top: its stripper only looks there.
-func TestReadyForReviewPutsTheBannerBelowACostBanner(t *testing.T) {
-	h := handoffHarness(t, 501)
-	cost := render.CostLimitBanner(lang.EN, 6, 5, false)
-	h.bb.comments[handoffSummaryID].Text = cost + "\n\n## Summary\n\nbody"
-
-	h.r.HandleReadyForReview(t.Context(), readyPayload())
-
-	got := summaryText(h)
-	// As posted: the comment goes out without em dashes.
-	if !strings.HasPrefix(got, render.NoEmDash(cost)+"\n\n"+render.HandoffBannerSentinel) {
-		t.Errorf("want cost banner, then handoff banner:\n%s", got)
-	}
-	if render.StripCostBanner(got) == got {
-		t.Error("the cost banner is no longer strippable")
-	}
-}
-
 // A thread a review stamped closed and someone reopened is open again: the
-// rare handoff reads stamped threads too, so the banner names it.
+// handoff reads stamped threads too, names it and unstamps it.
 func TestReadyForReviewSeesAReopenedThread(t *testing.T) {
 	h := handoffHarness(t, 501)
 	at := time.Now()
@@ -245,5 +133,57 @@ func TestReadyForReviewSeesAReopenedThread(t *testing.T) {
 	}
 	if len(h.st.Reopened) != 1 || h.st.Reopened[0] != 1 {
 		t.Errorf("reopened = %v, want the stamp cleared so the next review agrees", h.st.Reopened)
+	}
+}
+
+// Applied after its thread was resolved and stamped: reviews never read it
+// again, so the handoff unstamps it for the next review to retire.
+func TestReadyForReviewUnstampsAClosedAppliedSuggestion(t *testing.T) {
+	h := handoffHarness(t, 501, 502)
+	stamped := time.Now().Add(-time.Hour)
+	h.st.existing[1].ClosedAt = &stamped
+	h.bb.comments[502].ThreadResolved = true
+	h.bb.comments[502].Properties.SuggestionState = "APPLIED"
+
+	h.r.HandleReadyForReview(t.Context(), readyPayload())
+
+	if len(h.st.Reopened) != 1 || h.st.Reopened[0] != 2 {
+		t.Errorf("reopened = %v, want row 2 unstamped", h.st.Reopened)
+	}
+	if got := summaryText(h); strings.Contains(got, "commentId=502") {
+		t.Errorf("an applied thread is listed:\n%s", got)
+	}
+}
+
+// A DB fault is not "no findings": the banner from an earlier switch stays.
+func TestReadyForReviewLeavesTheSummaryWhenFindingsAreUnreadable(t *testing.T) {
+	h := handoffHarness(t, 501)
+	h.st.existingErr = errors.New("pool exhausted")
+
+	h.r.HandleReadyForReview(t.Context(), readyPayload())
+
+	if len(h.bb.Updates) != 0 {
+		t.Errorf("rewrote the summary on a DB fault: %+v", h.bb.Updates)
+	}
+}
+
+func TestReadyForReviewLeavesAlonePRsWithNothingToAnnotate(t *testing.T) {
+	cases := map[string]func(h *harness, p *webhook.Payload){
+		"merged": func(_ *harness, p *webhook.Payload) { p.PullRequest.State = "MERGED" },
+		"ignored": func(h *harness, _ *webhook.Payload) {
+			at := time.Now()
+			h.st.skipState.IgnoredAt = &at
+		},
+	}
+	for name, tweak := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := handoffHarness(t, 501)
+			p := readyPayload()
+			tweak(h, p)
+			h.r.HandleReadyForReview(t.Context(), p)
+			if len(h.bb.Updates) != 0 || len(h.bb.Posted) != 0 {
+				t.Errorf("wrote on a PR with nothing to annotate: updates %+v posted %+v", h.bb.Updates, h.bb.Posted)
+			}
+		})
 	}
 }

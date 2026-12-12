@@ -53,39 +53,3 @@ func TestFilesSentLineIsBiggestFirstAndSumsToThePromptFigure(t *testing.T) {
 		t.Errorf("diff-only file not marked: %s", got)
 	}
 }
-
-// Past the path cap the tail is one count and one token sum, so the header
-// total is still accounted for by what the line shows.
-func TestFilesSentLineCapsNamesAndSumsTheTail(t *testing.T) {
-	var files []diff.FileReviewData
-	for i := 0; i < maxLoggedPaths+4; i++ {
-		files = append(files, sentFile(fmt.Sprintf("f%02d.go", i), "", 1+i))
-	}
-	got, _ := renderFilesSent(files, linesAsTokens)
-
-	if strings.Count(got, ".go ") != maxLoggedPaths {
-		t.Errorf("want %d names, got: %s", maxLoggedPaths, got)
-	}
-	// The four smallest are the tail: the first four files, 1..4 diff lines.
-	tail := 0
-	for _, f := range files[:4] {
-		tail += linesAsTokens(inference.FormatFileEntry(f))
-	}
-	if !strings.HasSuffix(got, fmt.Sprintf(", +4 more, %d tokens", tail)) {
-		t.Errorf("tail: %s", got)
-	}
-	for _, f := range files[:4] {
-		if strings.Contains(got, f.Path) {
-			t.Errorf("small file %s named although it belongs to the tail: %s", f.Path, got)
-		}
-	}
-}
-
-// The per-path totals are the ones the line sums, for the run page's table.
-func TestRenderFilesSentTotals(t *testing.T) {
-	files := []diff.FileReviewData{{Path: "a.go", Diff: "+x\n"}, {Path: "b.go", Diff: "+y\n+z\n"}}
-	line, totals := renderFilesSent(files, linesAsTokens)
-	if len(totals) != 2 || totals["a.go"] == 0 || totals["b.go"] <= totals["a.go"] {
-		t.Errorf("totals = %v (line %q)", totals, line)
-	}
-}

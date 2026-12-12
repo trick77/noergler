@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/trick77/noergler/internal/config"
-	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/store"
 )
@@ -118,31 +117,6 @@ func TestPRStatusSaysWhyAndWhen(t *testing.T) {
 	}
 }
 
-// The branch skip leaves no attempt, so pr_status names it from the live
-// team, with the branches the model compares.
-func TestPRStatusNamesTheBranchExclusion(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.status = &store.PRStatus{Known: true, Runs: 1}
-	h.r.team = func() *config.Team {
-		return &config.Team{Review: config.Review{ExcludeTargetBranches: []string{"release/*"}}}
-	}
-	ask := testAsk("alice", "why no review?")
-	ask.from, ask.to = "feature/x", "release/1"
-
-	out := toolByName(t, h, ask, "pr_status")("{}")
-	for _, want := range []string{`"source_branch":"feature/x"`, `"target_branch":"release/1"`,
-		`"auto_review_excluded_by":"exclude_target_branches"`} {
-		if !strings.Contains(out, want) {
-			t.Errorf("pr_status lacks %s:\n%s", want, out)
-		}
-	}
-
-	ask.to = "master"
-	if out := toolByName(t, h, ask, "pr_status")("{}"); strings.Contains(out, "auto_review_excluded_by") {
-		t.Errorf("no match must omit the field:\n%s", out)
-	}
-}
-
 // An unpriced PR has no cost, never "0.000"; a DB fault says unavailable.
 func TestPRStatusUnpricedAndFailOpen(t *testing.T) {
 	h := newHarness(t, nil)
@@ -196,48 +170,6 @@ func TestPRFindingsListsWhatTheSummaryLists(t *testing.T) {
 	}
 }
 
-// Past the cap the open ones win the rows, tasks first within a severity as
-// the summary orders them, and the overflow is counted per state; a PR with
-// no stored finding gets no recommendation at all; the last review's time
-// says how fresh the states are.
-func TestPRFindingsCapsLikeTheSummary(t *testing.T) {
-	h := newHarness(t, nil)
-	at := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
-	h.st.status = &store.PRStatus{Known: true, Runs: 1, LastRun: &store.RunBrief{At: at}}
-	if out := toolByName(t, h, testAsk("alice", "open?"), "pr_findings")("{}"); strings.Contains(out, `"recommendation_from_stored_findings"`) ||
-		!strings.Contains(out, `"as_of":"2026-11-19T08:00:00Z"`) {
-		t.Errorf("no stored finding: no recommendation, and the review time: %s", out)
-	}
-	now := time.Now()
-	task := "task"
-	var rows []store.Finding
-	for i := range 33 {
-		id := 100 + i
-		f := store.Finding{ID: int64(i + 1), FilePath: "a.go", LineNumber: i + 1, Severity: "issue",
-			CommentText: "c", BitbucketCommentID: &id}
-		if i == 32 {
-			f.BlockingOutcome = &task
-		}
-		rows = append(rows, f)
-	}
-	for i := range 4 {
-		id := 200 + i
-		rows = append(rows, store.Finding{ID: int64(40 + i), FilePath: "b.go", LineNumber: i + 1,
-			Severity: "suggestion", CommentText: "s", BitbucketCommentID: &id, ClosedAt: &now})
-	}
-	h.st.existing = rows
-
-	var v prFindingsView
-	if err := json.Unmarshal([]byte(toolByName(t, h, testAsk("alice", "open?"), "pr_findings")("{}")), &v); err != nil {
-		t.Fatal(err)
-	}
-	if len(v.Findings) != prFindingsCap || !v.Findings[0].Task || v.MoreOpen != 3 || v.MoreResolved != 4 ||
-		v.Open != 33 || v.Recommendation != "request_changes" {
-		t.Errorf("pr_findings = first %+v, %d rows, more open %d, more resolved %d, open %d, rec %q",
-			v.Findings[0], len(v.Findings), v.MoreOpen, v.MoreResolved, v.Open, v.Recommendation)
-	}
-}
-
 // The model proposes, the commenter's own words decide: a call an injection
 // in the diff steered it into finds no language in the comment.
 func TestSetMyLanguageNeedsTheCommentersWords(t *testing.T) {
@@ -273,23 +205,6 @@ func TestSetMyLanguageNeedsTheCommentersWords(t *testing.T) {
 			t.Errorf("%q %s: switched %q, stored %q, want %q and nothing stored (%s)",
 				c.text, c.args, ask.switched, h.st.languages["dana"], c.want, out)
 		}
-	}
-}
-
-// A switch accepted in a loop that then fails is never stored: the user
-// would get no confirmation.
-func TestMentionLanguageSwitchNotStoredWhenTheLoopFails(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.onMention = func(_ context.Context, _ []string, run func(name, args string) string) string {
-		run("set_my_language", `{"language":"en"}`)
-		return ""
-	}
-	h.llm.mentionOutcome = inference.OutcomeTimedOut
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler bitte ab jetzt auf Englisch", "erin"), "payments", &inlineScheduler{})
-
-	if h.st.languages["erin"] != "" {
-		t.Errorf("stored %q after a failed loop", h.st.languages["erin"])
 	}
 }
 

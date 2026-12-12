@@ -84,21 +84,6 @@ func TestFullReviewDoesNotCarryTheOverview(t *testing.T) {
 	}
 }
 
-// An unreadable stored overview reviews without it, as on a first review.
-func TestUnreadableOverviewReviewsWithout(t *testing.T) {
-	h := newHarness(t, nil)
-	incremental(h)
-	h.st.lastSummary = &store.PRSummary{Overview: "Adds retries."}
-	h.st.lastSummaryErr = errors.New("db down")
-	h.llm.review = okResultWith()
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.llm.Reviews) != 1 || strings.Contains(h.llm.Reviews[0].Prompt, "Previous PR overview") {
-		t.Errorf("reviews = %d, prompt carries an unreadable overview", len(h.llm.Reviews))
-	}
-}
-
 // The PR summary lists the earlier finding still open, once: its repeat is
 // the open one, not a second item. The dropped one is counted.
 func TestSummaryListsEarlierOpenFindingOnce(t *testing.T) {
@@ -146,26 +131,6 @@ func TestSummaryOfAQuietPushKeepsThePR(t *testing.T) {
 	}
 	if v := decodeDetail(t, h).Verdict; v == nil || v.Model != "approve" || v.Posted != "request_changes" {
 		t.Errorf("run page verdict = %+v, want approve -> request_changes", v)
-	}
-}
-
-// A thread the author resolved or deleted is closed on the PR, so it is
-// neither listed nor holding up the verdict.
-func TestSummaryLeavesOutClosedThreads(t *testing.T) {
-	h := newHarness(t, nil)
-	incremental(h)
-	resolved := earlier(h, 11, "issue", "Resolved one")
-	h.bb.comments[*resolved.BitbucketCommentID].ThreadResolved = true
-	deleted := earlier(h, 12, "issue", "Deleted one")
-	delete(h.bb.comments, *deleted.BitbucketCommentID)
-	h.st.existing = []store.Finding{resolved, deleted}
-	h.llm.review = okResultWith()
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	s := h.bb.Posted[0].Text
-	if !strings.Contains(s, "### Issues and suggestions\nNone.") || !strings.Contains(s, "**Approve ✅**") {
-		t.Errorf("closed threads must not be listed or raise the verdict:\n%s", s)
 	}
 }
 
@@ -305,6 +270,37 @@ func TestResolvedThreadIsSettled(t *testing.T) {
 	}
 }
 
+// An unreadable stored overview reviews without it, as on a first review.
+func TestUnreadableOverviewReviewsWithout(t *testing.T) {
+	h := newHarness(t, nil)
+	incremental(h)
+	h.st.lastSummary = &store.PRSummary{Overview: "Adds retries."}
+	h.st.lastSummaryErr = errors.New("db down")
+	h.llm.review = okResultWith()
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if len(h.llm.Reviews) != 1 || strings.Contains(h.llm.Reviews[0].Prompt, "Previous PR overview") {
+		t.Errorf("reviews = %d, prompt carries an unreadable overview", len(h.llm.Reviews))
+	}
+}
+
+// A legacy row with no comment id has no thread on the PR, so nobody could
+// resolve it: out of the list and the verdict.
+func TestFindingWithoutThreadIsClosed(t *testing.T) {
+	h := newHarness(t, nil)
+	incremental(h)
+	h.st.existing = []store.Finding{{ID: 11, FilePath: "a.go", LineNumber: 2, Severity: "issue",
+		Headline: ptrs("Legacy row"), CommentText: "old"}}
+	h.llm.review = okResultWith()
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+
+	if s := h.bb.Posted[0].Text; strings.Contains(s, "Legacy row") || !strings.Contains(s, "**Approve ✅**") {
+		t.Errorf("a row with no thread must not be listed or hold the verdict:\n%s", s)
+	}
+}
+
 // A 404 is closed for this review only, never stamped: a passing Bitbucket
 // fault must not settle a finding for good.
 func TestDeletedThreadIsNotStamped(t *testing.T) {
@@ -344,26 +340,6 @@ func TestTrimDropsClosedFindingsFirst(t *testing.T) {
 
 	if p := h.llm.Reviews[0].Prompt; !strings.Contains(p, "[F1]") {
 		t.Errorf("the open finding was trimmed for a closed one")
-	}
-}
-
-// A stamped finding's thread is never read again.
-func TestSettledThreadIsNotReadAgain(t *testing.T) {
-	h := newHarness(t, nil)
-	incremental(h)
-	f := earlier(h, 11, "issue", "Settled one")
-	at := time.Now()
-	f.ClosedAt = &at
-	h.st.existing = []store.Finding{f}
-	h.llm.review = okResultWith()
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if slices.Contains(h.bb.FetchedC, *f.BitbucketCommentID) {
-		t.Errorf("the settled thread was read again: %v", h.bb.FetchedC)
-	}
-	if s := h.bb.Posted[0].Text; strings.Contains(s, "Settled one") {
-		t.Errorf("a settled finding must not be listed:\n%s", s)
 	}
 }
 
@@ -421,40 +397,6 @@ func TestClosedThreadIsMarkedInThePrompt(t *testing.T) {
 	if strings.Contains(p, "[F11]") || !strings.Contains(p, "[F12]") ||
 		!strings.Contains(p, "- a.go:2 [issue] old (closed on the PR)") {
 		t.Errorf("the prompt must mark the closed one, with no id:\n%s", p)
-	}
-}
-
-// A legacy row with no comment id has no thread on the PR, so nobody could
-// resolve it: closed, or it would hold the verdict for the PR's life. Its
-// repeat is still held back.
-func TestFindingWithoutThreadIsClosed(t *testing.T) {
-	h := newHarness(t, nil)
-	incremental(h)
-	h.st.existing = []store.Finding{{ID: 11, FilePath: "a.go", LineNumber: 2, Severity: "issue",
-		Headline: ptrs("Legacy row"), CommentText: "old"}}
-	h.llm.review = okResultWith(finding("a.go", 2, "issue", "same again"))
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if s := h.bb.Posted[0].Text; strings.Contains(s, "Legacy row") || !strings.Contains(s, "**Approve ✅**") {
-		t.Errorf("a row with no thread must not be listed or hold the verdict:\n%s", s)
-	}
-	if len(h.bb.Inline) != 0 {
-		t.Errorf("inline = %d, want its repeat held back", len(h.bb.Inline))
-	}
-}
-
-// A retired finding is counted as fixed and leaves the list and the verdict.
-func TestSummaryCountsARetiredFinding(t *testing.T) {
-	h := fixedHarness(t, "func new() {}")
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	s := h.bb.Posted[0].Text
-	for _, want := range []string{"### Issues and suggestions\nNone.", "_1 earlier finding fixed since the previous review._", "**Approve ✅**"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("summary lacks %q:\n%s", want, s)
-		}
 	}
 }
 

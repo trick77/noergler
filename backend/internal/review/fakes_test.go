@@ -64,21 +64,17 @@ type fakeBitbucket struct {
 	changes    []string
 
 	files map[string]string // "commit:path" -> content
-	// fileReads counts FetchFileContent calls by "commit:path".
-	fileReads map[string]int
-	blobs     map[string][]byte // "commit:path" -> bytes, for FetchFileBytes
+	blobs map[string][]byte // "commit:path" -> bytes, for FetchFileBytes
 	// byteReads counts FetchFileBytes calls; changeSet answers
-	// FetchPRChangeSet, failing with changeSetErr.
-	byteReads    int
-	changeSet    bitbucket.ChangeSet
-	changeSetErr error
-	fileErr      map[string]error
-	comments     map[int]*bitbucket.Comment
-	fetchErr     map[int]error // FetchPRComment fails for these ids
+	// FetchPRChangeSet.
+	byteReads int
+	changeSet bitbucket.ChangeSet
+	fileErr   map[string]error
+	comments  map[int]*bitbucket.Comment
+	fetchErr  map[int]error // FetchPRComment fails for these ids
 
 	nextCommentID int
 	updateErr     error
-	postErr       error
 	inlineErr     error
 	// rangeErr answers a range post (rng.End > line), comment or task:
 	// ErrRangeIgnored records it and returns its id, anything else fails it.
@@ -111,15 +107,14 @@ type fakeBitbucket struct {
 	// test that only reads Updates.
 	UpdateVersions []int
 
-	// Tasks is every PostPRTask, ResolvedTasks every ResolveTask id;
-	// taskErr fails both. defaultBranch answers DefaultBranch
-	// (refs/heads/master when empty), DefaultBranchCalls counts them.
+	// Tasks is every PostPRTask, ResolvedTasks every ResolveTask id.
+	// defaultBranch answers DefaultBranch (refs/heads/master when empty),
+	// DefaultBranchCalls counts them.
 	Tasks         []postedComment
 	ResolvedTasks []int
 	// InlineTasks is every PostInlineTask; inlineTaskErr fails it.
 	InlineTasks        []postedComment
 	inlineTaskErr      error
-	taskErr            error
 	defaultBranch      string
 	defaultBranchErr   error
 	DefaultBranchCalls int
@@ -127,16 +122,12 @@ type fakeBitbucket struct {
 	searchHits   []bitbucket.CodeHit
 	searchErr    error
 	Searches     []string
-	FileDiffs    int
 	openTasksErr error
 }
 
 // FetchPRFileDiff answers the file's part of prDiff, the one diff the fake
-// serves; FileDiffs counts the calls.
+// serves.
 func (f *fakeBitbucket) FetchPRFileDiff(_ context.Context, _, _ string, _ int, path, _ string) (string, error) {
-	f.mu.Lock()
-	f.FileDiffs++
-	f.mu.Unlock()
 	if f.prDiffErr != nil {
 		return "", f.prDiffErr
 	}
@@ -151,9 +142,6 @@ func (f *fakeBitbucket) FetchPRFileDiff(_ context.Context, _, _ string, _ int, p
 func (f *fakeBitbucket) PostPRTask(_ context.Context, _, _ string, prID int, text string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.taskErr != nil {
-		return 0, f.taskErr
-	}
 	f.nextCommentID++
 	f.Tasks = append(f.Tasks, postedComment{PRID: prID, Text: text})
 	c := &bitbucket.Comment{ID: f.nextCommentID, Text: text, Version: 1, Severity: "BLOCKER", State: "OPEN"}
@@ -204,9 +192,6 @@ func (f *fakeBitbucket) OpenTasks(context.Context, string, string, int) ([]bitbu
 func (f *fakeBitbucket) ResolveTask(_ context.Context, _, _ string, _, commentID int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.taskErr != nil {
-		return f.taskErr
-	}
 	f.ResolvedTasks = append(f.ResolvedTasks, commentID)
 	if c, ok := f.comments[commentID]; ok {
 		c.State = "RESOLVED"
@@ -238,7 +223,6 @@ func newFakeBitbucket() *fakeBitbucket {
 	return &fakeBitbucket{
 		bot:           "noergler",
 		files:         map[string]string{},
-		fileReads:     map[string]int{},
 		blobs:         map[string][]byte{},
 		fileErr:       map[string]error{},
 		comments:      map[int]*bitbucket.Comment{},
@@ -306,9 +290,6 @@ func (f *fakeBitbucket) FetchPRChanges(_ context.Context, _, _ string, _ int) ([
 
 func (f *fakeBitbucket) FetchFileContent(_ context.Context, _, _, commit, path string) (string, error) {
 	key := commit + ":" + path
-	f.mu.Lock()
-	f.fileReads[key]++
-	f.mu.Unlock()
 	if err, ok := f.fileErr[key]; ok {
 		return "", err
 	}
@@ -337,9 +318,6 @@ func (f *fakeBitbucket) PostInlineComment(_ context.Context, _, _ string, prID i
 func (f *fakeBitbucket) PostPRComment(_ context.Context, _, _ string, prID int, text string) (int, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.postErr != nil {
-		return 0, 0, f.postErr
-	}
 	f.nextCommentID++
 	f.Posted = append(f.Posted, postedComment{PRID: prID, Text: text})
 	f.comments[f.nextCommentID] = &bitbucket.Comment{ID: f.nextCommentID, Text: text, Version: 1}
@@ -418,12 +396,10 @@ type fakeStore struct {
 	hasLast      bool
 	lastErr      error
 	summary      *store.SummaryComment
-	// conflictOffer is the open offer comment; ConflictOffers every set.
+	// conflictOffer is the open offer comment, conflictChoice the open
+	// question.
 	conflictOffer  int
-	ConflictOffers []int
-	// conflictChoice is the open question; ConflictChoices every set.
-	conflictChoice  *store.ConflictChoice
-	ConflictChoices []*store.ConflictChoice
+	conflictChoice *store.ConflictChoice
 	// snapshotTasks is the PR's SNAPSHOT tasks; SnapshotTaskSets counts
 	// the writes.
 	snapshotTasks    []store.SnapshotTask
@@ -440,9 +416,7 @@ type fakeStore struct {
 	languages map[string]lang.Lang
 	status    *store.PRStatus
 
-	upsertErr  error
 	attemptErr error
-	runErr     error
 	failAll    bool
 
 	// visual is the stored screenshot lines; VisualInserts what was stored.
@@ -507,16 +481,14 @@ type fakeStore struct {
 	SignalReads []signalRead
 	Occurrences []occurrence
 	// The Almanach feed: notes is the table by key, Notes every upsert that
-	// was written, Finalized every merge stamp, EmittedRuns every 2xx mark
-	// (IgnoredRuns those Almanach answered "ignored"), AlmanachCalls the
-	// ledger, NoteDeletes the declines and deletes.
+	// was written, Finalized every merge stamp, EmittedRuns every 2xx mark,
+	// AlmanachCalls the ledger, NoteDeletes the declines and deletes.
 	notes map[store.PRKey]*fakeNote
 	// noteErr fails the note upsert alone, the ledger still writes.
 	noteErr       error
 	Notes         []store.AlmanachNote
 	Finalized     []store.AlmanachFinal
 	EmittedRuns   []int64
-	IgnoredRuns   []int64
 	AlmanachCalls []store.AlmanachCall
 	NoteDeletes   int
 }
@@ -587,9 +559,6 @@ func (f *fakeStore) err() error {
 func (f *fakeStore) UpsertPullRequest(_ context.Context, u store.PRUpsert) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.upsertErr != nil {
-		return 0, f.upsertErr
-	}
 	if err := f.err(); err != nil {
 		return 0, err
 	}
@@ -646,7 +615,6 @@ func (f *fakeStore) SetConflictOffer(_ context.Context, _ int64, commentID int) 
 		return err
 	}
 	f.conflictOffer = commentID
-	f.ConflictOffers = append(f.ConflictOffers, commentID)
 	return nil
 }
 
@@ -666,7 +634,6 @@ func (f *fakeStore) SetConflictChoice(_ context.Context, _ store.PRKey, c *store
 		return err
 	}
 	f.conflictChoice = c
-	f.ConflictChoices = append(f.ConflictChoices, c)
 	return nil
 }
 
@@ -905,9 +872,6 @@ func (f *fakeStore) InsertRun(_ context.Context, r store.Run) (int64, error) {
 	defer f.mu.Unlock()
 	if err := f.err(); err != nil {
 		return 0, err
-	}
-	if f.runErr != nil {
-		return 0, f.runErr
 	}
 	f.Runs = append(f.Runs, r)
 	if r.Summary != nil {
@@ -1257,11 +1221,9 @@ type fakeLLM struct {
 	budget int
 	// threshold is TrustThreshold; 0 is the production default 256000.
 	threshold int
-	// timeout is what CallTimeout reports; 0 is the production default.
-	timeout time.Duration
-	review  inference.ReviewResult
-	mention inference.MentionResult
-	reply   inference.FindingReplyResult
+	review    inference.ReviewResult
+	mention   inference.MentionResult
+	reply     inference.FindingReplyResult
 	// fix answers the fix call a requests_fix reply makes.
 	fix  inference.FindingFixResult
 	note inference.AlmanachNoteResult
@@ -1270,8 +1232,6 @@ type fakeLLM struct {
 	// onMention plays the model in a tool loop: it may run the offered
 	// tools and returns the answer.
 	onMention func(ctx context.Context, tools []string, run func(name, args string) string) string
-	// mentionOutcome, when set, is what an onMention loop ends in.
-	mentionOutcome inference.Outcome
 
 	Reviews  []inference.ReviewRequest
 	Mentions []inference.MentionRequest
@@ -1308,22 +1268,14 @@ func (f *fakeLLM) InputTokenBudget() int { return f.budget }
 
 func (f *fakeLLM) TrustThreshold() int { return cmp.Or(f.threshold, 256_000) }
 
-// TimeoutOf is the production client's rule: the call cap when its sentinel
-// is in err, else a stream bound when its sentinel is, else the call cap, the
-// production default unless a test sets its own.
+// TimeoutOf is the production client's rule: a stream bound when its
+// sentinel is in err, else the call cap.
 func (f *fakeLLM) TimeoutOf(err error) time.Duration {
-	capped := errors.Is(err, llmwire.ErrCallCap)
 	switch {
-	case capped && f.timeout != 0:
-		return f.timeout
-	case capped:
-		return config.DefaultCallTimeout
 	case errors.Is(err, llmwire.ErrStreamIdle):
 		return inference.IdleTimeout
 	case errors.Is(err, llmwire.ErrNoResponseHeaders):
 		return inference.HeaderTimeout
-	case f.timeout != 0:
-		return f.timeout
 	}
 	return config.DefaultCallTimeout
 }
@@ -1352,9 +1304,6 @@ func (f *fakeLLM) Mention(ctx context.Context, req inference.MentionRequest) inf
 			return ""
 		}
 		answer := f.onMention(ctx, names, run)
-		if f.mentionOutcome != inference.OutcomeOK {
-			return inference.MentionResult{Outcome: f.mentionOutcome}
-		}
 		return inference.MentionResult{Outcome: inference.OutcomeOK, Answer: answer}
 	}
 	out := f.mention
@@ -1409,8 +1358,7 @@ func (f *fakeRiptide) EmitPRCompleted(_ context.Context, r riptide.Rollup) {
 // fakeTokens counts one token per four bytes, which is close enough to real
 // text for budget arithmetic and is exact enough to assert on.
 type fakeTokens struct {
-	mu       sync.Mutex
-	perToken int
+	mu sync.Mutex
 
 	// Counted records the byte length of every text handed to Count. The
 	// byte pre-check in fetchCumulativeDiff is only observable as an
@@ -1421,12 +1369,8 @@ type fakeTokens struct {
 func (f *fakeTokens) Count(text string) int {
 	f.mu.Lock()
 	f.Counted = append(f.Counted, len(text))
-	n := f.perToken
 	f.mu.Unlock()
-	if n <= 0 {
-		n = 4
-	}
-	return (len(text) + n - 1) / n
+	return (len(text) + 3) / 4
 }
 
 // counted reports whether a text of exactly n bytes was tokenized.

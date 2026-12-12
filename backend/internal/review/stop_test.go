@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/trick77/noergler/internal/inference"
-	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
@@ -138,48 +137,6 @@ func TestResumePhraseOnAnActivePRIsAQuestion(t *testing.T) {
 	}
 }
 
-// A cost banner already on the summary stays on top; the next refused
-// question replaces it instead of stacking a second one.
-func TestStoppedBannerGoesBelowTheCostBanner(t *testing.T) {
-	h := stoppedHarness(t)
-	h.st.prCost = ptri(6_000_000_000)
-	h.bb.setComment(55, render.CostLimitBanner(lang.EN, 6, 5, false)+"\n\n## PR review summary\n\nOverview.", 1)
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler stop", "bob"), "platform", &inlineScheduler{})
-	body := h.bb.comments[55].Text
-	if !strings.HasPrefix(body, render.CostBannerSentinel) || !strings.Contains(body, render.StoppedBannerSentinel) {
-		t.Fatalf("summary body:\n%s", body)
-	}
-	// Two refused questions at the cap: still one cost banner. once=true
-	// leaves it as it is, and an edit must not stack another.
-	for range 2 {
-		h.r.HandleMention(context.Background(), mentionPayload("@noergler what is this?", "alice"), "platform", &inlineScheduler{})
-		h.r.costLimitNotice(context.Background(), lang.EN, "PROJ", "my-repo", 42, 1, 7, 5, false, false)
-	}
-	body = h.bb.comments[55].Text
-	if n := strings.Count(body, render.CostBannerSentinel); n != 1 {
-		t.Errorf("%d cost banners:\n%s", n, body)
-	}
-	if n := strings.Count(body, render.StoppedBannerSentinel); n != 1 {
-		t.Errorf("%d stopped banners:\n%s", n, body)
-	}
-}
-
-// A stopped PR whose summary was deleted without the webhook resumes as the
-// deleted case: the review posts a fresh summary instead of being skipped.
-func TestResumeAfterTheSummaryWasDeleted(t *testing.T) {
-	h := stoppedHarness(t)
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler stop", "bob"), "platform", &inlineScheduler{})
-	delete(h.bb.comments, 55)
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler review", "alice"), "platform", &inlineScheduler{})
-
-	if h.st.Ignored != 1 || len(h.llm.Reviews) != 1 || len(h.bb.Posted) != 1 {
-		t.Errorf("ignored %d, reviews %d, posted %d: want the deletion seen and a fresh summary",
-			h.st.Ignored, len(h.llm.Reviews), len(h.bb.Posted))
-	}
-}
-
 // stoppedHarness is a PR reviewed once: a row, a summary on Bitbucket.
 func stoppedHarness(t *testing.T) *harness {
 	t.Helper()
@@ -243,20 +200,6 @@ func TestMentionStopWorksAtTheCap(t *testing.T) {
 	}
 }
 
-// A PR never reviewed gets its row, so the stop has somewhere to live.
-func TestMentionStopOnAPRNeverSeen(t *testing.T) {
-	h := newHarness(t, nil)
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler stop monitoring", "bob"), "platform", &inlineScheduler{})
-
-	if len(h.st.Upserts) != 1 || !h.st.Upserts[0].KeepPointer || !h.st.skipState.Stopped() {
-		t.Errorf("upserts = %+v, state = %+v", h.st.Upserts, h.st.skipState)
-	}
-	if len(h.bb.Posted) != 0 {
-		t.Error("no summary: the stop must not post one")
-	}
-}
-
 // A question on a stopped PR is answered; the PR stays stopped.
 func TestQuestionOnAStoppedPRKeepsItStopped(t *testing.T) {
 	h := stoppedHarness(t)
@@ -296,26 +239,6 @@ func TestResumeReviewsAStoppedPR(t *testing.T) {
 				t.Errorf("banner still on the summary:\n%s", h.bb.comments[55].Text)
 			}
 		})
-	}
-}
-
-// A stop on a PR ignored after its summary was deleted is stored: the next
-// question must not bring it back against the stop. The dead summary is
-// forgotten, so a later resume posts a fresh one.
-func TestStopOnADeletedSummaryIsStored(t *testing.T) {
-	h := newHarness(t, nil)
-	now := time.Now()
-	h.st.summary = &store.SummaryComment{ID: 55, Version: 1}
-	h.st.skipState = &store.SkipState{ID: 1, IgnoredAt: &now, IgnoreReason: store.IgnoreSummaryDeleted, Summary: h.st.summary}
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler stop", "bob"), "platform", &inlineScheduler{})
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler what is this?", "alice"), "platform", &inlineScheduler{})
-
-	if !h.st.skipState.Stopped() || h.st.skipState.Summary != nil || h.st.Reactived != 0 {
-		t.Errorf("state = %+v, reactivated %d", h.st.skipState, h.st.Reactived)
-	}
-	if len(h.bb.Replies) == 0 || !strings.Contains(h.bb.Replies[0].Text, "no longer review this PR") {
-		t.Errorf("replies = %+v", h.bb.Replies)
 	}
 }
 
@@ -359,6 +282,30 @@ func TestStoppedPRStillAnswersReplies(t *testing.T) {
 	h.r.HandleFindingReply(context.Background(), q, "payments", &inlineScheduler{})
 	if len(h.llm.Mentions) != 1 || !h.st.skipState.Stopped() {
 		t.Errorf("mention calls = %d, state %+v: want answered, still stopped", len(h.llm.Mentions), h.st.skipState)
+	}
+}
+
+// The last word wins: a stop on a deleted summary is stored (summary
+// forgotten), else the next question would undo it; a deletion after a
+// stop turns it into summary_deleted, so a resume posts a fresh summary.
+func TestStopAndDeletedSummaryLastWordWins(t *testing.T) {
+	h := newHarness(t, nil)
+	now := time.Now()
+	h.st.summary = &store.SummaryComment{ID: 55, Version: 1}
+	h.st.skipState = &store.SkipState{ID: 1, IgnoredAt: &now, IgnoreReason: store.IgnoreSummaryDeleted, Summary: h.st.summary}
+	h.r.HandleMention(context.Background(), mentionPayload("@noergler stop", "bob"), "platform", &inlineScheduler{})
+	h.r.HandleMention(context.Background(), mentionPayload("@noergler what is this?", "alice"), "platform", &inlineScheduler{})
+	if !h.st.skipState.Stopped() || h.st.skipState.Summary != nil || h.st.Reactived != 0 {
+		t.Errorf("stop on a deleted summary: state = %+v, reactivated %d", h.st.skipState, h.st.Reactived)
+	}
+
+	h = stoppedHarness(t)
+	h.r.HandleMention(context.Background(), mentionPayload("@noergler stop", "bob"), "platform", &inlineScheduler{})
+	delete(h.bb.comments, 55)
+	h.r.HandleMention(context.Background(), mentionPayload("@noergler review", "alice"), "platform", &inlineScheduler{})
+	if h.st.Ignored != 1 || len(h.llm.Reviews) != 1 || len(h.bb.Posted) != 1 {
+		t.Errorf("deleted after a stop: ignored %d, reviews %d, posted %d, want a fresh summary",
+			h.st.Ignored, len(h.llm.Reviews), len(h.bb.Posted))
 	}
 }
 

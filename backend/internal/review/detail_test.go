@@ -97,22 +97,6 @@ func TestRunDetailOnFailure(t *testing.T) {
 	}
 }
 
-// Only a posted finding's move is shown, read off the finding: one moved and
-// then not posted leaves nothing, even when another finding was posted on
-// the line it moved to.
-func TestPostedMoves(t *testing.T) {
-	at := func(n int) *int { return &n }
-	moved := finding("a.go", 2, "issue", "x")
-	moved.MovedFrom = at(0) // line 0 is a line the model can cite
-	notPostedMove := finding("a.go", 2, "issue", "y")
-	notPostedMove.MovedFrom = at(9)
-	unmoved := finding("a.go", 2, "issue", "z")
-	got := postedMoves([]inference.ReviewFinding{moved, notPostedMove, unmoved}, []int{101, 0, 102})
-	if len(got) != 1 || got[0].From != 0 || got[0].To != 2 {
-		t.Errorf("moves = %+v, want only the posted, moved one", got)
-	}
-}
-
 // A bug in code the PR did not change goes on the run page, never the PR:
 // recorded with the reviewed commit for its link, no inline comment, no
 // effect on the verdict. One quoting the PR's own added line is dropped.

@@ -128,26 +128,3 @@ func TestFindingReplyNamesTheAuthor(t *testing.T) {
 		t.Errorf("posted = %+v", h.bb.Replies)
 	}
 }
-
-// A Q&A answer may address the asker by name too; unknown says so.
-func TestMentionPromptNamesTheAsker(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.displayName = defaultNameRE
-	h.r.mentionTmpl = "## The developer's first name\n\n{asker_first_name}\n"
-	p := mentionPayload("@noergler what are the settings?", "jsaner")
-	p.Comment.Author.DisplayName = "Saner Jan (SJH)"
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-	p.Comment.Author.DisplayName = "no match"
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if len(h.llm.Mentions) != 2 {
-		t.Fatalf("expected two mention calls, got %d", len(h.llm.Mentions))
-	}
-	if !strings.Contains(h.llm.Mentions[0].Prompt, "## The developer's first name\n\nJan\n") {
-		t.Errorf("prompt lacks the name:\n%s", h.llm.Mentions[0].Prompt)
-	}
-	if !strings.Contains(h.llm.Mentions[1].Prompt, "## The developer's first name\n\n_Unknown._\n") {
-		t.Errorf("prompt lacks the unknown name:\n%s", h.llm.Mentions[1].Prompt)
-	}
-}

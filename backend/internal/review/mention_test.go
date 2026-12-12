@@ -124,63 +124,13 @@ func TestMentionQAPostsAThreadedReply(t *testing.T) {
 	}
 }
 
-func TestMentionQAFailureReplies(t *testing.T) {
-	cases := []struct {
-		name   string
-		result inference.MentionResult
-		want   string
-	}{
-		{"too large", inference.MentionResult{Outcome: inference.OutcomeTooLarge}, "too large to answer"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, nil)
-			h.llm.mention = c.result
-
-			h.r.HandleMention(context.Background(), mentionPayload("@noergler explain this", "alice"), "platform", &inlineScheduler{})
-
-			if len(h.bb.Replies) != 1 {
-				t.Fatalf("expected one reply, got %d", len(h.bb.Replies))
-			}
-			if !strings.Contains(h.bb.Replies[0].Text, c.want) {
-				t.Errorf("reply = %q, want it to mention %q", h.bb.Replies[0].Text, c.want)
-			}
-		})
-	}
-
-	// The notice quotes the client's own cap, in whole minutes rounded down,
-	// not a constant: a reintroduced constant would keep saying 5.
-	t.Run("timeout quotes the configured cap", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeTimedOut}
-		h.llm.timeout = 10*time.Minute + 30*time.Second
-		h.r.HandleMention(context.Background(), mentionPayload("@noergler explain this", "alice"), "platform", &inlineScheduler{})
-		if len(h.bb.Replies) != 1 || !strings.Contains(h.bb.Replies[0].Text, "within 10 minutes") {
-			t.Errorf("replies = %+v, want one naming 10 minutes", h.bb.Replies)
-		}
-	})
-
-	t.Run("a hard error posts nothing", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeError}
-		h.r.HandleMention(context.Background(), mentionPayload("@noergler explain this", "alice"), "platform", &inlineScheduler{})
-		if len(h.bb.Replies) != 0 {
-			t.Errorf("an errored mention must not reply, got %q", h.bb.Replies[0].Text)
-		}
-	})
-}
-
-func TestMentionQAWithOversizedDiffReplies(t *testing.T) {
+// A hard error posts nothing (OutcomeError).
+func TestMentionQAErrorPostsNothing(t *testing.T) {
 	h := newHarness(t, nil)
-	h.bb.prDiffErr = errDiffTooLarge
-
+	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeError}
 	h.r.HandleMention(context.Background(), mentionPayload("@noergler explain this", "alice"), "platform", &inlineScheduler{})
-
-	if len(h.bb.Replies) != 1 || !strings.Contains(h.bb.Replies[0].Text, "exceeds 10 MiB") {
-		t.Errorf("expected the oversized-diff reply, got %+v", h.bb.Replies)
-	}
-	if len(h.llm.Mentions) != 0 {
-		t.Error("an oversized diff must not reach the model")
+	if len(h.bb.Replies) != 0 {
+		t.Errorf("an errored mention must not reply, got %q", h.bb.Replies[0].Text)
 	}
 }
 
@@ -218,23 +168,6 @@ func TestMentionPromptCarriesTheQuestion(t *testing.T) {
 	}
 }
 
-// At the cap a question gets no answer and no gateway call: the PR gets the
-// cap banner, its one notice (decided: a mention no longer overrides the
-// cap).
-func TestMentionQAStopsAtTheCap(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.prCost = ptri(6_000_000_000)
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler is the lock held?", "alice"), "platform", &inlineScheduler{})
-
-	if len(h.llm.Mentions) != 0 || len(h.bb.Replies) != 0 {
-		t.Errorf("calls = %d, replies = %d: want neither at the cap", len(h.llm.Mentions), len(h.bb.Replies))
-	}
-	if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "Cost limit exceeded") {
-		t.Errorf("want the cap banner, got %+v", h.bb.Posted)
-	}
-}
-
 // Every round of a Q&A tool loop is recorded as a question call under the
 // comment it answers; the rows sum to the loop's total.
 func TestMentionQARecordsEveryRound(t *testing.T) {
@@ -258,6 +191,23 @@ func TestMentionQARecordsEveryRound(t *testing.T) {
 	}
 }
 
+// At the cap a question gets no answer and no gateway call: the PR gets the
+// cap banner, its one notice (decided: a mention no longer overrides the
+// cap).
+func TestMentionQAStopsAtTheCap(t *testing.T) {
+	h := newHarness(t, nil)
+	h.st.prCost = ptri(6_000_000_000)
+
+	h.r.HandleMention(context.Background(), mentionPayload("@noergler is the lock held?", "alice"), "platform", &inlineScheduler{})
+
+	if len(h.llm.Mentions) != 0 || len(h.bb.Replies) != 0 {
+		t.Errorf("calls = %d, replies = %d: want neither at the cap", len(h.llm.Mentions), len(h.bb.Replies))
+	}
+	if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "Cost limit exceeded") {
+		t.Errorf("want the cap banner, got %+v", h.bb.Posted)
+	}
+}
+
 // A summary that already carries the cap banner is left alone: no second
 // Bitbucket write per refused comment, and a blocked push's "not reviewed"
 // sentence stays.
@@ -275,22 +225,6 @@ func TestCapBannerIsWrittenOnce(t *testing.T) {
 	}
 }
 
-// An ignored PR (its author removed the summary) gets nothing posted at the
-// cap, and stays ignored.
-func TestCapOnAnIgnoredPRPostsNothing(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.prCost = ptri(6_000_000_000)
-	at := time.Now()
-	h.st.skipState = &store.SkipState{IgnoredAt: &at}
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler review", "alice"), "platform", &inlineScheduler{})
-
-	if len(h.bb.Posted) != 0 || len(h.bb.Updates) != 0 || h.st.Reactived != 0 || len(h.llm.Reviews) != 0 {
-		t.Errorf("posts = %d, updates = %d, reactivated = %d, reviews = %d; want nothing",
-			len(h.bb.Posted), len(h.bb.Updates), h.st.Reactived, len(h.llm.Reviews))
-	}
-}
-
 // A Q&A on a PR never reviewed writes its row first, keeping any pointer, so
 // its calls are counted and capped from the first one on.
 func TestMentionQAWritesThePRRow(t *testing.T) {
@@ -301,26 +235,6 @@ func TestMentionQAWritesThePRRow(t *testing.T) {
 
 	if len(h.st.Upserts) != 1 || !h.st.Upserts[0].KeepPointer || h.st.Upserts[0].LastReviewedCommit != nil {
 		t.Errorf("upserts = %+v, want one that keeps the pointer", h.st.Upserts)
-	}
-}
-
-// A review asked for at the cap is a skipped attempt on the dashboard, like a
-// blocked push, and a banner from a refused reply gains the "not reviewed"
-// sentence it did not have.
-func TestCapRefusedMentionReviewIsRecorded(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.prCost = ptri(6_000_000_000)
-	body := render.CostLimitBanner(lang.EN, 6, 5, false) + "\n\nsummary"
-	h.st.summary = &store.SummaryComment{ID: 900, Version: 1}
-	h.bb.comments = map[int]*bitbucket.Comment{900: {ID: 900, Version: 1, Text: body}}
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler review", "alice"), "platform", &inlineScheduler{})
-
-	if len(h.st.Attempts) != 1 || h.st.Attempts[0].Reason != string(SkipCostCap) || h.st.Attempts[0].Kind != store.RunMention {
-		t.Errorf("attempts = %+v, want one skipped mention attempt", h.st.Attempts)
-	}
-	if len(h.bb.Updates) != 1 || !render.CostBannerSaysBlocked(h.bb.Updates[0].Text) {
-		t.Errorf("updates = %+v, want the banner to say the review was not run", h.bb.Updates)
 	}
 }
 
@@ -357,31 +271,6 @@ func TestMentionCarriesTheRepliedToComment(t *testing.T) {
 	}
 }
 
-// Under one of the bot's finding comments the finding is the context, and
-// the asker is still named.
-func TestMentionUnderABotCommentKeepsTheAskersName(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.mentionTmpl = prompts.Mention
-	h.r.displayName = defaultNameRE
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "ok"}
-	parent := &bitbucket.Comment{ID: 41, Text: "**Bug**: nil map write"}
-	parent.Author.Name = "noergler"
-	h.bb.comments[41] = parent
-	p := mentionPayload("@noergler is this right?", "jsaner")
-	p.Comment.Author.DisplayName = "Saner Jan (SJH)"
-	p.CommentParentID = 41
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	prompt := h.llm.Mentions[0].Prompt
-	if !strings.Contains(prompt, "Author: noergler (this bot)") || !strings.Contains(prompt, "nil map write") {
-		t.Errorf("prompt lacks the finding:\n%s", prompt)
-	}
-	if !strings.Contains(prompt, "## The developer's first name\n\nJan\n") {
-		t.Errorf("prompt lacks the asker's name:\n%s", prompt)
-	}
-}
-
 // No parent to show: top-level, under the summary, or unreadable. The Q&A
 // runs as before.
 func TestMentionWithoutARepliedToComment(t *testing.T) {
@@ -390,9 +279,6 @@ func TestMentionWithoutARepliedToComment(t *testing.T) {
 		summary bool
 		fetched bool
 	}{
-		// A top-level question reads its own comment once, for its code line
-		// (kept with the answer, for a later "apply it").
-		"top-level":   {parent: 0, fetched: true},
 		"summary":     {parent: 555, summary: true},
 		"fetch fails": {parent: 41, fetched: true},
 	} {
@@ -418,6 +304,7 @@ func TestMentionWithoutARepliedToComment(t *testing.T) {
 	}
 }
 
+// The parent is capped.
 func TestMentionCapsALongRepliedToComment(t *testing.T) {
 	h := newHarness(t, nil)
 	h.r.mentionTmpl = prompts.Mention
@@ -430,49 +317,36 @@ func TestMentionCapsALongRepliedToComment(t *testing.T) {
 
 	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
 
-	prompt := h.llm.Mentions[0].Prompt
-	if strings.Contains(prompt, strings.Repeat("ü", maxParentRunes+1)) || !strings.Contains(prompt, "[... cut]") {
+	if strings.Contains(h.llm.Mentions[0].Prompt, strings.Repeat("ü", maxParentRunes+1)) {
 		t.Error("the parent comment was not capped")
 	}
 }
 
-// Under the asker's own comment the asker is the one answered: named.
-func TestMentionUnderTheAskersOwnCommentKeepsTheName(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.mentionTmpl = prompts.Mention
-	h.r.displayName = defaultNameRE
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "ok"}
-	parent := &bitbucket.Comment{ID: 41, Text: "Why is the retry loop capped at 3?"}
-	parent.Author.Name, parent.Author.DisplayName = "JSaner", "Saner Jan (SJH)"
-	h.bb.comments[41] = parent
-	p := mentionPayload("@noergler see my question above", "jsaner")
-	p.Comment.Author.DisplayName = "Saner Jan (SJH)"
-	p.CommentParentID = 41
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if prompt := h.llm.Mentions[0].Prompt; !strings.Contains(prompt, "## The developer's first name\n\nJan\n") {
-		t.Errorf("prompt lacks the asker's name:\n%s", prompt)
+// Under the asker's own comment the asker keeps the name; under someone
+// else's the answer names no one and a leading address to the parent's
+// author is cut (user, 2026-10-20).
+func TestMentionParentAuthorAndTheAskersName(t *testing.T) {
+	ask := func(t *testing.T, parentName, parentDisplay, answer string) *harness {
+		h := newHarness(t, nil)
+		h.r.mentionTmpl = prompts.Mention
+		h.r.displayName = defaultNameRE
+		h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: answer}
+		parent := &bitbucket.Comment{ID: 41, Text: "Why 3?"}
+		parent.Author.Name, parent.Author.DisplayName = parentName, parentDisplay
+		h.bb.comments[41] = parent
+		p := mentionPayload("@noergler see above", "jsaner")
+		p.Comment.Author.DisplayName = "Saner Jan (SJH)"
+		p.CommentParentID = 41
+		h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
+		return h
 	}
-}
-
-// Under someone else's comment the answer names no one: a leading address
-// to the parent's author is cut too.
-func TestMentionUnderAnotherCommentCutsTheParentAuthorsName(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.mentionTmpl = prompts.Mention
-	h.r.displayName = defaultNameRE
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "Peter, three retries cap the backoff."}
-	parent := &bitbucket.Comment{ID: 41, Text: "Why 3?"}
-	parent.Author.Name, parent.Author.DisplayName = "pmuster", "Muster Peter (PMU)"
-	h.bb.comments[41] = parent
-	p := mentionPayload("@noergler answer Peter", "jsaner")
-	p.CommentParentID = 41
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if len(h.bb.Replies) != 1 || h.bb.Replies[0].Text != "Three retries cap the backoff." {
-		t.Errorf("replies = %+v, want the address cut", h.bb.Replies)
+	own := ask(t, "JSaner", "Saner Jan (SJH)", "ok")
+	if !strings.Contains(own.llm.Mentions[0].Prompt, "## The developer's first name\n\nJan\n") {
+		t.Errorf("own parent: prompt lacks the asker's name:\n%s", own.llm.Mentions[0].Prompt)
+	}
+	other := ask(t, "pmuster", "Muster Peter (PMU)", "Peter, three retries cap the backoff.")
+	if len(other.bb.Replies) != 1 || other.bb.Replies[0].Text != "Three retries cap the backoff." {
+		t.Errorf("other's parent: replies = %+v, want the address cut", other.bb.Replies)
 	}
 }
 

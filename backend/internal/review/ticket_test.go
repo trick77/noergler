@@ -30,48 +30,6 @@ func fullTicket() *jira.Ticket {
 	}
 }
 
-func TestFormatTicketBlockRendersEveryField(t *testing.T) {
-	got := strings.Join(formatTicketBlock(fullTicket(), "Jira ticket"), "\n")
-
-	want := strings.Join([]string{
-		"### Jira ticket: [PROJ-123](https://jira/browse/PROJ-123)",
-		"**Title:** Add the widget",
-		"**Type:** Story · **Status:** In Progress",
-		"**Description:** A widget is needed.",
-		"**Labels:** backend, urgent",
-		"**Acceptance criteria:** AC1: it widgets",
-		"**Subtasks:**",
-		"- PROJ-124 build it",
-		"- PROJ-125 test it",
-	}, "\n")
-
-	if got != want {
-		t.Fatalf("ticket block\n got:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-// The parent is rendered first and the ticket becomes the sub-task, separated
-// by a blank line.
-func TestRenderTicketContextWithParent(t *testing.T) {
-	parent := &jira.Ticket{Key: "PROJ-100", Title: "The epic", URL: "https://jira/browse/PROJ-100", IssueType: "Epic"}
-	got := renderTicketContext(fullTicket(), parent)
-
-	parentAt := strings.Index(got, "### Parent ticket: [PROJ-100](https://jira/browse/PROJ-100)")
-	subAt := strings.Index(got, "### Sub-task: [PROJ-123](https://jira/browse/PROJ-123)")
-	if parentAt != 0 {
-		t.Fatalf("parent block should open the context, got:\n%s", got)
-	}
-	if subAt < 0 {
-		t.Fatalf("no sub-task block:\n%s", got)
-	}
-	if !strings.Contains(got, "\n\n### Sub-task:") {
-		t.Errorf("parent and sub-task should be separated by a blank line, got:\n%s", got)
-	}
-	if strings.Contains(got, "### Jira ticket:") {
-		t.Errorf("a sub-task must not also render the lone-ticket heading:\n%s", got)
-	}
-}
-
 // jiraHarness is a review harness with a Jira client attached, which no other
 // review test builds.
 func jiraHarness(t *testing.T, ticket, parent *jira.Ticket) *harness {

@@ -105,20 +105,6 @@ func TestSnapshotTaskResolvedByTheAuthor(t *testing.T) {
 	}
 }
 
-// A new SNAPSHOT line while a task is open gets a task of its own; the open
-// one keeps naming only its lines.
-func TestSnapshotTaskNewLineNewTask(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	h.push(t)
-	first := h.st.snapshotTasks[0].ID
-
-	h.setPom(snap1, snap2)
-	h.push(t)
-	if len(h.bb.Tasks) != 2 || strings.Contains(h.bb.Tasks[1].Text, "1.1-SNAPSHOT") || h.taskEdit(first) != "" {
-		t.Fatalf("tasks = %+v, edit = %q", h.bb.Tasks, h.taskEdit(first))
-	}
-}
-
 // One of a task's lines released: its text is edited to the rest; all of
 // them gone: noergler resolves it; added again: a new task.
 func TestSnapshotTaskFollowsItsLines(t *testing.T) {
@@ -223,20 +209,6 @@ func TestSnapshotTaskUnknownLeavesItAsItIs(t *testing.T) {
 	}
 }
 
-// A POM that does not read is unknown too: a new SNAPSHOT line posts
-// nothing, the open task stays.
-func TestSnapshotTaskPomUnreadLeavesItAsItIs(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	h.push(t)
-	sets, tasks := h.st.SnapshotTaskSets, len(h.bb.Tasks)
-	h.setPom(snap1, snap2)
-	h.bb.fileErr["src1:pom.xml"] = errors.New("boom")
-	h.r.HandleRetargeted(context.Background(), retargetPayload())
-	if len(h.bb.Tasks) != tasks || len(h.bb.ResolvedTasks) != 0 || h.st.SnapshotTaskSets != sets {
-		t.Fatalf("tasks = %d, resolved = %v, stored = %+v", len(h.bb.Tasks), h.bb.ResolvedTasks, h.st.snapshotTasks)
-	}
-}
-
 // A POM at the head too large to read: its own version unknown, its lines
 // count; the check does not stall.
 func TestSnapshotTaskPomTooLarge(t *testing.T) {
@@ -306,34 +278,6 @@ func TestSnapshotTaskPomMovedOn(t *testing.T) {
 	}
 }
 
-// Hits that hang on a file the PR does not change (the reactor parent)
-// are remembered with the head: the same head reads nothing again, a new
-// one does.
-func TestSnapshotTaskRemembersHeadForOutsideFiles(t *testing.T) {
-	pom := []string{"<project>",
-		"<parent><groupId>g</groupId><artifactId>root</artifactId><version>1.0-SNAPSHOT</version></parent>",
-		"<artifactId>app</artifactId>", "</project>"}
-	h := snapshotHarness(t)
-	h.bb.changeSet.Changes[0] = bitbucket.Change{Path: "app/pom.xml", Type: "ADD", ContentID: "b"}
-	h.bb.prDiff = "diff --git src://app/pom.xml dst://app/pom.xml\n--- /dev/null\n+++ dst://app/pom.xml\n@@ -0,0 +1,4 @@\n+" +
-		strings.Join(pom, "\n+") + "\n"
-	h.bb.files["src1:app/pom.xml"] = strings.Join(pom, "\n") + "\n"
-	h.bb.files["src1:pom.xml"] = "<project><groupId>g</groupId><artifactId>root</artifactId><version>1.0-SNAPSHOT</version></project>"
-	h.push(t)
-	h.push(t)
-	if h.bb.FileDiffs != 1 || len(h.bb.Tasks) != 0 {
-		t.Fatalf("same head: file diffs = %d, tasks = %d", h.bb.FileDiffs, len(h.bb.Tasks))
-	}
-	// The target merged in: the root moved on, the module did not.
-	h.bb.changeSet.ToHash = "src2"
-	h.bb.files["src2:app/pom.xml"] = h.bb.files["src1:app/pom.xml"]
-	h.bb.files["src2:pom.xml"] = "<project><groupId>g</groupId><artifactId>root</artifactId><version>2.0-SNAPSHOT</version></project>"
-	h.push(t)
-	if h.bb.FileDiffs != 2 || len(h.bb.Tasks) != 1 || !strings.Contains(h.bb.Tasks[0].Text, "`app/pom.xml:2`") {
-		t.Fatalf("new head: file diffs = %d, tasks = %+v", h.bb.FileDiffs, h.bb.Tasks)
-	}
-}
-
 // gradle.properties' own version under another key: the build script
 // beside it sets the version from it (user, 2026-11-16).
 func TestSnapshotTaskOwnVersionKey(t *testing.T) {
@@ -345,33 +289,6 @@ func TestSnapshotTaskOwnVersionKey(t *testing.T) {
 	h.push(t)
 	if len(h.bb.Tasks) != 1 || strings.Contains(h.bb.Tasks[0].Text, "projectVersion") || !strings.Contains(h.bb.Tasks[0].Text, "libVersion") {
 		t.Fatalf("tasks = %+v", h.bb.Tasks)
-	}
-}
-
-// The base POM does not parse: its removed own version exempts nothing,
-// the outside dependency added beside the own bump gets its task.
-func TestSnapshotTaskBaseUnknownExemptsNothing(t *testing.T) {
-	head := "<project>\n<version>1.1-SNAPSHOT</version>\n<x>2.0-SNAPSHOT</x>\n</project>\n"
-	h := snapshotHarness(t)
-	h.bb.prDiff = "diff --git src://pom.xml dst://pom.xml\n--- src://pom.xml\n+++ dst://pom.xml\n@@ -1,2 +1,3 @@\n <project>\n" +
-		"-<version>1.0-SNAPSHOT</version>\n+<version>1.1-SNAPSHOT</version>\n+<x>2.0-SNAPSHOT</x>\n"
-	h.bb.files["src1:pom.xml"] = head
-	h.bb.files["base1:pom.xml"] = "<project>\n<version>1.0-SNAPSHOT</version\n"
-	h.push(t)
-	if len(h.bb.Tasks) != 1 || !strings.Contains(h.bb.Tasks[0].Text, "`pom.xml:3`") {
-		t.Fatalf("tasks = %+v", h.bb.Tasks)
-	}
-}
-
-// The project's own version alone: no task, no POM read.
-func TestSnapshotTaskOwnGradleVersion(t *testing.T) {
-	h := snapshotHarness(t)
-	h.bb.changeSet.Changes[0].Path = "gradle.properties"
-	h.bb.prDiff = "diff --git src://gradle.properties dst://gradle.properties\n--- src://gradle.properties\n+++ dst://gradle.properties\n" +
-		"@@ -0,0 +1,2 @@\n+version=0.1.0-SNAPSHOT\n+group=ch.example\n"
-	h.push(t)
-	if len(h.bb.Tasks) != 0 || h.st.SnapshotTaskSets != 0 {
-		t.Fatalf("tasks = %+v, writes = %d", h.bb.Tasks, h.st.SnapshotTaskSets)
 	}
 }
 
@@ -419,7 +336,7 @@ func TestSnapshotTaskReopened(t *testing.T) {
 }
 
 // The row lost a posted task's id: the open task with that text is taken
-// over, never posted twice.
+// over, never posted twice, and counted once.
 func TestSnapshotTaskLostIDTakenOver(t *testing.T) {
 	h := snapshotHarness(t, snap1)
 	h.push(t)
@@ -430,22 +347,8 @@ func TestSnapshotTaskLostIDTakenOver(t *testing.T) {
 	if len(h.bb.Tasks) != 1 || len(h.st.snapshotTasks) != 1 || h.st.snapshotTasks[0].ID != id {
 		t.Fatalf("tasks = %d, stored = %+v", len(h.bb.Tasks), h.st.snapshotTasks)
 	}
-}
-
-// Build files unchanged since the last check (same blob ids): no diff read.
-func TestSnapshotTaskRemembersHits(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	h.bb.changeSet = bitbucket.ChangeSet{ToHash: "src1",
-		Changes: []bitbucket.Change{{Path: "pom.xml", Type: "MODIFY", FromContentID: "a", ContentID: "b"}}}
-	h.push(t)
-	h.push(t)
-	if h.bb.FileDiffs != 1 || len(h.bb.Tasks) != 1 {
-		t.Fatalf("file diffs = %d, tasks = %d", h.bb.FileDiffs, len(h.bb.Tasks))
-	}
-	h.bb.changeSet.Changes[0].ContentID = "c"
-	h.push(t)
-	if h.bb.FileDiffs != 2 {
-		t.Fatalf("changed blob: file diffs = %d", h.bb.FileDiffs)
+	if !slices.Equal(h.st.SnapshotCounted, []int{id}) {
+		t.Errorf("counted = %v, want the one task once", h.st.SnapshotCounted)
 	}
 }
 

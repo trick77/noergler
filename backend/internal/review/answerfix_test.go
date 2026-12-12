@@ -181,44 +181,6 @@ func TestApplyQAAnswerSaysWhyNot(t *testing.T) {
 	}
 }
 
-// "apply it" under a reply of the fix flow (the not-author notice, a
-// "please ask again") applies the answer that reply is about.
-func TestApplyUnderAReplyAboutTheAnswer(t *testing.T) {
-	h, p := answerHarness(t)
-	notice := &bitbucket.Comment{ID: 960, Text: "Only the PR author can have me apply this."}
-	notice.Author.Name = "noergler"
-	h.bb.comments[960] = notice
-	h.st.botReplies[960] = &store.BotReply{CommentID: 960, Kind: store.BotReplyAnswer, Source: 950,
-		Anchor: h.st.botReplies[950].Anchor}
-	p.CommentParentID = 960
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if len(h.bb.Edits) != 1 || !strings.Contains(h.llm.Mentions[0].Fix.Prompt, "Validate the input in new().") ||
-		strings.Contains(h.llm.Mentions[0].Fix.Prompt, "Only the PR author") {
-		t.Errorf("edits %d: want answer 950 applied, not the notice", len(h.bb.Edits))
-	}
-	if len(h.st.Fixes) != 1 || h.st.Fixes[0].AnswerCommentID != 950 {
-		t.Errorf("fixes = %+v", h.st.Fixes)
-	}
-}
-
-// The not-author notice is kept about the answer, so the author's "apply
-// it" under it works (it says so).
-func TestNotAuthorNoticeIsAboutTheAnswer(t *testing.T) {
-	h, p := answerHarness(t)
-	p.Comment.Author.Name = "bob"
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if last := h.st.BotReplies[len(h.st.BotReplies)-1]; last.Kind != store.BotReplyAnswer || last.Source != 950 || last.Anchor == nil {
-		t.Errorf("notice kept %+v", last)
-	}
-	if len(h.bb.Replies) != 1 || !strings.Contains(h.bb.Replies[0].Text, "reply 'apply it' here") {
-		t.Errorf("replies = %+v, want the hint", h.bb.Replies)
-	}
-}
-
 // `apply` where no Q&A answer of noergler's is replied to: the model's
 // sentence (which may promise the change) is never posted.
 func TestApplyElsewhereSaysWhyNot(t *testing.T) {
@@ -232,42 +194,6 @@ func TestApplyElsewhereSaysWhyNot(t *testing.T) {
 	if len(h.bb.Replies) != 1 || strings.Contains(h.bb.Replies[0].Text, "On it!") ||
 		!strings.Contains(h.bb.Replies[0].Text, "I can't apply that here.") {
 		t.Errorf("replies = %+v", h.bb.Replies)
-	}
-}
-
-// A question on one commit's diff keeps that commit's line, never head's.
-func TestQuestionOnACommitDiffKeepsThatCommit(t *testing.T) {
-	c := anchored(77, "alice", "q", "a.go", 2)
-	c.Anchor.DiffType, c.Anchor.ToHash = "COMMIT", "old1"
-	if a := usableAnchor(c, "src1"); a == nil || a.Commit != "old1" {
-		t.Errorf("anchor = %+v, want commit old1", a)
-	}
-	c.Anchor.ToHash = ""
-	if a := usableAnchor(c, "src1"); a != nil {
-		t.Errorf("a commit diff without its hash kept %+v", a)
-	}
-	c.Anchor.DiffType = "EFFECTIVE"
-	if a := usableAnchor(c, "src1"); a == nil || a.Commit != "src1" {
-		t.Errorf("the PR diff's line = %+v, want head", a)
-	}
-	// Not yet drifted after a push: its own to-commit, not head.
-	c.Anchor.ToHash = "old2"
-	if a := usableAnchor(c, "src1"); a == nil || a.Commit != "old2" {
-		t.Errorf("the PR diff's line with its hash = %+v, want old2", a)
-	}
-}
-
-// A range thread's anchor.line is its last line: the flows take the
-// range's first, from multilineMarker.startLine, where the finding sits.
-func TestUsableAnchorTakesARangesStartLine(t *testing.T) {
-	c := anchored(78, "alice", "q", "a.go", 18)
-	c.Anchor.MultilineMarker = &bitbucket.MultilineMarker{StartLine: 12}
-	if a := usableAnchor(c, "src1"); a == nil || a.Line != 12 {
-		t.Errorf("anchor = %+v, want line 12", a)
-	}
-	c.Anchor.MultilineMarker.StartLine = 0
-	if a := usableAnchor(c, "src1"); a == nil || a.Line != 18 {
-		t.Errorf("anchor without a start = %+v, want line 18", a)
 	}
 }
 

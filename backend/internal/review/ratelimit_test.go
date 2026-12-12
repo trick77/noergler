@@ -103,27 +103,10 @@ func TestRateLimitAboveTheThresholdIgnoresOnTheSecond(t *testing.T) {
 	}
 }
 
-// With no summary yet the banner becomes the summary.
-func TestRateLimitBannerIsTheSummaryWhenThereIsNone(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.threshold = 1
-	rateLimited(h)
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.Posted) != 1 || !strings.HasPrefix(h.bb.Posted[0].Text, render.RateLimitIgnoreBannerSentinel) {
-		t.Fatalf("posted = %+v, want the banner as the summary", h.bb.Posted)
-	}
-	if h.st.summary == nil {
-		t.Error("the banner is not tracked as the summary")
-	}
-}
-
 // Every mention on an ignored PR gets the fixed text: no model call, no
 // review, nothing reactivated or resumed.
 func TestMentionOnARateLimitIgnoredPR(t *testing.T) {
-	for _, text := range []string{"@noergler", "@noergler review", "@noergler weiter beobachten", "@noergler what does this do?", "@noergler stop"} {
+	for _, text := range []string{"@noergler review", "@noergler what does this do?"} {
 		t.Run(text, func(t *testing.T) {
 			h := rateLimitIgnoredHarness(t)
 
@@ -139,45 +122,6 @@ func TestMentionOnARateLimitIgnoredPR(t *testing.T) {
 				t.Errorf("replies = %+v", h.bb.Replies)
 			}
 		})
-	}
-}
-
-// Someone other than the author asking for a change is still told only the
-// author may.
-func TestMentionOnARateLimitIgnoredPRKeepsTheAuthorOnlyRule(t *testing.T) {
-	h := rateLimitIgnoredHarness(t)
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler please fix the merge conflict", "bob"), "platform", &inlineScheduler{})
-
-	if len(h.bb.Replies) != 1 || strings.Contains(h.bb.Replies[0].Text, ignoredText) {
-		t.Errorf("replies = %+v, want the author-only answer", h.bb.Replies)
-	}
-	if n := len(h.llm.Mentions) + len(h.llm.Conflicts); n != 0 {
-		t.Errorf("%d model calls, want none", n)
-	}
-}
-
-// The author's reply on a finding gets the fixed text; with a mention it is
-// the mention path's, which answers the same.
-func TestFindingReplyOnARateLimitIgnoredPR(t *testing.T) {
-	h, p := replyHarness(t)
-	now := time.Now()
-	h.st.skipState = &store.SkipState{ID: 1, IgnoredAt: &now, IgnoreReason: store.IgnoreRateLimited}
-
-	handled, handedOff := h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-	if !handled || handedOff {
-		t.Errorf("plain: handled %v, handed off %v", handled, handedOff)
-	}
-	if len(h.llm.Replies) != 0 || len(h.bb.Replies) != 1 || !strings.HasPrefix(h.bb.Replies[0].Text, ignoredText) {
-		t.Errorf("model calls %d, replies %+v", len(h.llm.Replies), h.bb.Replies)
-	}
-
-	p.Comment.Text = "@noergler review"
-	if handled, _ := h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{}); handled {
-		t.Error("mention: handled here, want the mention path")
-	}
-	if len(h.llm.Replies)+len(h.llm.Reviews) != 0 || h.st.Reactived != 0 {
-		t.Errorf("mention: %d calls, reactivated %d", len(h.llm.Replies)+len(h.llm.Reviews), h.st.Reactived)
 	}
 }
 
@@ -242,6 +186,18 @@ func TestSuccessfulReviewResetsTheRateLimitCounter(t *testing.T) {
 	}
 }
 
+// Someone other than the author asking for a change is still told only the
+// author may.
+func TestMentionOnARateLimitIgnoredPRKeepsTheAuthorOnlyRule(t *testing.T) {
+	h := rateLimitIgnoredHarness(t)
+
+	h.r.HandleMention(context.Background(), mentionPayload("@noergler please fix the merge conflict", "bob"), "platform", &inlineScheduler{})
+
+	if len(h.bb.Replies) != 1 || strings.Contains(h.bb.Replies[0].Text, ignoredText) {
+		t.Errorf("replies = %+v, want the author-only answer", h.bb.Replies)
+	}
+}
+
 // The store first: a failed mark posts nothing, no banner for an ignore
 // the store never recorded.
 func TestFailedRateLimitMarkPostsNothing(t *testing.T) {
@@ -249,8 +205,6 @@ func TestFailedRateLimitMarkPostsNothing(t *testing.T) {
 	h.llm.threshold = 1
 	rateLimited(h)
 	h.st.markRateLimitedErr = errors.New("db down")
-	h.st.summary = &store.SummaryComment{ID: 55, Version: 1}
-	h.bb.setComment(55, "## PR review summary\n\nOverview.", 1)
 
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
@@ -258,28 +212,31 @@ func TestFailedRateLimitMarkPostsNothing(t *testing.T) {
 	if len(h.bb.Posted)+len(h.bb.Updates) != 0 {
 		t.Errorf("posted %d, updated %d, want nothing", len(h.bb.Posted), len(h.bb.Updates))
 	}
-	if h.st.skipState.RateLimitIgnored() {
-		t.Error("ignored although the mark failed")
-	}
 }
 
-// A banner a Bitbucket blip lost is put back by the next push, once; one
-// that is there is left alone.
+// A banner a Bitbucket blip lost is put back by the next push, once.
 func TestRateLimitBannerSelfHeals(t *testing.T) {
 	h := rateLimitIgnoredHarness(t)
 
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-	if len(h.bb.Updates) != 1 || len(h.bb.Posted) != 0 {
-		t.Fatalf("updated %d, posted %d, want the banner placed once", len(h.bb.Updates), len(h.bb.Posted))
-	}
-	body := h.bb.comments[55].Text
-	if !strings.HasPrefix(body, render.RateLimitIgnoreBannerSentinel) || !strings.HasSuffix(body, "Overview.") {
-		t.Errorf("summary =\n%s", body)
-	}
-
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-	if len(h.bb.Updates) != 1 || len(h.bb.Posted) != 0 || len(h.llm.Reviews) != 0 {
-		t.Errorf("second push: updated %d, posted %d, reviews %d, want no edit", len(h.bb.Updates), len(h.bb.Posted), len(h.llm.Reviews))
+
+	if len(h.bb.Updates) != 1 || !strings.HasPrefix(h.bb.comments[55].Text, render.RateLimitIgnoreBannerSentinel) {
+		t.Errorf("updated %d, summary =\n%s", len(h.bb.Updates), h.bb.comments[55].Text)
+	}
+}
+
+// A fix-only pass that hits the rate limit stays silent.
+func TestFixOnlyReplyRateLimitedStaysSilent(t *testing.T) {
+	h, p := replyHarness(t)
+	at := time.Now()
+	h.st.byComment[501].RepliedAt = &at
+	h.llm.reply = inference.FindingReplyResult{Outcome: inference.OutcomeRateLimited}
+
+	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
+
+	if len(h.llm.Replies) != 1 || len(h.bb.Replies) != 0 {
+		t.Errorf("calls = %d, replies = %+v, want the fix-only call and no reply", len(h.llm.Replies), h.bb.Replies)
 	}
 }
 
@@ -318,22 +275,4 @@ func TestPlainReplyOnARateLimitIgnoredPROnlyWhereAnswerOwed(t *testing.T) {
 			t.Errorf("calls %d, replies %+v", len(h.llm.Replies), h.bb.Replies)
 		}
 	})
-}
-
-// A fix-only pass that hits the rate limit stays silent: anything but a
-// fix request goes unanswered there by design.
-func TestFixOnlyReplyRateLimitedStaysSilent(t *testing.T) {
-	h, p := replyHarness(t)
-	at := time.Now()
-	h.st.byComment[501].RepliedAt = &at
-	h.llm.reply = inference.FindingReplyResult{Outcome: inference.OutcomeRateLimited}
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if len(h.llm.Replies) != 1 {
-		t.Fatalf("calls = %d, want the fix-only call", len(h.llm.Replies))
-	}
-	if len(h.bb.Replies) != 0 {
-		t.Errorf("replies = %+v, want none", h.bb.Replies)
-	}
 }

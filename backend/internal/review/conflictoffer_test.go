@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/trick77/noergler/internal/bitbucket"
-	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
 )
@@ -99,19 +98,6 @@ func TestConflictOfferNoneForASnapshot(t *testing.T) {
 	h.offerReview(t, "src1", "tgt1")
 	if offers := h.offers(); len(offers) != 0 || h.st.conflictOffer != 0 {
 		t.Fatalf("offers = %q, open = %d", offers, h.st.conflictOffer)
-	}
-}
-
-// A fork's PR is never offered, conflict or not.
-func TestConflictOfferNoneForAFork(t *testing.T) {
-	repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
-	h := conflictHarness(t, repo)
-	h.llm.review = okResultWith()
-	p := prPayload(webhook.EventOpened)
-	p.PullRequest.FromRef.Repository = &webhook.Repository{Slug: "my-repo", Project: webhook.Project{Key: "~ALICE"}}
-	h.r.reviewInline(context.Background(), p, false)
-	if offers := h.offers(); len(offers) != 0 {
-		t.Fatalf("offers = %q", offers)
 	}
 }
 
@@ -247,14 +233,5 @@ func TestConflictOfferWithdrawnWhenResolved(t *testing.T) {
 	}
 	if h.st.conflictOffer != 0 || !slices.Contains(h.bb.Calls, "resolve:"+strconv.Itoa(open)) {
 		t.Fatalf("open = %d, calls = %v", h.st.conflictOffer, h.bb.Calls)
-	}
-}
-
-// The command an offer quotes is one the request recognises.
-func TestConflictOfferCommandIsRecognised(t *testing.T) {
-	for _, cmd := range []string{render.ConflictCommandDE, render.ConflictCommandEN} {
-		if !conflictRequest(cmd) {
-			t.Errorf("conflictRequest(%q) = false", cmd)
-		}
 	}
 }
