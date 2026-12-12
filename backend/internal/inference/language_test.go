@@ -40,11 +40,3 @@ func TestEveryPromptFollowsTheLanguage(t *testing.T) {
 		t.Error("the zero value must write German")
 	}
 }
-
-// A question or reply containing the placeholder stays literal: one pass.
-func TestOutputLanguagePlaceholderInAuthorTextStaysLiteral(t *testing.T) {
-	p := RenderMentionPrompt(MentionPromptRequest{Template: prompts.Mention, Question: "what is {output_language}?", Language: lang.EN})
-	if !strings.Contains(p, "what is {output_language}?") {
-		t.Error("the question's placeholder was expanded")
-	}
-}

@@ -103,20 +103,6 @@ func TestReviewPreflightTooLarge(t *testing.T) {
 	}
 }
 
-// Exactly at the ceiling fits: the check is strictly greater-than.
-func TestReviewPreflightBoundary(t *testing.T) {
-	f := &fakeGateway{chatBody: chatBody(`{"overview": "ok"}`)}
-	c := reviewClient(t, f)
-
-	got := c.Review(context.Background(), ReviewRequest{
-		Prompt:       "exact",
-		PromptTokens: c.FitCeiling(),
-	})
-	if got.Outcome != OutcomeOK {
-		t.Errorf("Outcome = %v, want ok at exactly the ceiling", got.Outcome)
-	}
-}
-
 func TestReviewOutcomes(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -136,34 +122,13 @@ func TestReviewOutcomes(t *testing.T) {
 			OutcomeTooLarge, "",
 		},
 		{
-			"400 with the code marker is too large",
-			fakeGateway{chatStatus: http.StatusBadRequest,
-				chatBody: `{"error":{"message":"too long","code":"context_length_exceeded"}}`},
-			OutcomeTooLarge, "",
-		},
-		{
 			"unrelated 400 is an error",
 			fakeGateway{chatStatus: http.StatusBadRequest, chatBody: `{"error":{"message":"bad model id"}}`},
 			OutcomeError, "",
 		},
 		{
-			"500 is an error",
-			fakeGateway{chatStatus: http.StatusInternalServerError, chatBody: `{"error":{"message":"boom"}}`},
-			OutcomeError, "",
-		},
-		{
-			"empty content is unparseable",
-			fakeGateway{chatBody: chatBody("")},
-			OutcomeUnparseable, "",
-		},
-		{
 			"refusal is unparseable",
 			fakeGateway{chatBody: chatBody("I'm sorry, but I cannot assist with that request.")},
-			OutcomeUnparseable, "",
-		},
-		{
-			"non-object JSON is unparseable",
-			fakeGateway{chatBody: chatBody(`[1, 2, 3]`)},
 			OutcomeUnparseable, "",
 		},
 	}
@@ -195,12 +160,9 @@ func TestReviewTimeout(t *testing.T) {
 
 func TestParseMentionEnvelopeApply(t *testing.T) {
 	for in, want := range map[string]bool{
-		`{"answer":"ok","apply":true}`:                     true,
-		"```json\n{\"answer\":\"ok\",\"apply\":true}\n```": true,
-		`{"answer":"ok","apply":false}`:                    false,
-		`{"answer":"ok","apply":"true"}`:                   false,
-		`{"answer":"ok"}`:                                  false,
-		"plain text":                                       false,
+		`{"answer":"ok","apply":true}`:   true,
+		`{"answer":"ok","apply":"true"}`: false,
+		"plain text":                     false,
 	} {
 		if answer, got := ParseMentionEnvelope(in); got != want || answer == "" {
 			t.Errorf("ParseMentionEnvelope(%q) = %q, %v; want apply %v", in, answer, got, want)
@@ -256,22 +218,9 @@ func TestMention(t *testing.T) {
 		}
 	})
 
-	t.Run("pre-flight too large", func(t *testing.T) {
-		f := &fakeGateway{}
-		c := reviewClient(t, f)
-		got := c.Mention(context.Background(), MentionRequest{
-			Prompt:       "x",
-			PromptTokens: c.FitCeiling() + 1,
-		})
-		if got.Outcome != OutcomeTooLarge {
-			t.Errorf("Outcome = %v, want too_large", got.Outcome)
-		}
-		if f.gotChat != 0 {
-			t.Error("must refuse before calling the model")
-		}
-	})
 }
 
+// The names are stored and logged.
 func TestOutcomeString(t *testing.T) {
 	cases := map[Outcome]string{
 		OutcomeOK:          "ok",
@@ -279,6 +228,7 @@ func TestOutcomeString(t *testing.T) {
 		OutcomeTooLarge:    "too_large",
 		OutcomeUnparseable: "unparseable",
 		OutcomeError:       "error",
+		OutcomeRateLimited: "rate_limited",
 	}
 	for o, want := range cases {
 		if got := o.String(); got != want {

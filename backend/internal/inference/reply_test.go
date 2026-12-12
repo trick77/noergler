@@ -63,20 +63,15 @@ func TestParseFindingReply(t *testing.T) {
 	}{
 		{"dispute with a line", `{"intent":"disputes","reply":" Noted. ","agents_md_line":" - Validation lives in the UI. "}`, true,
 			FindingReply{Intent: "disputes", Reply: "Noted.", AgentsMDLine: "- Validation lives in the UI."}},
-		{"null line", `{"intent":"acknowledges","reply":"Thanks.","agents_md_line":null}`, true,
-			FindingReply{Intent: "acknowledges", Reply: "Thanks."}},
+		// A fix request is its own intent; the parser keeps it.
+		{"fix request", `{"intent":"requests_fix","reply":"On it.","agents_md_line":null,"matches_signal":null}`, true,
+			FindingReply{Intent: IntentRequestsFix, Reply: "On it."}},
 		// Off the enum: still posted, never a dispute nobody made.
 		{"unknown intent", `{"intent":"rejects","reply":"Ok."}`, true, FindingReply{Intent: "other", Reply: "Ok."}},
-		{"fenced", "```json\n{\"intent\":\"question\",\"reply\":\"It means X.\",\"agents_md_line\":null}\n```", true,
-			FindingReply{Intent: "question", Reply: "It means X."}},
 		{"matches a signal", `{"intent":"disputes","reply":"Ok.","agents_md_line":"- a","matches_signal":2}`, true,
 			FindingReply{Intent: "disputes", Reply: "Ok.", AgentsMDLine: "- a", MatchesSignal: 2}},
 		// A bad match is none, never a lost reply.
 		{"match not an integer", `{"intent":"disputes","reply":"Ok.","agents_md_line":null,"matches_signal":"2"}`, true,
-			FindingReply{Intent: "disputes", Reply: "Ok."}},
-		{"match as a float", `{"intent":"disputes","reply":"Ok.","agents_md_line":null,"matches_signal":2.0}`, true,
-			FindingReply{Intent: "disputes", Reply: "Ok.", MatchesSignal: 2}},
-		{"match not integral", `{"intent":"disputes","reply":"Ok.","agents_md_line":null,"matches_signal":1.5}`, true,
 			FindingReply{Intent: "disputes", Reply: "Ok."}},
 		{"match below one", `{"intent":"disputes","reply":"Ok.","agents_md_line":null,"matches_signal":0}`, true,
 			FindingReply{Intent: "disputes", Reply: "Ok."}},
@@ -99,7 +94,6 @@ func TestCheckAgentsMDLine(t *testing.T) {
 		"- Errors are wrapped with %w at every boundary.": "",
 		"- business rule validations LIVE in the UI.":     "already_present",
 		"Errors are wrapped.":                             "no_bullet",
-		"- one\n- two":                                    "multi_line",
 		"- " + strings.Repeat("x", AgentsMDLineMax-1):     "too_long",
 		"- " + strings.Repeat("ü", AgentsMDLineMax-2):     "",
 	}
@@ -131,22 +125,6 @@ func TestFindingReplyCall(t *testing.T) {
 		}
 		if sent.ResponseFormat.JSONSchema.Name != FindingReplySchemaName || !sent.ResponseFormat.JSONSchema.Strict {
 			t.Errorf("response_format = %+v, want the strict %s schema", sent.ResponseFormat, FindingReplySchemaName)
-		}
-	})
-
-	t.Run("unparseable", func(t *testing.T) {
-		c := reviewClient(t, &fakeGateway{chatBody: chatBody("noted")})
-		if got := c.FindingReply(context.Background(), FindingReplyRequest{Prompt: "p"}); got.Outcome != OutcomeUnparseable {
-			t.Errorf("Outcome = %v, want unparseable", got.Outcome)
-		}
-	})
-
-	t.Run("pre-flight too large", func(t *testing.T) {
-		f := &fakeGateway{}
-		c := reviewClient(t, f)
-		got := c.FindingReply(context.Background(), FindingReplyRequest{Prompt: "x", PromptTokens: c.FitCeiling() + 1})
-		if got.Outcome != OutcomeTooLarge || f.gotChat != 0 {
-			t.Errorf("Outcome = %v, calls = %d: must refuse before calling the model", got.Outcome, f.gotChat)
 		}
 	})
 

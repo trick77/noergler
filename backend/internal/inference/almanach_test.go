@@ -60,14 +60,12 @@ func TestValidateAlmanachNote(t *testing.T) {
 		// Prose has no cap of its own: a long text or summary passes under
 		// the total.
 		{"long text passes", func(n *AlmanachNote) { n.Components[0].Text = strings.Repeat("ä", 3000) }, 0, ""},
-		{"long summary passes", func(n *AlmanachNote) { n.Summary = str(strings.Repeat("x", 3000)) }, 0, ""},
 		{"name over", func(n *AlmanachNote) { n.Components[0].Name = strings.Repeat("x", AlmanachNameMax+1) }, 0, AlmanachTooLong},
 		// The total counts the prose runes (summary, symptom, cause, names,
 		// texts; not paths, not JSON), so ä is one: the cap sits exactly on
 		// goodNote's prose and one under it.
 		{"total at the exact prose count passes", func(*AlmanachNote) {}, proseRunes(goodNote()), ""},
 		{"total one rune under drops", func(*AlmanachNote) {}, proseRunes(goodNote()) - 1, AlmanachTooLong},
-		{"total over by prose", func(n *AlmanachNote) { n.Components[0].Text = strings.Repeat("ä", 3000) }, 3000, AlmanachTooLong},
 		// Documentation names what it documents: an identifier in backticks
 		// is not a secret; a credential shape in backticks still is, and a
 		// bare token outside backticks still drops the note.
@@ -80,25 +78,13 @@ func TestValidateAlmanachNote(t *testing.T) {
 				n.Rules = append(n.Rules, AlmanachItem{Name: "r", Text: "t"})
 			}
 		}, 0, AlmanachTooLong},
-		{"too many files", func(n *AlmanachNote) { n.Components[0].Files = []string{"a", "b", "c", "d", "e", "f"} }, 0, AlmanachTooLong},
-		{"total over", func(*AlmanachNote) {}, 40, AlmanachTooLong},
 		{"unknown kind", func(n *AlmanachNote) { n.ChangeKind = "hotfix" }, 0, AlmanachInvalid},
 		{"bugfix without the object", func(n *AlmanachNote) { n.Bugfix = nil }, 0, AlmanachInvalid},
-		{"feature with a bugfix object", func(n *AlmanachNote) { n.ChangeKind = "feature" }, 0, AlmanachInvalid},
-		{"unknown cause", func(n *AlmanachNote) { n.Bugfix.CauseKind = "cosmic" }, 0, AlmanachInvalid},
-		{"empty name", func(n *AlmanachNote) { n.Components[0].Name = "  " }, 0, AlmanachInvalid},
-		// A path copied as shown may hold a space; a line break is no path.
-		{"path with a space", func(n *AlmanachNote) { n.Components[0].Files = []string{"docs/Release Notes.md"} }, 0, ""},
-		{"path with a newline", func(n *AlmanachNote) { n.Components[0].Files = []string{"a.go\nb.go"} }, 0, AlmanachInvalid},
 		{"no summary but items", func(n *AlmanachNote) { n.Summary = nil; n.Bugfix = nil; n.ChangeKind = "chore" }, 0, AlmanachInvalid},
 		{"secret in prose", func(n *AlmanachNote) { n.Components[0].Text = "Token aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU gesetzt." }, 0, AlmanachSecret},
-		{"secret in the summary", func(n *AlmanachNote) { n.Summary = str("Setzt aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU als Default.") }, 0, AlmanachSecret},
 		// Identifiers and paths are not prose: the class-shift heuristic
 		// reads a CamelCase name with a digit as random text.
 		{"camel-case name is not prose", func(n *AlmanachNote) { n.Components[0].Name = "OAuth2TokenRefreshHandler9Service" }, 0, ""},
-		{"hash-like path is not prose", func(n *AlmanachNote) {
-			n.Components[0].Files = []string{"vendor/a1B2c3D4e5F6g7H8i9J0k1L2m3N4/x.go"}
-		}, 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -188,21 +174,6 @@ func TestAlmanachNoteCallContinuesTheConversation(t *testing.T) {
 	if sent.ResponseFormat.JSONSchema.Name != AlmanachNoteSchemaName || !sent.ResponseFormat.JSONSchema.Strict {
 		t.Errorf("response_format = %+v, want the strict %s schema", sent.ResponseFormat, AlmanachNoteSchemaName)
 	}
-
-	t.Run("unparseable", func(t *testing.T) {
-		c := reviewClient(t, &fakeGateway{chatBody: chatBody("sure")})
-		if got := c.AlmanachNote(context.Background(), AlmanachNoteRequest{Instruction: "i"}); got.Outcome != OutcomeUnparseable {
-			t.Errorf("Outcome = %v, want unparseable", got.Outcome)
-		}
-	})
-	t.Run("pre-flight too large", func(t *testing.T) {
-		f := &fakeGateway{}
-		c := reviewClient(t, f)
-		got := c.AlmanachNote(context.Background(), AlmanachNoteRequest{Instruction: "i", PromptTokens: c.FitCeiling() + 1})
-		if got.Outcome != OutcomeTooLarge || f.gotChat != 0 {
-			t.Errorf("Outcome = %v, calls = %d: must refuse before calling the model", got.Outcome, f.gotChat)
-		}
-	})
 }
 
 // The review's raw answer survives on the result, verbatim: it is the

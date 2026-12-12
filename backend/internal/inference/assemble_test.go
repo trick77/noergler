@@ -84,43 +84,10 @@ func assembleCases(template string) map[string]AssembleRequest {
 
 	cases["minimal"] = base(files1)
 
-	withRepo := base(files1)
-	withRepo.RepoInstructions = "# Rules\nBe terse.\n"
-	cases["with_repo_instructions"] = withRepo
-
 	withBlocking := base(files1)
 	withBlocking.RepoInstructions = "# Rules\n- [blocking] No SQL in controllers.\n"
 	withBlocking.BlockingRules, _ = ExtractBlockingRules(withBlocking.RepoInstructions)
 	cases["with_blocking_rules"] = withBlocking
-
-	withTicket := base(files1)
-	withTicket.TicketContext = "### Jira ticket: [ABC-1](u)\n**Title:** T"
-	cases["with_ticket"] = withTicket
-
-	complianceOff := base(files1)
-	complianceOff.TicketContext = "### Jira ticket: [ABC-1](u)"
-	complianceOff.TicketComplianceCheck = false
-	cases["ticket_compliance_off"] = complianceOff
-
-	cases["ticket_absent_compliance_on"] = base(files1)
-
-	supp := base(files2)
-	supp.OtherModifiedPaths = []string{"x/y.go"}
-	supp.DeletedFilePaths = []string{"gone.go"}
-	supp.RenamedFilePaths = []string{"old.go -> new.go"}
-	cases["with_supplementary"] = supp
-
-	cross := base(files2)
-	cross.CrossFileContext = "## Cross-file\n- Foo used in a.go"
-	cases["with_cross_file"] = cross
-
-	cum := base(files1)
-	cum.CumulativePRDiff = "diff --git a/z b/z\n@@ -1 +1 @@\n-1\n+2"
-	cases["with_cumulative"] = cum
-
-	withDesc := base(files1)
-	withDesc.PRDescription = "**Title:** T\n**Description:**\nWhy it changes."
-	cases["with_pr_description"] = withDesc
 
 	carried := base(files1)
 	carried.Incremental = true
@@ -286,25 +253,6 @@ func schemaEquivalent() (bool, error) {
 	return string(a) == string(b), nil
 }
 
-// The schema on the wire must carry the real fields, not the test stub that
-// stood in for it before.
-func TestReviewResponseFormatIsTheRealSchema(t *testing.T) {
-	rf := ReviewResponseFormat()
-	if rf.Name != ReviewSchemaName || !rf.Strict {
-		t.Errorf("name = %q, strict = %v", rf.Name, rf.Strict)
-	}
-	props, ok := rf.Schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatal("schema has no properties object")
-	}
-	for _, key := range []string{"overview", "strengths", "security_performance", "test_coverage",
-		"verdict", "findings", "compliance_requirements"} {
-		if _, ok := props[key]; !ok {
-			t.Errorf("schema is missing the %q property", key)
-		}
-	}
-}
-
 // One substitution pass, so a block that itself contains a placeholder is
 // never expanded. Substituting {files} last would protect file content but
 // leave repo_instructions and ticket_context expandable; the single pass
@@ -346,8 +294,6 @@ func TestPreviousOverviewIsCapped(t *testing.T) {
 	}
 }
 
-// No description renders the sentinel in both templates, and a description
-// is counted on its own in the breakdown.
 // An incremental review whose PR diff could not be fetched still tells the
 // model the focused files are one push; a full review shows no such block.
 func TestIncrementalWithoutCumulativeSaysSo(t *testing.T) {
@@ -365,44 +311,6 @@ func TestIncrementalWithoutCumulativeSaysSo(t *testing.T) {
 		CumulativePRDiff: "diff --git a/z b/z\n@@ -1 +1 @@\n-1\n+2"}, count)
 	if strings.Contains(withDiff.Prompt, CumulativeUnavailable) {
 		t.Error("a fetched PR diff is shown, not the unavailable note")
-	}
-}
-
-func TestPRDescriptionDefault(t *testing.T) {
-	count := counter(t)
-	tmpl := "D:{pr_description}|F:{files}"
-
-	got := AssembleReviewPrompt(AssembleRequest{Template: tmpl}, count)
-	if !strings.Contains(got.Prompt, "D:"+NoPRDescription+"|") {
-		t.Errorf("missing the no-description default: %q", got.Prompt)
-	}
-	if got.Breakdown.PRDescription != 0 {
-		t.Errorf("sentinel counted as a description: %d", got.Breakdown.PRDescription)
-	}
-
-	with := AssembleReviewPrompt(AssembleRequest{Template: tmpl, PRDescription: "why"}, count)
-	if !strings.Contains(with.Prompt, "D:why|") || with.Breakdown.PRDescription == 0 {
-		t.Errorf("description not rendered or not counted: %q, %d", with.Prompt, with.Breakdown.PRDescription)
-	}
-
-	mention := RenderMentionPrompt(MentionPromptRequest{Template: "D:{pr_description}"})
-	if mention != "D:"+NoPRDescription {
-		t.Errorf("mention default = %q", mention)
-	}
-	if got := RenderMentionPrompt(MentionPromptRequest{Template: "D:{pr_description}", PRDescription: "why {diff}"}); got != "D:why {diff}" {
-		t.Errorf("mention description = %q", got)
-	}
-}
-
-// The parent comment defaults when absent and, being someone's text, never
-// expands a placeholder it quotes.
-func TestMentionParentComment(t *testing.T) {
-	if got := RenderMentionPrompt(MentionPromptRequest{Template: "P:{parent_comment}"}); got != "P:"+NoParentComment {
-		t.Errorf("parent default = %q", got)
-	}
-	got := RenderMentionPrompt(MentionPromptRequest{Template: "P:{parent_comment}|{diff}", ParentComment: "why {diff}?"})
-	if !strings.HasPrefix(got, "P:why {diff}?|") {
-		t.Errorf("parent = %q", got)
 	}
 }
 

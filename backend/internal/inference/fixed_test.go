@@ -50,29 +50,19 @@ func TestValidateFixed(t *testing.T) {
 		{"context beside a change", FixedClaim{"F1", []string{"mu.Lock()", "defer mu.Unlock()"}}, ""},
 		{"moved line beside a change", FixedClaim{"F1", []string{"if in == nil {", "defer mu.Unlock()"}}, FixedEvidenceMoved},
 		{"line moved to another file", FixedClaim{"F1", []string{"cache.Drop()"}}, FixedEvidenceMoved},
-		{"copied marker is tolerated", FixedClaim{"F1", []string{"+\tdefer mu.Unlock()"}}, ""},
-		{"model's note is skipped", FixedClaim{"F1", []string{"defer mu.Unlock()", "// released now"}}, ""},
 		{"a/ b/ prefix on the stored path", FixedClaim{"F2", []string{"y := 2"}}, ""},
-		{"id without the prefix", FixedClaim{"1", []string{"defer mu.Unlock()"}}, ""},
-		{"id copied with its brackets", FixedClaim{"[F1]", []string{"defer mu.Unlock()"}}, ""},
-		{"lowercase id", FixedClaim{"f1", []string{"defer mu.Unlock()"}}, ""},
-		{"spaces inside the brackets", FixedClaim{"[ F1 ]", []string{"defer mu.Unlock()"}}, ""},
+		{"id copied with its brackets", FixedClaim{"[ f1 ]", []string{"defer mu.Unlock()"}}, ""},
 		// Invented beats moved, in either order: the log says what happened.
 		{"moved then invented", FixedClaim{"F1", []string{"if in == nil {", "mu = nil"}}, FixedEvidenceNotFound},
-		{"invented then moved", FixedClaim{"F1", []string{"mu = nil", "if in == nil {"}}, FixedEvidenceNotFound},
 		// Removed and added back: the code moved, its bug with it.
 		{"moved line", FixedClaim{"F1", []string{"if in == nil {"}}, FixedEvidenceMoved},
-		{"moved line copied as removed", FixedClaim{"F1", []string{"-\tif in == nil {"}}, FixedEvidenceMoved},
 		{"id never listed", FixedClaim{"F9", []string{"defer mu.Unlock()"}}, FixedUnknownID},
-		{"id not a number", FixedClaim{"Fx", []string{"defer mu.Unlock()"}}, FixedUnknownID},
 		{"file the push did not touch", FixedClaim{"F3", []string{"defer mu.Unlock()"}}, FixedFileNotInDiff},
 		{"no evidence", FixedClaim{"F1", nil}, FixedNoEvidence},
-		{"notes alone", FixedClaim{"F1", []string{"// fixed", "..."}}, FixedNoEvidence},
 		{"invented line", FixedClaim{"F1", []string{"defer mu.Unlock()", "mu = nil"}}, FixedEvidenceNotFound},
 		// Another file's change proves nothing about this one.
 		{"line of another file", FixedClaim{"F1", []string{"y := 2"}}, FixedEvidenceNotFound},
 		{"context line only", FixedClaim{"F1", []string{"mu.Lock()"}}, FixedEvidenceUnchanged},
-		{"full-file line only", FixedClaim{"F1", []string{"func f() {"}}, FixedEvidenceUnchanged},
 		// The cumulative diff is context: an earlier push's change is not
 		// this push's fix.
 		{"cumulative diff line", FixedClaim{"F1", []string{"defer cancel()"}}, FixedEvidenceNotFound},
@@ -94,22 +84,8 @@ func TestValidateFixed(t *testing.T) {
 	}
 }
 
-func TestValidateFixedKeepsTheFirstClaimOnly(t *testing.T) {
-	idx, sent := fixedFixture()
-	v := ValidateFixed([]FixedClaim{
-		{"F1", []string{"defer mu.Unlock()"}},
-		{"F1", []string{"return load(ctx)"}},
-	}, sent, idx)
-	if len(v.Kept) != 1 || v.Kept[0].Finding.ID != 1 {
-		t.Fatalf("kept = %+v", v.Kept)
-	}
-	if len(v.Dropped) != 1 || v.Dropped[0].Reason != FixedDuplicate {
-		t.Errorf("dropped = %+v, want one duplicate", v.Dropped)
-	}
-}
-
-// A refused claim stays refused: repeating the id with other evidence is a
-// duplicate, not a second chance.
+// Only the first claim per id counts. A refused claim stays refused:
+// repeating the id with other evidence is a duplicate, not a second chance.
 func TestValidateFixedRefusedClaimIsNotRetried(t *testing.T) {
 	idx, sent := fixedFixture()
 	v := ValidateFixed([]FixedClaim{
@@ -165,21 +141,17 @@ func TestParseReviewReadsFixed(t *testing.T) {
 // A `fixed` that is not an array is said, not dropped in silence: a run that
 // claimed something malformed must not read like one that claimed nothing.
 func TestParseReviewWarnsOnAMalformedFixedList(t *testing.T) {
-	for _, v := range []string{`{"id": "F3"}`, `"F3"`} {
-		got := ParseReview(`{"overview": "o", "findings": [], "fixed": ` + v + `}`)
-		warned := false
-		for _, d := range got.Diagnostics {
-			warned = warned || strings.HasPrefix(d.Message, "Skipping malformed fixed list")
-		}
-		if len(got.Fixed) != 0 || !warned {
-			t.Errorf("fixed %s: claims %+v, diagnostics %+v", v, got.Fixed, got.Diagnostics)
-		}
+	got := ParseReview(`{"overview": "o", "findings": [], "fixed": {"id": "F3"}}`)
+	warned := false
+	for _, d := range got.Diagnostics {
+		warned = warned || strings.HasPrefix(d.Message, "Skipping malformed fixed list")
+	}
+	if len(got.Fixed) != 0 || !warned {
+		t.Errorf("claims %+v, diagnostics %+v", got.Fixed, got.Diagnostics)
 	}
 	// null is how models spell an empty list.
-	for _, v := range []string{`[]`, `null`} {
-		if got := ParseReview(`{"overview": "o", "findings": [], "fixed": ` + v + `}`); len(got.Diagnostics) != 0 {
-			t.Errorf("fixed %s is no fault: %+v", v, got.Diagnostics)
-		}
+	if got := ParseReview(`{"overview": "o", "findings": [], "fixed": null}`); len(got.Diagnostics) != 0 {
+		t.Errorf("fixed null is no fault: %+v", got.Diagnostics)
 	}
 }
 

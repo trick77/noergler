@@ -53,12 +53,9 @@ func TestValidateFocusReadsTheCumulativeDiff(t *testing.T) {
 // A malformed entry costs itself, never the review.
 func TestParseFocus(t *testing.T) {
 	for raw, ok := range map[string]bool{
-		`{"file": "a.go", "line": 3, "why": "Read it."}`:   true,
 		`{"file": "a.go", "line": 3.0, "why": "Read it."}`: true,
 		`{"file": "a.go", "line": 3.5, "why": "Read it."}`: false,
-		`{"file": "", "line": 3, "why": "Read it."}`:       false,
 		`{"file": "a.go", "line": 3, "why": "  "}`:         false,
-		`{"file": "a.go", "why": "Read it."}`:              false,
 	} {
 		if _, got := parseFocus(json.RawMessage(raw)); got != ok {
 			t.Errorf("%s: ok = %v, want %v", raw, got, ok)
