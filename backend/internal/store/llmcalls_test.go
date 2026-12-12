@@ -9,6 +9,7 @@ import (
 )
 
 func TestAttemptCallRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	call := LLMCall{
@@ -52,6 +53,7 @@ func TestAttemptCallRoundTrip(t *testing.T) {
 // UTF-8, a NUL) is cleaned up and stored; and a refused call write never
 // takes the attempt, or the billed cost on it, down with it.
 func TestCallWriteNeverCostsTheAttempt(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	upsert(t, s, key, "a")
@@ -97,6 +99,7 @@ func TestCallWriteNeverCostsTheAttempt(t *testing.T) {
 // beside its run) is never counted twice, and the page lists them newest
 // first.
 func TestCommentCallsCountTowardThePR(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "c1")

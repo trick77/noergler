@@ -27,6 +27,7 @@ func disputedFinding(t *testing.T, s *Store, k PRKey, comment int) int64 {
 // out; an old one drops out; a dormant signal is not offered; the newest
 // wording stands; another team's repo neither reads nor extends it.
 func TestDisputeSignals_WindowPerPRAndTeam(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	pr := func(n int) PRKey { k := key; k.PRID = n; return k }
@@ -94,6 +95,7 @@ func TestDisputeSignals_WindowPerPRAndTeam(t *testing.T) {
 // The limit holds, newest first. A purge takes the scope's signals and
 // occurrences with its PRs; another repo keeps its own.
 func TestDisputeSignals_LimitAndPurge(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	other := PRKey{Project: key.Project, Repo: "web", PRID: 1}

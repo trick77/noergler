@@ -9,6 +9,7 @@ import (
 // A fix request is one row whatever came of it; a finding is committed
 // once, and its commit rides every read of the finding.
 func TestFindingFixes_RecordedCommittedOnceAndCounted(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -94,6 +95,7 @@ func TestFindingFixes_RecordedCommittedOnceAndCounted(t *testing.T) {
 // author's comment and committed as often as conflicts come; a row has one
 // source.
 func TestAnswerAndConflictFixes_CountedGoneWithThePR(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -171,6 +173,7 @@ func TestAnswerAndConflictFixes_CountedGoneWithThePR(t *testing.T) {
 // Every act once, under its one kind: a run's findings and tasks apart, a
 // fix request whatever came of it, committed or not.
 func TestActivitySince_CountsEachActOnce(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")

@@ -24,6 +24,7 @@ func attempt(t *testing.T, s *Store, k PRKey, outcome, reason string, runID *int
 // still a failure. ON DELETE SET NULL, not CASCADE: deleting a PR's runs
 // must not erase the record that the attempt happened.
 func TestRecentAttempts(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if _, err := s.InsertAttempt(ctx, Attempt{Key: PRKey{Project: "PAY", Repo: "ledger", PRID: 1},
@@ -83,6 +84,7 @@ func TestRecentAttempts(t *testing.T) {
 // 100 is a ceiling, not a default a caller can raise: the rows are served
 // unauthenticated and the page shows a window, not an archive.
 func TestRecentAttemptsCapsTheLimitAtAHundred(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	upsert(t, s, key, "c1")
@@ -103,6 +105,7 @@ func TestRecentAttemptsCapsTheLimitAtAHundred(t *testing.T) {
 // that lumped every skip together would answer the question with the
 // question.
 func TestOutcomeBreakdownSplitsSkipsByReason(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	upsert(t, s, key, "c1")
 	attempt(t, s, key, "skipped", "head_unchanged", nil)
@@ -128,6 +131,7 @@ func TestOutcomeBreakdownSplitsSkipsByReason(t *testing.T) {
 // zero; every run unpriced is nil, not zero: "$0.000 spent" and "nothing was
 // priced" are different facts.
 func TestTotalsKeepsUnpricedRunsOutOfTheCost(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	since := time.Now().Add(-time.Hour)
@@ -156,6 +160,7 @@ func TestTotalsKeepsUnpricedRunsOutOfTheCost(t *testing.T) {
 // bill. It adds cost, never a run or an unpriced count. By team groups on
 // the authenticated slug, biggest spender first.
 func TestSpendIncludesBilledRunlessAttempts(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "c1")
@@ -203,6 +208,7 @@ func TestSpendIncludesBilledRunlessAttempts(t *testing.T) {
 // skip and a failed LLM call make a PR seen, never reviewed. A run with no
 // attempt row (the attempt write fails open) still counts as seen.
 func TestPRCountsCountsPRsNotRuns(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "c1")
@@ -227,6 +233,7 @@ func TestPRCountsCountsPRsNotRuns(t *testing.T) {
 // ran on) has a first activity: the call's. The Between reads stop at until:
 // a run after it belongs to the next window, never to both.
 func TestBetweenReadsStopAtUntil(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	if first, err := s.FirstActivity(ctx); err != nil || first != nil {
@@ -262,6 +269,7 @@ func TestBetweenReadsStopAtUntil(t *testing.T) {
 // nothing. A run from before the column (NULL) counts nothing, even as its
 // PR's first run, and a later full run on that PR is still a re-review.
 func TestLinesReviewedCountOncePerPR(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	reviewed := func(prID int64, to string, kind RunKind, incremental bool, added, removed int) int64 {
@@ -337,6 +345,7 @@ func TestLinesReviewedCountOncePerPR(t *testing.T) {
 // unpriced run; an unbilled one is not spend at all. Attempts bucket per
 // outcome.
 func TestDailySeriesCarryFindingsAndUnpriced(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	day := time.Now().UTC().Truncate(24 * time.Hour)
@@ -390,6 +399,7 @@ func TestDailySeriesCarryFindingsAndUnpriced(t *testing.T) {
 // was skipped has no PR row and still a last run; a PR never reviewed still
 // lists its team.
 func TestActivityByTeam(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	infraKey := PRKey{Project: "INFRA", Repo: "tf", PRID: 1}

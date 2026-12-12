@@ -28,6 +28,7 @@ func addAttempt(t *testing.T, s *Store, a Attempt) int64 {
 // The PR page and its run pages, reached by the PR row's token alone. A row
 // draws its token once: an update keeps it, rows never share one.
 func TestPRPageAndRuns(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")
@@ -144,6 +145,7 @@ func TestPRPageAndRuns(t *testing.T) {
 // count it. One by another team during it is (the repo moved), as the row,
 // its findings and its cost moved with it.
 func TestPRPageStartsWithTheRow(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	old := addAttempt(t, s, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "skipped", Reason: "draft"})
@@ -163,6 +165,7 @@ func TestPRPageStartsWithTheRow(t *testing.T) {
 // A long history keeps the newest, numbered as in the whole history, and
 // says it was cut.
 func TestPRPageHistoryCap(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")
@@ -188,6 +191,7 @@ func strp(s string) *string { return &s }
 // one reads none, a second write replaces the first, and a record in a shape
 // this binary cannot read leaves the detail empty instead of failing.
 func TestRunDetailRecordRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	token := prToken(t, s, upsert(t, s, key, "a"))

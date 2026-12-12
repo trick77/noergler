@@ -10,6 +10,7 @@ import (
 // A user's language is keyed by the lower-cased name: Bitbucket matches
 // authors case-insensitively, so "Alice" and "alice" are one person.
 func TestUserLanguage_RoundTrip(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 
