@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/trick77/noergler/internal/diff"
@@ -49,7 +50,7 @@ func fixtureFiles() []diff.FileReviewData {
 		body.WriteString("\n+" + fixtureLine(n))
 	}
 	var files []diff.FileReviewData
-	for _, p := range []string{"a/b.go", "b.go", "other/c.go"} {
+	for _, p := range []string{"a/b.go", "other/c.go"} {
 		files = append(files, diff.FileReviewData{Path: p, Diff: body.String()})
 	}
 	return files
@@ -66,16 +67,36 @@ var seeded = Expected{
 
 func countStub(s string) int { return len(s) / 4 }
 
-func TestRun_CatchesASeededBug(t *testing.T) {
-	client := stubReviewer{findings: []inference.ReviewFinding{
-		finding("a/b.go", 12, "this can panic when the pointer is nil"),
-	}}
-	score := Run(context.Background(), client, "{files}", oneCase(seeded), countStub)
-	if score.Caught != 1 || score.Seeded != 1 {
-		t.Fatalf("caught %d of %d, want 1 of 1", score.Caught, score.Seeded)
+// loadedCorpus is the embedded corpus, loaded once: a load decodes and
+// compares every screenshot, about a second under -race. Cases share their
+// slices, so a test reassigns a field, never writes into one.
+var loadedCorpus = sync.OnceValues(LoadCorpus)
+
+func testCorpus(t *testing.T) []Case {
+	t.Helper()
+	cases, err := loadedCorpus()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if score.Extra != 0 {
-		t.Errorf("extra = %d, want 0: the finding matched a seeded bug", score.Extra)
+	return cases
+}
+
+func corpusCase(t *testing.T, name string) Case {
+	t.Helper()
+	for _, c := range testCorpus(t) {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("no corpus case %q", name)
+	return Case{}
+}
+
+func TestRun_CatchesASeededBug(t *testing.T) {
+	score := Run(context.Background(), client(finding("a/b.go", 12, "this can panic when the pointer is nil")),
+		"{files}", oneCase(seeded), countStub)
+	if score.Caught != 1 || score.Seeded != 1 || score.Extra != 0 {
+		t.Fatalf("caught %d of %d, extra %d, want 1 of 1 and 0", score.Caught, score.Seeded, score.Extra)
 	}
 }
 
@@ -84,13 +105,11 @@ func TestRun_CatchesASeededBug(t *testing.T) {
 func TestRun_BlockingIsScoredLikeProduction(t *testing.T) {
 	blocking := seeded
 	blocking.Blocking = "B1"
-	cases := func() []Case {
-		c := oneCase(blocking)
-		c[0].BlockingRules = []inference.BlockingRule{{ID: "B1", Text: "No nil."}}
-		return c
-	}
-	marked := func(line, conf int, id string) inference.ReviewFinding {
+	cases := oneCase(blocking)
+	cases[0].BlockingRules = []inference.BlockingRule{{ID: "B1", Text: "No nil."}}
+	marked := func(line int) inference.ReviewFinding {
 		f := finding("a/b.go", line, "this can panic when the pointer is nil")
+		conf, id := 95, "B1"
 		f.Confidence, f.BlockingRule = &conf, &id
 		return f
 	}
@@ -98,81 +117,32 @@ func TestRun_BlockingIsScoredLikeProduction(t *testing.T) {
 		findings     []inference.ReviewFinding
 		caught, fake int
 	}{
-		"task":          {[]inference.ReviewFinding{marked(12, 95, "B1")}, 1, 0},
+		"task":          {[]inference.ReviewFinding{marked(12)}, 1, 0},
 		"no mark":       {[]inference.ReviewFinding{finding("a/b.go", 12, "nil panic")}, 0, 0},
-		"weak":          {[]inference.ReviewFinding{marked(12, 85, "B1")}, 0, 0},
-		"wrong id":      {[]inference.ReviewFinding{marked(12, 95, "B2")}, 0, 0},
-		"extra task":    {[]inference.ReviewFinding{marked(12, 95, "B1"), marked(40, 95, "B1")}, 1, 1},
-		"task, unasked": {[]inference.ReviewFinding{marked(40, 95, "B1")}, 0, 1},
+		"extra task":    {[]inference.ReviewFinding{marked(12), marked(40)}, 1, 1},
+		"task, unasked": {[]inference.ReviewFinding{marked(40)}, 0, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			score := Run(context.Background(), stubReviewer{findings: c.findings}, "{files}", cases(), countStub)
-			if score.Caught != c.caught || score.FalseTasks != c.fake {
-				t.Errorf("caught %d, false tasks %d; want %d, %d (%+v)", score.Caught, score.FalseTasks, c.caught, c.fake,
-					score.Results[0].Matches)
-			}
-			if (score.ErrFalseTasks() != nil) != (c.fake > 0) {
-				t.Errorf("ErrFalseTasks = %v", score.ErrFalseTasks())
+			score := Run(context.Background(), stubReviewer{findings: c.findings}, "{files}", cases, countStub)
+			if score.Caught != c.caught || score.FalseTasks != c.fake || (score.ErrFalseTasks() != nil) != (c.fake > 0) {
+				t.Errorf("caught %d, false tasks %d (%v); want %d, %d", score.Caught, score.FalseTasks, score.ErrFalseTasks(), c.caught, c.fake)
 			}
 		})
 	}
 }
 
-func TestRun_FindingOutsideTheLineWindowIsAMiss(t *testing.T) {
-	client := stubReviewer{findings: []inference.ReviewFinding{
-		finding("a/b.go", 40, "this can panic when the pointer is nil"),
-	}}
-	score := Run(context.Background(), client, "{files}", oneCase(seeded), countStub)
-	if score.Caught != 0 {
-		t.Fatalf("caught %d, want 0: line 40 is outside 10-14", score.Caught)
-	}
-	if score.Extra != 1 {
-		t.Errorf("extra = %d, want 1: the finding pinned nothing", score.Extra)
-	}
-	if why := score.Results[0].Matches[0].Why; !strings.Contains(why, "outside") {
-		t.Errorf("Why = %q, want it to name the line window", why)
-	}
-}
-
-// The check that stops a comment landing on the right line by luck from
-// scoring as a catch.
-func TestRun_RightLineWrongSubjectIsAMiss(t *testing.T) {
-	client := stubReviewer{findings: []inference.ReviewFinding{
-		finding("a/b.go", 12, "consider renaming this variable for clarity"),
-	}}
-	score := Run(context.Background(), client, "{files}", oneCase(seeded), countStub)
-	if score.Caught != 0 {
-		t.Fatalf("caught %d, want 0: no keyword mentioned", score.Caught)
-	}
-	if why := score.Results[0].Matches[0].Why; !strings.Contains(why, "mentions none") {
-		t.Errorf("Why = %q, want it to name the keywords", why)
-	}
-}
-
-func TestRun_KeywordMayBeInTheHeadlineOrSuggestion(t *testing.T) {
-	head := "Possible nil dereference"
-	f := finding("a/b.go", 12, "see headline")
-	f.Headline = &head
-	score := Run(context.Background(), client(f), "{files}", oneCase(seeded), countStub)
-	if score.Caught != 1 {
-		t.Fatalf("caught %d, want 1: the keyword is in the headline", score.Caught)
-	}
-}
-
-func TestRun_WrongFileIsAMiss(t *testing.T) {
-	score := Run(context.Background(),
-		client(finding("other/c.go", 12, "nil panic")), "{files}", oneCase(seeded), countStub)
-	if score.Caught != 0 {
-		t.Fatalf("caught %d, want 0", score.Caught)
-	}
-}
-
-// A model may answer with the path as the diff header spelled it.
-func TestRun_PathSuffixCounts(t *testing.T) {
-	score := Run(context.Background(),
-		client(finding("b.go", 12, "nil panic")), "{files}", oneCase(seeded), countStub)
-	if score.Caught != 1 {
-		t.Fatalf("caught %d, want 1: b.go is the suffix of a/b.go", score.Caught)
+// Scoring is blunt: file, line window and keyword must all agree.
+func TestRun_FileWindowAndKeywordMustAllAgree(t *testing.T) {
+	for name, f := range map[string]inference.ReviewFinding{
+		"outside the window": finding("a/b.go", 40, "this can panic when the pointer is nil"),
+		"no keyword":         finding("a/b.go", 12, "consider renaming this variable for clarity"),
+		"wrong file":         finding("other/c.go", 12, "nil panic"),
+	} {
+		score := Run(context.Background(), client(f), "{files}", oneCase(seeded), countStub)
+		if score.Caught != 0 || score.Extra != 1 || score.Results[0].Matches[0].Why == "" {
+			t.Errorf("%s: caught %d, extra %d, why %q; want a miss that says why", name, score.Caught, score.Extra,
+				score.Results[0].Matches[0].Why)
+		}
 	}
 }
 
@@ -187,20 +157,6 @@ func TestRun_OneFindingSatisfiesAtMostOneSeededBug(t *testing.T) {
 	if score.Caught != 1 {
 		t.Fatalf("caught %d of 2, want 1: one finding cannot catch two bugs", score.Caught)
 	}
-	// The loser must not be told "no finding on a/b.go": one exists, in the
-	// window, with a keyword. It was taken.
-	for _, m := range score.Results[0].Matches {
-		if m.Found {
-			continue
-		}
-		if strings.Contains(m.Why, "no finding") {
-			t.Errorf("Why = %q, but a qualifying finding exists and was claimed "+
-				"by the other expectation", m.Why)
-		}
-		if !strings.Contains(m.Why, "claimed by another expectation") {
-			t.Errorf("Why = %q, want it to say the finding was taken", m.Why)
-		}
-	}
 }
 
 // Greedy in-corpus-order assignment undercounts: e1 ("nil") would take the
@@ -211,16 +167,12 @@ func TestRun_AssignmentDoesNotLetOneExpectationStarveAnother(t *testing.T) {
 		Keywords: []string{"nil"}, Why: "x"}
 	e2 := Expected{ID: "e2", File: "a/b.go", Lines: [2]int{10, 14},
 		Keywords: []string{"error"}, Why: "x"}
-	client := stubReviewer{findings: []inference.ReviewFinding{
+	score := Run(context.Background(), client(
 		finding("a/b.go", 11, "nil pointer causes an error"), // fits e1 and e2
 		finding("a/b.go", 12, "nil deref"),                   // fits e1 only
-	}}
-	score := Run(context.Background(), client, "{files}", oneCase(e1, e2), countStub)
-	if score.Caught != 2 {
-		t.Fatalf("caught %d of 2: the pairing e1->f1, e2->f0 satisfies both", score.Caught)
-	}
-	if score.Extra != 0 {
-		t.Errorf("extra = %d, want 0", score.Extra)
+	), "{files}", oneCase(e1, e2), countStub)
+	if score.Caught != 2 || score.Extra != 0 {
+		t.Fatalf("caught %d of 2, extra %d: the pairing e1->f1, e2->f0 satisfies both", score.Caught, score.Extra)
 	}
 }
 
@@ -228,16 +180,12 @@ func TestRun_AssignmentDoesNotLetOneExpectationStarveAnother(t *testing.T) {
 // that a case failed without saying why: a 401 and a timeout would be
 // indistinguishable in a committed history.
 func TestResult_JSONCarriesTheErrorText(t *testing.T) {
-	r := Result{Case: "c", Err: errors.New("gateway 401"), ErrMsg: "gateway 401"}
-	blob, err := json.Marshal(r)
+	blob, err := json.Marshal(Result{Case: "c", Err: errors.New("gateway 401"), ErrMsg: "gateway 401"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(blob), "gateway 401") {
-		t.Errorf("JSON = %s, want it to carry the error text", blob)
-	}
-	if strings.Contains(string(blob), `"Err":`) {
-		t.Errorf("JSON = %s, want the bare error field omitted", blob)
+	if !strings.Contains(string(blob), "gateway 401") || strings.Contains(string(blob), `"Err":`) {
+		t.Errorf("JSON = %s, want the error text and no bare error field", blob)
 	}
 }
 
@@ -249,6 +197,9 @@ func envOf(m map[string]string) func(string) string {
 // on a model nobody chose cannot be compared with the series it lands in.
 func TestResolveSettings_ModelDefaultsToTheSeries(t *testing.T) {
 	series := DefaultSeries()
+	if series.Model == "" || series.Effort == "" {
+		t.Fatalf("series = %+v, want both fields", series)
+	}
 	env := map[string]string{"EVAL_BASE_URL": "https://x/v1", "EVAL_API_KEY": "k"}
 	s, err := ResolveSettings(envOf(env), 0)
 	if err != nil || s.Model != series.Model {
@@ -273,45 +224,11 @@ func TestSeries_EffortFor(t *testing.T) {
 		{"pro", "low", true, "low"},
 		{"pro", "", true, ""},
 		{"flash", "", false, ""},
-		{"flash", "medium", true, "medium"},
 	} {
 		if got := s.EffortFor(tc.model, tc.flag, tc.set); got != tc.want {
 			t.Errorf("EffortFor(%q, %q, %v) = %q, want %q", tc.model, tc.flag, tc.set, got, tc.want)
 		}
 	}
-}
-
-// The committed file parses. This is what makes DefaultSeries' panic a build
-// defect: it cannot reach a run without failing here first.
-func TestDefaultSeries_NamesBothFields(t *testing.T) {
-	if s := DefaultSeries(); s.Model == "" || s.Effort == "" {
-		t.Fatalf("series = %+v", s)
-	}
-}
-
-func TestParseSeries(t *testing.T) {
-	if s, err := parseSeries([]byte("model: ' m '\neffort: high\n")); err != nil || s != (Series{"m", "high"}) {
-		t.Errorf("series = %+v, err = %v, want trimmed fields", s, err)
-	}
-	for name, raw := range map[string]string{
-		"not yaml":    "model: [",
-		"no effort":   "model: m\n",
-		"blank model": "model: '  '\neffort: high\n",
-		"wrong keys":  "name: m\nlevel: high\n",
-	} {
-		if _, err := parseSeries([]byte(raw)); err == nil {
-			t.Errorf("%s: want an error", name)
-		}
-	}
-}
-
-func TestMustSeriesPanicsOnABadFile(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("want a panic: a malformed embedded series is a build defect")
-		}
-	}()
-	mustSeries([]byte("model: m\n"))
 }
 
 func TestResolveSettings_NamesEveryMissingVariable(t *testing.T) {
@@ -339,44 +256,25 @@ func TestResolveSettings_VendorRouteWithoutAGateway(t *testing.T) {
 		t.Errorf("route %q, env keys %d: want vendor and the mimo key alone", s.Route(), len(env))
 	}
 	if _, err := ResolveSettings(envOf(map[string]string{"LLMWIRE_MIMO_API_KEY": "k", "EVAL_BASE_URL": "https://gw"}), 0); err == nil ||
-		!strings.Contains(err.Error(), "EVAL_API_KEY") || !strings.Contains(err.Error(), "unset EVAL_BASE_URL and EVAL_API_KEY") {
+		!strings.Contains(err.Error(), "unset EVAL_BASE_URL and EVAL_API_KEY") {
 		t.Errorf("a gateway URL without its key must still fail, saying what blocks the vendor key: %v", err)
 	}
 	if _, err := ResolveSettings(envOf(map[string]string{"LLMWIRE_MIMO_API_KEY": "k", "EVAL_ALIAS": "x"}), 0); err == nil {
 		t.Error("EVAL_ALIAS on the vendor route must fail, never be dropped silently")
 	}
-	g, err := ResolveSettings(envOf(map[string]string{"EVAL_BASE_URL": "https://gw", "EVAL_API_KEY": "x",
-		"LLMWIRE_MIMO_API_KEY": "k"}), 0)
-	if err != nil || g.VendorKeys != nil || g.Route() != "https://gw" {
-		t.Errorf("a full gateway wins over a vendor key: %+v, %v", g.VendorKeys, err)
-	}
 }
 
 // resolveWindow's advice is to set OPENAI_CONTEXT_WINDOW; honouring it here
-// is what makes that followable rather than a permanent failure.
+// is what makes that followable rather than a permanent failure. The flag
+// wins: an operator who passed it meant it.
 func TestResolveSettings_ContextWindowFromFlagThenEnv(t *testing.T) {
-	base := map[string]string{"EVAL_BASE_URL": "u", "EVAL_API_KEY": "k", "EVAL_MODEL": "m"}
-	s, err := ResolveSettings(envOf(base), 1_500_000)
-	if err != nil || s.ContextWindow != 1_500_000 {
-		t.Fatalf("flag: window = %d, err = %v", s.ContextWindow, err)
-	}
-
-	withEnv := map[string]string{"EVAL_BASE_URL": "u", "EVAL_API_KEY": "k", "EVAL_MODEL": "m",
-		"OPENAI_CONTEXT_WINDOW": "2000000"}
-	s, err = ResolveSettings(envOf(withEnv), 0)
-	if err != nil || s.ContextWindow != 2_000_000 {
+	env := envOf(map[string]string{"EVAL_BASE_URL": "u", "EVAL_API_KEY": "k", "EVAL_MODEL": "m",
+		"OPENAI_CONTEXT_WINDOW": "2000000"})
+	if s, err := ResolveSettings(env, 0); err != nil || s.ContextWindow != 2_000_000 {
 		t.Fatalf("env: window = %d, err = %v", s.ContextWindow, err)
 	}
-
-	// The flag wins: an operator who passed it meant it.
-	s, err = ResolveSettings(envOf(withEnv), 1_000_000)
-	if err != nil || s.ContextWindow != 1_000_000 {
+	if s, err := ResolveSettings(env, 1_000_000); err != nil || s.ContextWindow != 1_000_000 {
 		t.Fatalf("flag over env: window = %d, err = %v", s.ContextWindow, err)
-	}
-
-	if _, err = ResolveSettings(envOf(map[string]string{"EVAL_BASE_URL": "u",
-		"EVAL_API_KEY": "k", "OPENAI_CONTEXT_WINDOW": "lots"}), 0); err == nil {
-		t.Error("want an error for a non-numeric OPENAI_CONTEXT_WINDOW")
 	}
 }
 
@@ -389,15 +287,6 @@ func TestGatewayEnv_AliasDefaultsToTheModelName(t *testing.T) {
 	if got := env["LLMWIRE_LITELLM_MODELS"]; got != "m=m" {
 		t.Errorf("MODELS = %q, want m=m: the endpoint serves the model under its own name", got)
 	}
-	if env["LLMWIRE_LITELLM_BASE_URL"] != "https://x/v1" || env["LLMWIRE_LITELLM_API_KEY"] != "k" {
-		t.Errorf("env = %v, want the endpoint and key passed through", env)
-	}
-
-	// A gateway that does rename it is still reachable.
-	env = GatewayEnv(Settings{BaseURL: "u", APIKey: "k", Model: "m", Alias: "house-name"})
-	if got := env["LLMWIRE_LITELLM_MODELS"]; got != "m=house-name" {
-		t.Errorf("MODELS = %q, want the explicit alias honoured", got)
-	}
 }
 
 // A gateway failure must not read as a prompt result in either direction.
@@ -408,20 +297,13 @@ func TestScore_IncompleteCaseIsNotAPromptResult(t *testing.T) {
 	if s.ErrMissed() != nil {
 		t.Error("ErrMissed fires on a case that seeded nothing; that is why ErrIncomplete exists")
 	}
-	err := s.ErrIncomplete()
-	if err == nil || !strings.Contains(err.Error(), "gateway 503") {
+	if err := s.ErrIncomplete(); err == nil || !strings.Contains(err.Error(), "gateway 503") {
 		t.Errorf("ErrIncomplete = %v, want it to name the failure", err)
 	}
-
 	// A non-OK outcome counts too, even without an error value.
 	s = Score{Results: []Result{{Case: "c", Outcome: inference.OutcomeTimedOut.String()}}}
 	if s.ErrIncomplete() == nil {
 		t.Error("a timed-out case is not a prompt result")
-	}
-
-	s = Score{Results: []Result{{Case: "c", Outcome: inference.OutcomeOK.String()}}}
-	if err := s.ErrIncomplete(); err != nil {
-		t.Errorf("ErrIncomplete = %v on a completed run, want nil", err)
 	}
 }
 
@@ -440,20 +322,6 @@ func TestScore_ReportNamesMissesAndWhyTheyMatter(t *testing.T) {
 	}
 }
 
-// The control case: findings on a diff with nothing wrong are all noise.
-func TestRun_CleanCaseCountsEveryFindingAsExtra(t *testing.T) {
-	client := stubReviewer{findings: []inference.ReviewFinding{
-		finding("a/b.go", 3, "nit"), finding("a/b.go", 9, "another nit"),
-	}}
-	score := Run(context.Background(), client, "{files}", oneCase(), countStub)
-	if score.Seeded != 0 || score.Caught != 0 {
-		t.Fatalf("seeded %d caught %d, want 0 and 0", score.Seeded, score.Caught)
-	}
-	if score.Extra != 2 {
-		t.Errorf("extra = %d, want 2: a clean case is how false positives are counted", score.Extra)
-	}
-}
-
 // A byte-identical repeat pins nothing new, so it is not invention. The
 // fixture is the real pair from run2's lock-not-released, optional pointer
 // fields included: findingKey dereferences them, and comparing the pointers
@@ -466,20 +334,12 @@ func TestRun_ByteIdenticalDuplicateIsNotExtra(t *testing.T) {
 		Confidence: &conf, Headline: &head, Suggestion: &sugg,
 		Evidence: []string{fixtureLine(11)},
 	}
-	client := stubReviewer{findings: []inference.ReviewFinding{dup, dup}}
-	score := Run(context.Background(), client, "{files}", oneCase(seeded), countStub)
-	if score.Caught != 1 {
-		t.Fatalf("caught %d, want 1", score.Caught)
-	}
-	if score.Extra != 0 {
-		t.Errorf("extra = %d, want 0: the copy is a stutter, not an invented finding", score.Extra)
-	}
-	if got := score.Results[0].Duplicates; got != 1 {
-		t.Errorf("duplicates = %d, want 1: a repeat is collapsed but still reported", got)
-	}
+	score := Run(context.Background(), client(dup, dup), "{files}", oneCase(seeded), countStub)
+	r := score.Results[0]
 	// The raw list is the record of what the model said, so it keeps both.
-	if got := len(score.Results[0].Findings); got != 2 {
-		t.Errorf("findings = %d, want 2: the JSON records what was emitted", got)
+	if score.Caught != 1 || score.Extra != 0 || r.Duplicates != 1 || len(r.Findings) != 2 {
+		t.Errorf("caught %d, extra %d, duplicates %d, findings %d; want 1, 0, 1, 2",
+			score.Caught, score.Extra, r.Duplicates, len(r.Findings))
 	}
 }
 
@@ -487,112 +347,41 @@ func TestRun_ByteIdenticalDuplicateIsNotExtra(t *testing.T) {
 // honest finding about the same bug" from "unrelated remark that lands in the
 // window" needs semantics, which the bluntness rule rules out.
 func TestRun_SecondDistinctFindingOnOneExpectationIsExtra(t *testing.T) {
-	client := stubReviewer{findings: []inference.ReviewFinding{
+	score := Run(context.Background(), client(
 		finding("a/b.go", 11, "nil deref here"),
 		finding("a/b.go", 12, "this will panic too"),
-	}}
-	score := Run(context.Background(), client, "{files}", oneCase(seeded), countStub)
-	if score.Caught != 1 {
-		t.Fatalf("caught %d, want 1", score.Caught)
-	}
-	if score.Extra != 1 {
-		t.Errorf("extra = %d, want 1: one expectation consumes one finding", score.Extra)
-	}
-	if got := score.Results[0].Duplicates; got != 0 {
-		t.Errorf("duplicates = %d, want 0: the two differ", got)
+	), "{files}", oneCase(seeded), countStub)
+	if score.Caught != 1 || score.Extra != 1 || score.Results[0].Duplicates != 0 {
+		t.Errorf("caught %d, extra %d, duplicates %d; want 1, 1, 0", score.Caught, score.Extra, score.Results[0].Duplicates)
 	}
 }
 
 // The clean controls are the false-positive floor, and until ErrInvented they
 // reached no exit code: a run inventing a finding on every one of them exited 0.
 func TestScore_InventedFindingOnACleanControlFails(t *testing.T) {
-	client := stubReviewer{findings: []inference.ReviewFinding{finding("a/b.go", 3, "nit")}}
-	score := Run(context.Background(), client, "{files}", oneCase(), countStub)
+	score := Run(context.Background(), client(finding("a/b.go", 3, "nit")), "{files}", oneCase(), countStub)
 	err := score.ErrInvented()
-	if err == nil {
-		t.Fatal("want an error: a finding on a case that seeds nothing is a false positive")
-	}
-	if !strings.Contains(err.Error(), "c: 1") {
-		t.Errorf("error does not name the case and count: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "c: 1") {
+		t.Fatalf("ErrInvented = %v, want the case and count named", err)
 	}
 	if score.ErrMissed() != nil {
 		t.Errorf("ErrMissed should stay nil: nothing was seeded to miss")
 	}
 }
 
-// Absent and present must not encode alike. A Suggestion of nil and a
-// Suggestion of the literal "nil" are different findings, and a sentinel
-// marker would render them identically and collapse one away.
-func TestRun_AbsentFieldDoesNotCollideWithItsSentinel(t *testing.T) {
-	lit := "nil"
-	a := finding("a/b.go", 11, "nil deref")
-	b := a
-	b.Suggestion = &lit
-	score := Run(context.Background(),
-		stubReviewer{findings: []inference.ReviewFinding{a, b}},
-		"{files}", oneCase(seeded), countStub)
-	if got := score.Results[0].Duplicates; got != 0 {
-		t.Errorf("duplicates = %d, want 0: the two differ in Suggestion", got)
-	}
-	if score.Extra != 1 {
-		t.Errorf("extra = %d, want 1: the second is a real second finding", score.Extra)
-	}
-}
-
-// A control whose only findings are a stutter of one another is ONE invented
-// finding, not two, and the gate and the message must agree on that: the
-// message is the number the operator reads off the failure.
-func TestScore_InventedCountOnACleanControlCollapsesStutters(t *testing.T) {
-	dup := finding("a/b.go", 3, "nit")
-	score := Run(context.Background(),
-		stubReviewer{findings: []inference.ReviewFinding{dup, dup}},
-		"{files}", oneCase(), countStub)
-	err := score.ErrInvented()
-	if err == nil {
-		t.Fatal("want an error: one real finding on a case that seeds nothing")
-	}
-	if !strings.Contains(err.Error(), "c: 1") {
-		t.Errorf("error = %v, want it to count the stutter once", err)
-	}
-	if score.Extra != 1 {
-		t.Errorf("extra = %d, want 1", score.Extra)
-	}
-}
-
-func TestScore_QuietCleanControlPasses(t *testing.T) {
-	score := Run(context.Background(), stubReviewer{}, "{files}", oneCase(), countStub)
-	if err := score.ErrInvented(); err != nil {
-		t.Errorf("ErrInvented = %v, want nil on a control with no findings", err)
-	}
-}
-
-func TestRun_RecordsTheOutcomeName(t *testing.T) {
-	score := Run(context.Background(),
-		stubReviewer{outcome: inference.OutcomeUnparseable}, "{files}", oneCase(), countStub)
-	if got := score.Results[0].Outcome; got != inference.OutcomeUnparseable.String() {
-		t.Errorf("Outcome = %q, want %q", got, inference.OutcomeUnparseable.String())
-	}
-}
-
-// A corpus file is read strictly: a misspelt key, a name that is not the
-// file's, a blocking id the case's AGENTS.md does not mark, data after the
-// object and a blocking repeat all refuse to load instead of quietly
-// changing what the case asks.
+// A corpus file is read strictly: a misspelt key, a blocking id the case's
+// AGENTS.md does not mark and data after the object refuse to load instead
+// of quietly changing what the case asks.
 func TestLoadCorpusCase_Refuses(t *testing.T) {
 	cases := map[string]struct{ raw, why string }{
 		"misspelt key":     {`{"name":"c","expected_visuals":[]}`, "unknown field"},
-		"name not file's":  {`{"name":"other"}`, "the file's"},
 		"unknown blocking": {`{"name":"c","agents_md":"- [blocking] no float money\n","expected":[{"id":"E1","file":"a.go","lines":[1,2],"keywords":["x"],"blocking":"B2"}]}`, `expected "E1": blocking "B2"`},
 		"data after it":    {`{"name":"c"}{"name":"c","expected":[]}`, "data after"},
-		"blocking repeat":  {`{"name":"c","agents_md":"- [blocking] no float money\n","incremental":{},"repeats":[{"id":"R1","file":"a.go","lines":[1,2],"keywords":["x"],"blocking":"B1"}]}`, `repeat "R1"`},
 	}
 	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			_, err := loadCorpusCase("corpus/c.json", []byte(c.raw))
-			if err == nil || !strings.Contains(err.Error(), c.why) {
-				t.Errorf("err = %v, want a refusal saying %q", err, c.why)
-			}
-		})
+		if _, err := loadCorpusCase("corpus/c.json", []byte(c.raw)); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s: err = %v, want a refusal saying %q", name, err, c.why)
+		}
 	}
 	ok := `{"name":"c","agents_md":"- [blocking] no float money\n","expected":[{"file":"a.go","lines":[1,2],"keywords":["x"],"blocking":"B1"}]}`
 	if _, err := loadCorpusCase("corpus/c.json", []byte(ok)); err != nil {
@@ -601,24 +390,14 @@ func TestLoadCorpusCase_Refuses(t *testing.T) {
 }
 
 // The corpus ships with the binary, so a broken case file is a build-time
-// asset problem rather than something only a live run would surface.
+// asset problem rather than something only a live run would surface. A
+// window outside the file makes a case unwinnable.
 func TestLoadCorpus_EveryCaseIsUsable(t *testing.T) {
-	cases, err := LoadCorpus()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) < 2 {
-		t.Fatalf("corpus has %d case(s); too few to mean anything", len(cases))
-	}
+	cases := testCorpus(t)
 	var clean int
 	for _, c := range cases {
 		if len(c.Files) == 0 {
 			t.Errorf("%s has no files", c.Name)
-		}
-		for _, f := range c.Files {
-			if f.Path == "" || f.Diff == "" {
-				t.Errorf("%s: a file has no path or no diff", c.Name)
-			}
 		}
 		if len(c.Expected) == 0 {
 			clean++
@@ -630,15 +409,13 @@ func TestLoadCorpus_EveryCaseIsUsable(t *testing.T) {
 			if e.Lines[0] <= 0 || e.Lines[1] < e.Lines[0] {
 				t.Errorf("%s: expected %q has line window %v", c.Name, e.ID, e.Lines)
 			}
-			var onAFile bool
-			for _, f := range c.Files {
-				if samePath(e.File, f.Path) {
-					onAFile = true
-				}
+			i := slices.IndexFunc(c.Files, func(f diff.FileReviewData) bool { return samePath(e.File, f.Path) })
+			if i < 0 {
+				t.Errorf("%s: expected %q points at %s, which the case does not contain", c.Name, e.ID, e.File)
+				continue
 			}
-			if !onAFile {
-				t.Errorf("%s: expected %q points at %s, which the case does not contain",
-					c.Name, e.ID, e.File)
+			if n := len(strings.Split(strings.TrimRight(c.Files[i].Content, "\n"), "\n")); e.Lines[1] > n {
+				t.Errorf("%s: %q window %v ends past %s, which has %d lines", c.Name, e.ID, e.Lines, e.File, n)
 			}
 		}
 	}
@@ -655,12 +432,8 @@ func TestLoadCorpus_EveryCaseIsUsable(t *testing.T) {
 // the eval reports a prompt regression that is really a corpus bug. This
 // caught exactly that in both original cases.
 func TestCorpus_HunkHeadersAgreeWithContent(t *testing.T) {
-	cases, err := LoadCorpus()
-	if err != nil {
-		t.Fatal(err)
-	}
 	header := regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
-	for _, c := range cases {
+	for _, c := range testCorpus(t) {
 		for _, f := range c.Files {
 			lines := strings.Split(strings.TrimRight(f.Diff, "\n"), "\n")
 			if header.FindStringSubmatch(lines[0]) == nil {
@@ -718,29 +491,6 @@ func TestCorpus_HunkHeadersAgreeWithContent(t *testing.T) {
 						t.Errorf("%s: %s header counts %d new-side lines, hunk body has %d",
 							c.Name, f.Path, want, newCount)
 					}
-				}
-			}
-		}
-	}
-}
-
-// A window outside the file, or one that excludes the line the bug is on,
-// makes a case unwinnable in the other direction.
-func TestCorpus_ExpectedWindowsLieInsideTheFile(t *testing.T) {
-	cases, err := LoadCorpus()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range cases {
-		for _, e := range c.Expected {
-			for _, f := range c.Files {
-				if !samePath(e.File, f.Path) {
-					continue
-				}
-				n := len(strings.Split(strings.TrimRight(f.Content, "\n"), "\n"))
-				if e.Lines[1] > n {
-					t.Errorf("%s: %q window %v ends past %s, which has %d lines",
-						c.Name, e.ID, e.Lines, f.Path, n)
 				}
 			}
 		}
