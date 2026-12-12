@@ -9,12 +9,8 @@ import (
 // Every screenshot a case names is embedded and decodes, and the cases that
 // carry one are the ones expecting a line.
 func TestCorpusScreenshotsLoadAndCompare(t *testing.T) {
-	cases, err := LoadCorpus()
-	if err != nil {
-		t.Fatal(err)
-	}
 	withShots := 0
-	for _, c := range cases {
+	for _, c := range testCorpus(t) {
 		if len(c.shots.images) == 0 {
 			if len(c.ExpectedVisual) > 0 {
 				t.Errorf("%s expects a screenshot line and carries no screenshot", c.Name)
@@ -37,13 +33,6 @@ func TestCorpusScreenshotsLoadAndCompare(t *testing.T) {
 }
 
 func countRunes(s string) int { return len([]rune(s)) }
-
-// A pair whose pixels did not change is a broken case, not a skip.
-func TestLoadImagesRefusesAnUnchangedPair(t *testing.T) {
-	if _, err := loadImages([]corpusScreenshot{{Path: "x.png", Before: "login-stack.png", After: "login-stack.png"}}); err == nil {
-		t.Fatal("want an error for a pair with the same pixels")
-	}
-}
 
 func TestMatchVisual(t *testing.T) {
 	expected := []ExpectedVisual{

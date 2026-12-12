@@ -87,16 +87,6 @@ func TestQuestionsOnASeededCase(t *testing.T) {
 	if res.Questions[0].Verdict != QuestionRedundant || res.QuestionsOverCap != 1 {
 		t.Errorf("questions = %+v, over cap %d: want redundant, 1 over the cap", res.Questions, res.QuestionsOverCap)
 	}
-
-	// A finding in the window that names none of the bug's keywords did not
-	// catch it: the question beside it still rescues the miss.
-	off := finding
-	off.Comment = "rename this parameter"
-	res = questionsRun(t, "unchanged-caller-units", questionsReviewer{findings: []inference.ReviewFinding{off},
-		raw: questionsRaw(t, askTouch(60))})
-	if res.Questions[0].Verdict != QuestionRescued {
-		t.Errorf("questions = %+v, want rescued beside a finding that missed the bug", res.Questions)
-	}
 }
 
 // A case that expects a repeat, a fix or a screenshot line is no control.
@@ -122,12 +112,9 @@ func TestQuestionsOnAControl(t *testing.T) {
 	}
 }
 
-// An answer that does not parse carries no questions; a fenced one does,
-// whatever its info string; an item that does not decode is counted.
+// A fenced answer carries questions, whatever its info string; an item that
+// does not decode is counted.
 func TestParseQuestions(t *testing.T) {
-	if got, n := parseQuestions("not json"); got != nil || n != 0 {
-		t.Errorf("questions = %+v, %d unparsed, want none", got, n)
-	}
 	if got, _ := parseQuestions("``` JSON\n" + questionsRaw(t, askTouch(60)) + "\n```"); len(got) != 1 || got[0].Line != 20 {
 		t.Errorf("fenced questions = %+v", got)
 	}

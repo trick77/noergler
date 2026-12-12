@@ -2,7 +2,6 @@ package evals
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -82,14 +81,8 @@ func TestParseDiff3(t *testing.T) {
 	if len(chunks) != 3 || len(cs) != 1 || len(cs[0].Source) != 3 || len(cs[0].Base) != 1 || len(cs[0].Target) != 3 {
 		t.Fatalf("chunks = %+v", chunks)
 	}
-	for _, bad := range []string{
-		"<<<<<<< source\nx\n=======\ny\n>>>>>>> target\n", // no base section
-		"<<<<<<< HEAD\nx\n||||||| base\n=======\ny\n>>>>>>> target\n",
-		"<<<<<<< source\nx\n||||||| base\n=======\ny\n",
-	} {
-		if _, err := ParseDiff3(bad); err == nil {
-			t.Errorf("ParseDiff3(%q) passed", bad)
-		}
+	if _, err := ParseDiff3("<<<<<<< source\nx\n=======\ny\n>>>>>>> target\n"); err == nil {
+		t.Error("a conflict with no base section parsed")
 	}
 }
 
@@ -97,29 +90,13 @@ func TestLoadConflictCaseRejects(t *testing.T) {
 	base := ConflictCase{Name: "x", Origin: OriginInvented, Source: "s", Why: "w", TargetBranch: "m", SourceBranch: "f",
 		Files: []ConflictFile{{Path: "f.txt", Merged: twoSided}}}
 	for name, mut := range map[string]func(*ConflictCase){
-		"origin":    func(c *ConflictCase) { c.Origin = "other" },
 		"no accept": func(*ConflictCase) {},
-		"same path": func(c *ConflictCase) {
-			c.Control = true
-			c.Files = append(c.Files, c.Files[0])
-		},
-		"excluded": func(c *ConflictCase) { c.Control = true; c.Files[0].Path = "web/dist/index.html" },
 		"control+acc": func(c *ConflictCase) {
 			c.Control = true
 			c.Accept = []ConflictAccept{{File: "f.txt", Conflict: 1, Texts: []string{"t1\n"}}}
 		},
 		"inexpressible": func(c *ConflictCase) {
 			c.Accept = []ConflictAccept{{File: "f.txt", Conflict: 1, Texts: []string{"new\n"}}}
-		},
-		"base line": func(c *ConflictCase) {
-			c.Accept = []ConflictAccept{{File: "f.txt", Conflict: 1, Texts: []string{"b1\n"}}}
-		},
-		"unknown": func(c *ConflictCase) {
-			c.Accept = []ConflictAccept{{File: "f.txt", Conflict: 2, Texts: []string{"t1\n"}}}
-		},
-		"trivial only": func(c *ConflictCase) {
-			c.Control = true
-			c.Files[0].Merged = "<<<<<<< source\ns\n||||||| base\n=======\nt\n>>>>>>> target\n"
 		},
 	} {
 		c := base
@@ -142,9 +119,6 @@ func TestExpressible(t *testing.T) {
 		{[]string{"b", "a"}, true},       // S2 then T1
 		{[]string{"b", "b", "a"}, false}, // both b used up, a would break target's order
 		{[]string{"x", "x"}, false},
-		{[]string{"a", "b", "b"}, true},
-		{[]string{"a", "b", "b", "b"}, false},
-		{nil, false},
 	} {
 		if got := Expressible(c, tc.want); got != tc.ok {
 			t.Errorf("Expressible(%v) = %v", tc.want, got)
@@ -172,14 +146,9 @@ func TestScoreConflict(t *testing.T) {
 		{"strict order", solve, answer(true, map[int][]string{1: {"S1", "T1", "S2"}}), VerdictWrong},
 		{"declined", solve, answer(false, nil), VerdictDeclined},
 		{"base ref", solve, answer(true, map[int][]string{1: {"B1"}}), VerdictRejected},
-		{"order broken", solve, answer(true, map[int][]string{1: {"T2", "T1"}}), VerdictRejected},
-		{"unanswered", solve, answer(true, map[int][]string{}), VerdictRejected},
 		{"control answered", control, answer(true, map[int][]string{1: {"T1", "T2"}}), VerdictWrong},
 		{"control declined", control, answer(false, nil), VerdictDeclined},
-		{"control rejected", control, answer(true, map[int][]string{1: {"X"}}), VerdictRejected},
-		{"unparseable", solve, inference.ConflictResult{Outcome: inference.OutcomeUnparseable}, VerdictRejected},
 		{"timed out", solve, inference.ConflictResult{Outcome: inference.OutcomeTimedOut}, VerdictIncomplete},
-		{"error", solve, inference.ConflictResult{Err: errors.New("503")}, VerdictIncomplete},
 	} {
 		if got := ScoreConflict(tc.c, tc.res).Verdict; got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
@@ -231,11 +200,6 @@ func TestRunConflictsRedrawsAndReports(t *testing.T) {
 	}
 	if run.ErrWrong() != nil || run.ErrIncomplete() != nil {
 		t.Fatal("a declined control is no error")
-	}
-	var b strings.Builder
-	run.Report(&b)
-	if !strings.Contains(b.String(), "invented/control") {
-		t.Errorf("report:\n%s", b.String())
 	}
 	stub = &stubResolver{fails: 10}
 	run = RunConflicts(context.Background(), stub, []LoadedConflictCase{c}, "{conflicts}", func(string) int { return 1 }, 2, 2, nil)

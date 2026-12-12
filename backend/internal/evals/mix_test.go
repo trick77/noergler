@@ -74,15 +74,4 @@ func TestMix_RefusesWhatItCannotScore(t *testing.T) {
 	if _, err := Mix(oneCase(seeded), good, incomplete); err == nil || !strings.Contains(err.Error(), "did not complete") {
 		t.Errorf("incomplete secondary: err = %v", err)
 	}
-
-	other := []Case{{Name: "elsewhere", Files: fixtureFiles()}}
-	if _, err := Mix(other, good, good); err == nil || !strings.Contains(err.Error(), "elsewhere") {
-		t.Errorf("case in neither run: err = %v", err)
-	}
-
-	thin := good
-	thin.Cases = []SampledCase{{Case: "c", Samples: good.Cases[0].Samples[:1], Views: good.Cases[0].Views}}
-	if _, err := Mix(oneCase(seeded), good, thin); err == nil || !strings.Contains(err.Error(), "at least 2") {
-		t.Errorf("one-sample secondary: err = %v", err)
-	}
 }

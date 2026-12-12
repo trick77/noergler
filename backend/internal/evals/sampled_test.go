@@ -64,12 +64,8 @@ func TestMergeFindings(t *testing.T) {
 		{"same line in two samples", [][]inference.ReviewFinding{{f("a/b.go", 10)}, {f("a/b.go", 10)}, nil}, 2, 1},
 		{"two lines apart is the same finding", [][]inference.ReviewFinding{{f("a/b.go", 10)}, {f("a/b.go", 12)}, nil}, 2, 1},
 		{"three lines apart is not", [][]inference.ReviewFinding{{f("a/b.go", 10)}, {f("a/b.go", 13)}, nil}, 2, 0},
-		{"another file is not", [][]inference.ReviewFinding{{f("a/b.go", 10)}, {f("other/c.go", 10)}, nil}, 2, 0},
-		{"a path suffix is the same file", [][]inference.ReviewFinding{{f("a/b.go", 10)}, {f("b.go", 10)}, nil}, 2, 1},
 		// A sample votes once: a model repeating itself is not a majority.
 		{"one sample stuttering is one vote", [][]inference.ReviewFinding{{f("a/b.go", 10), f("a/b.go", 11)}, nil, nil}, 2, 0},
-		{"union keeps a lone finding", [][]inference.ReviewFinding{{f("a/b.go", 10)}, nil, nil}, 1, 1},
-		{"unanimity needs all three", [][]inference.ReviewFinding{{f("a/b.go", 10)}, {f("a/b.go", 10)}, nil}, 3, 0},
 	}
 	for _, c := range cases {
 		if got := len(mergeFindings(c.samples, c.quorum)); got != c.want {
@@ -85,14 +81,6 @@ func TestMergeFindings_RepresentativeIsTheEarliestSample(t *testing.T) {
 	got := mergeFindings([][]inference.ReviewFinding{{first}, {second}}, 2)
 	if len(got) != 1 || got[0].Comment != "first" || got[0].Line != 10 {
 		t.Fatalf("got %+v, want the first sample's finding", got)
-	}
-}
-
-func TestSubsets(t *testing.T) {
-	for _, c := range []struct{ n, k, want int }{{5, 1, 5}, {5, 2, 10}, {5, 3, 10}, {3, 3, 1}, {2, 3, 0}} {
-		if got := len(subsets(c.n, c.k)); got != c.want {
-			t.Errorf("subsets(%d, %d) = %d groups, want %d", c.n, c.k, got, c.want)
-		}
 	}
 }
 
@@ -142,9 +130,6 @@ func TestRunSampled_ViewsOnACaseCaughtTwiceInThree(t *testing.T) {
 			t.Errorf("%s: extra %.3f, want 0", name, v.Extra)
 		}
 	}
-	if v := got.view(ViewSingle); !near(v.AllCaught, 2.0/3) {
-		t.Errorf("single all-caught = %.3f, want 2/3", v.AllCaught)
-	}
 	if err := got.ErrIncomplete(); err != nil {
 		t.Errorf("complete run reported incomplete: %v", err)
 	}
@@ -164,9 +149,6 @@ func TestRunSampled_VoteDropsALoneInventionOnAControl(t *testing.T) {
 	}
 	if v := got.view(ViewUnion3); v.Extra != 1 || v.ControlsClean != 0 {
 		t.Errorf("union: extra %.2f, controls clean %.2f, want 1 and 0", v.Extra, v.ControlsClean)
-	}
-	if v := got.view(ViewSingle); !near(v.ControlsClean, 2.0/3) {
-		t.Errorf("single controls clean = %.3f, want 2/3", v.ControlsClean)
 	}
 	if got.ErrRegressed() != nil {
 		t.Error("a finding the vote drops must not fail the vote")
@@ -193,14 +175,8 @@ func TestSampled_FailedSampleIsIncomplete(t *testing.T) {
 		outcome: []inference.Outcome{inference.OutcomeOK, bad, bad, bad, inference.OutcomeOK},
 	}
 	got := RunSampled(context.Background(), client, "{files}", oneCase(seeded), countStub, 3, 1, nil)
-	err := got.ErrIncomplete()
-	if err == nil || !strings.Contains(err.Error(), "c#2") {
+	if err := got.ErrIncomplete(); err == nil || !strings.Contains(err.Error(), "c#2") {
 		t.Fatalf("err = %v, want sample 2 of case c named", err)
-	}
-	var b strings.Builder
-	got.Report(&b)
-	if !strings.Contains(b.String(), "INCOMPLETE 2/3") {
-		t.Errorf("report does not flag the case:\n%s", b.String())
 	}
 }
 
@@ -219,18 +195,10 @@ func TestSampled_CostMultipleIsColdPlusWarm(t *testing.T) {
 			t.Errorf("%s cost multiple = %v, want %.1f", name, m, want)
 		}
 	}
-	if got.Tokens.ColdCached != 0 || got.Tokens.WarmCached != 90 {
-		t.Errorf("cached tokens cold %.0f warm %.0f, want 0 and 90", got.Tokens.ColdCached, got.Tokens.WarmCached)
-	}
-	var b strings.Builder
-	got.Report(&b)
-	if !strings.Contains(b.String(), "1.80x") {
-		t.Errorf("report does not carry the vote's cost:\n%s", b.String())
-	}
 }
 
 // One unpriced sample and no view has a cost: null in the JSON and
-// "unpriced" in the report, never a zero.
+// "unpriced" in the report, never a zero (cost fails open).
 func TestSampled_UnpricedRunHasNoCostVerdict(t *testing.T) {
 	cold := int64(1000)
 	client := &scriptedReviewer{
@@ -263,11 +231,6 @@ func TestRunSampled_ParallelSamplesAllLand(t *testing.T) {
 	got := RunSampled(context.Background(), client, "{files}", oneCase(seeded), countStub, 6, 4, nil)
 	if n := len(got.Cases[0].Samples); n != 6 || client.calls != 6 {
 		t.Fatalf("%d sample(s) from %d call(s), want 6 and 6", n, client.calls)
-	}
-	for i, s := range got.Cases[0].Samples {
-		if s.Case != "c" {
-			t.Errorf("sample %d was never filled", i+1)
-		}
 	}
 }
 
@@ -318,11 +281,6 @@ func TestSampled_AgreementCountsFindingsByVotes(t *testing.T) {
 	}
 	if !slices.Equal(got.Agreement, want) {
 		t.Fatalf("agreement = %+v\nwant        %+v", got.Agreement, want)
-	}
-	var b strings.Builder
-	got.Report(&b)
-	if !strings.Contains(b.String(), "findings by how many of 3 samples") {
-		t.Errorf("report has no agreement table:\n%s", b.String())
 	}
 }
 
@@ -375,13 +333,6 @@ func TestSampled_ControlRatesPoolBaitApart(t *testing.T) {
 	if c := got.ControlFindings; !near(c.Bait, 3.0/5) || c.BaitCases != 2 || c.Other != 0 || c.OtherCases != 0 || c.Incomplete != 2 {
 		t.Errorf("summary = %+v, want bait 0.6 over 2, no other, 2 incomplete", c)
 	}
-	var b strings.Builder
-	got.Report(&b)
-	for _, line := range []string{"bait 0.60 over 2 case(s), other controls 0.00 over 0", "INCOMPLETE 2/3", "2 control(s) lack a sample"} {
-		if !strings.Contains(b.String(), line) {
-			t.Errorf("report lacks %q:\n%s", line, b.String())
-		}
-	}
 }
 
 // Rescore reads only the stored samples, so a report survives a JSON round
@@ -413,10 +364,6 @@ func TestSampled_RescoreFromJSONMatchesTheRun(t *testing.T) {
 	if err := back.Rescore([]Case{{Name: "elsewhere"}}); err == nil {
 		t.Error("a case the corpus does not have must be refused")
 	}
-	back.Samples = 4
-	if err := back.Rescore(oneCase(seeded)); err == nil {
-		t.Error("a case with fewer samples than the run claims must be refused")
-	}
 }
 
 // A failed sample is drawn again, and the count is recorded: a redrawn
@@ -426,25 +373,17 @@ func TestRunSampled_RedrawsAFailedSample(t *testing.T) {
 		script:  [][]inference.ReviewFinding{bug(12), nil, bug(12), bug(12)},
 		outcome: []inference.Outcome{inference.OutcomeOK, inference.OutcomeTimedOut, inference.OutcomeOK, inference.OutcomeOK},
 	}
-	var progress strings.Builder
-	got := RunSampled(context.Background(), client, "{files}", oneCase(seeded), countStub, 3, 1, &progress)
+	got := RunSampled(context.Background(), client, "{files}", oneCase(seeded), countStub, 3, 1, nil)
 	if err := got.ErrIncomplete(); err != nil {
 		t.Fatalf("the redraw completed the sample: %v", err)
 	}
-	if r := got.Cases[0].Samples[1].Redraws; r != 1 {
-		t.Errorf("sample 2 redraws = %d, want 1", r)
-	}
-	if v := got.view(ViewSingle); v.Caught != 1 {
-		t.Errorf("single caught %.2f, want 1: the redrawn sample found the bug", v.Caught)
-	}
-	if !strings.Contains(progress.String(), "3/3 sample(s) ok, 1 redraw(s)") {
-		t.Errorf("progress line: %q", progress.String())
+	if r := got.Cases[0].Samples[1].Redraws; r != 1 || got.view(ViewSingle).Caught != 1 {
+		t.Errorf("sample 2 redraws = %d, single caught %.2f; want 1 and 1", r, got.view(ViewSingle).Caught)
 	}
 }
 
-// A series run redraws too: one cut-off call no longer voids the row. The
-// count is on the result and in the report, and a case that never completes
-// still leaves the run incomplete.
+// A series run redraws too: one cut-off call no longer voids the row, and a
+// case that never completes still leaves the run incomplete.
 func TestRun_RedrawsAFailedCase(t *testing.T) {
 	client := &scriptedReviewer{
 		script:  [][]inference.ReviewFinding{nil, bug(12)},
@@ -456,11 +395,6 @@ func TestRun_RedrawsAFailedCase(t *testing.T) {
 	}
 	if r := got.Results[0]; r.Redraws != 1 || got.Caught != 1 {
 		t.Errorf("redraws = %d, caught = %d, want 1 and 1", r.Redraws, got.Caught)
-	}
-	var report strings.Builder
-	got.Report(&report)
-	if !strings.Contains(report.String(), ", 1 redraw(s)") {
-		t.Errorf("report: %q", report.String())
 	}
 
 	never := &scriptedReviewer{

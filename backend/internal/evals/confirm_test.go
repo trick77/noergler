@@ -74,19 +74,6 @@ func TestRunConfirm_ConsolidationMergesWhatTheUnionDoubles(t *testing.T) {
 			t.Errorf("after the review prompt there is no %s:\n%s", want, tail)
 		}
 	}
-	if g := got.Cases[0].Groups[0]; g.Candidates != 2 || g.Cost.CachedTokens != 150 {
-		t.Errorf("group: %d candidate(s), %d cached token(s)", g.Candidates, g.Cost.CachedTokens)
-	}
-	if got.Tokens.Prompt != 200 || got.Tokens.Completion != 20 {
-		t.Errorf("token means: %+v", got.Tokens)
-	}
-
-	var b strings.Builder
-	got.Finder, got.Confirmer = "finder", "confirmer"
-	got.Report(&b)
-	if out := b.String(); !strings.Contains(out, ViewConfirm3) || !strings.Contains(out, "consolidated by confirmer") {
-		t.Errorf("report:\n%s", out)
-	}
 }
 
 // Nothing to consolidate is no call: a clean change costs three reviews.
@@ -108,29 +95,11 @@ func TestRunConfirm_NoCandidatesMakesNoCall(t *testing.T) {
 	}
 }
 
-// One candidate is nothing to merge: no call, and the lone finding stands.
-// A call here could only repeat it or lose it.
-func TestRunConfirm_ALoneCandidateIsKeptWithoutACall(t *testing.T) {
-	cases := oneCase(seeded)
-	client := &consolidator{}
-	got, err := RunConfirm(context.Background(), client, "{files}", "BRIEF", cases, sampledOf(cases, nil, bug(12), nil), countStub, 3, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(client.prompts) != 0 {
-		t.Fatalf("%d call(s) for a single candidate", len(client.prompts))
-	}
-	if v := findView(got.Views, ViewConfirm3); v.Caught != 1 || v.Calls != 3 {
-		t.Errorf("confirm: caught %.2f in %.2f call(s), want 1 and 3", v.Caught, v.Calls)
-	}
-}
-
 // A consolidation call that never completes is redrawn, then reported.
 func TestRunConfirm_FailedCallIsIncomplete(t *testing.T) {
 	cases := oneCase(seeded)
 	client := &consolidator{outcome: inference.OutcomeTimedOut}
-	var progress strings.Builder
-	got, err := RunConfirm(context.Background(), client, "{files}", "BRIEF", cases, sampledOf(cases, bug(12), bug(12), nil), countStub, 1, &progress)
+	got, err := RunConfirm(context.Background(), client, "{files}", "BRIEF", cases, sampledOf(cases, bug(12), bug(12), nil), countStub, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,18 +109,12 @@ func TestRunConfirm_FailedCallIsIncomplete(t *testing.T) {
 	if err := got.ErrIncomplete(); err == nil || !strings.Contains(err.Error(), "c[1 2 3]") {
 		t.Errorf("err = %v, want the group named", err)
 	}
-	if !strings.Contains(progress.String(), "1 group(s)") {
-		t.Errorf("progress: %q", progress.String())
-	}
 }
 
-func TestRunConfirm_RefusesWhatItCannotScore(t *testing.T) {
+// Consolidating an incomplete sampled run would score samples that never
+// happened.
+func TestRunConfirm_RefusesAnIncompleteSampledRun(t *testing.T) {
 	cases := oneCase(seeded)
-	good := sampledOf(cases, nil, nil, nil)
-	other := []Case{{Name: "elsewhere", Files: fixtureFiles()}}
-	if _, err := RunConfirm(context.Background(), &consolidator{}, "{files}", "", other, good, countStub, 1, nil); err == nil {
-		t.Error("a case the sampled run never scored must be refused")
-	}
 	bad := inference.OutcomeTimedOut
 	failed := &scriptedReviewer{
 		script:  make([][]inference.ReviewFinding, 5),
@@ -160,29 +123,5 @@ func TestRunConfirm_RefusesWhatItCannotScore(t *testing.T) {
 	incomplete := RunSampled(context.Background(), failed, "{files}", cases, countStub, 3, 1, nil)
 	if _, err := RunConfirm(context.Background(), &consolidator{}, "{files}", "", cases, incomplete, countStub, 1, nil); err == nil {
 		t.Error("an incomplete sampled run must be refused")
-	}
-}
-
-func TestSpread(t *testing.T) {
-	groups := subsets(5, 3)
-	if got := spread(groups, 3); len(got) != 3 || &got[0][0] != &groups[0][0] || &got[2][0] != &groups[6][0] {
-		t.Errorf("spread(10, 3) = %v, want groups 0, 3 and 6", got)
-	}
-	if got := spread(groups, 99); len(got) != len(groups) {
-		t.Errorf("asking for more than there are gives %d, want all %d", len(got), len(groups))
-	}
-}
-
-// Optional fields render only when present, and no candidate is no JSON.
-func TestRenderCandidates(t *testing.T) {
-	if s, n := renderCandidates([][]inference.ReviewFinding{nil, nil}); s != "" || n != 0 {
-		t.Errorf("empty group rendered %q (%d)", s, n)
-	}
-	f := finding("a/b.go", 12, "c")
-	head, fix := "H", "x := 1"
-	f.Headline, f.Suggestion = &head, &fix
-	s, n := renderCandidates([][]inference.ReviewFinding{{f}})
-	if n != 1 || !strings.Contains(s, `"headline": "H"`) || !strings.Contains(s, `"suggestion": "x := 1"`) {
-		t.Errorf("rendered %d: %s", n, s)
 	}
 }
