@@ -871,6 +871,25 @@ func TestPagedStopsWhenNextPageStartDoesNotAdvance(t *testing.T) {
 
 // --- webhooks and permissions ------------------------------------------------
 
+// Onboarding's only route to the hooks: a wrong path fails on the real
+// server alone.
+func TestWebhookPaths(t *testing.T) {
+	f, c := newFake(t, jsonReply(200, `{"id":11,"values":[],"isLastPage":true}`))
+	ctx := context.Background()
+	if _, err := c.ListWebhooks(ctx, "PROJ", ""); err != nil || f.last().Path != "/rest/api/1.0/projects/PROJ/webhooks" {
+		t.Errorf("list project: %s, %v", f.last().Path, err)
+	}
+	if _, err := c.ListWebhooks(ctx, "PROJ", "my-repo"); err != nil || f.last().Path != "/rest/api/1.0/projects/PROJ/repos/my-repo/webhooks" {
+		t.Errorf("list repo: %s, %v", f.last().Path, err)
+	}
+	if _, err := c.UpdateWebhook(ctx, "PROJ", "r", 11, Webhook{Name: "noergler"}); err != nil || f.last().Method != http.MethodPut || !strings.HasSuffix(f.last().Path, "/webhooks/11") {
+		t.Errorf("update: %s %s, %v", f.last().Method, f.last().Path, err)
+	}
+	if err := c.DeleteWebhook(ctx, "PROJ", "r", 11); err != nil || f.last().Method != http.MethodDelete || !strings.HasSuffix(f.last().Path, "/webhooks/11") {
+		t.Errorf("delete: %s %s, %v", f.last().Method, f.last().Path, err)
+	}
+}
+
 func TestCreateWebhookBody(t *testing.T) {
 	f, c := newFake(t, jsonReply(201, `{"id":11,"name":"noergler"}`))
 	body := Webhook{
