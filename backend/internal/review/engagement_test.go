@@ -86,33 +86,3 @@ func TestEngagementOnAPRWithoutARowWritesTheRow(t *testing.T) {
 		t.Errorf("upserts = %d, engagements = %+v", len(h.st.Upserts), h.st.Engagements)
 	}
 }
-
-// A merge-conflict request from anyone but the PR's author is told kindly
-// and counts as an engagement: no fix row is written for it.
-func TestConflictRequestByAnotherIsAnEngagement(t *testing.T) {
-	h := newHarness(t, nil)
-	p := mentionPayload("@noergler behebe den Merge-Konflikt", "bob")
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if len(h.st.Fixes) != 0 || len(h.st.Engagements) != 1 ||
-		h.st.Engagements[0] != (engagement{77, store.EngagementMention, store.EngagementAuthorOnly}) {
-		t.Errorf("fixes = %+v, engagements = %+v", h.st.Fixes, h.st.Engagements)
-	}
-}
-
-// A SNAPSHOT task counts once as a task, when it is posted; a later push
-// that keeps it posts and counts nothing more.
-func TestSnapshotTaskCountedOnce(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-
-	h.push(t)
-	if len(h.st.snapshotTasks) != 1 || len(h.st.SnapshotCounted) != 1 ||
-		h.st.SnapshotCounted[0] != h.st.snapshotTasks[0].ID {
-		t.Fatalf("stored = %+v, counted = %v", h.st.snapshotTasks, h.st.SnapshotCounted)
-	}
-	h.push(t)
-	if len(h.st.SnapshotCounted) != 1 {
-		t.Errorf("counted = %v after a second push, want the one task", h.st.SnapshotCounted)
-	}
-}

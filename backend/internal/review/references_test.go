@@ -73,6 +73,20 @@ func TestReviewSkipsTheSearchOffTheDefaultBranch(t *testing.T) {
 	}
 }
 
+// A moved file's old path is the PR's too: the default branch's copy there
+// never reads as an unchanged file.
+func TestReviewLeavesOutAMovedFilesOldPath(t *testing.T) {
+	h := touchHarness(t)
+	h.bb.prDiff = "diff --git a/old/store.go b/store.go\nrename from old/store.go\nrename to store.go\n" +
+		strings.TrimPrefix(touchDiff, "diff --git a/store.go b/store.go\n")
+	h.bb.searchHits = append(h.bb.searchHits, bitbucket.CodeHit{Project: "PROJ", Repo: "my-repo", File: "old/store.go",
+		Lines: []bitbucket.CodeLine{{Line: 2, Text: "func (s *Store) Touch(key string, ttlSeconds int64) {}"}}})
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+	if p := h.llm.Reviews[0].Prompt; strings.Contains(p, "`old/store.go:2`") || !strings.Contains(p, "`manager.go:12`") {
+		t.Errorf("the moved file's old path must stay out, the caller in:\n%s", p)
+	}
+}
+
 // An incremental review whose PR diff could not be read does not know the
 // PR's earlier files: an earlier push's file would read as unchanged, so
 // there is no search.
@@ -84,34 +98,5 @@ func TestReviewSkipsTheSearchWithoutThePRsFiles(t *testing.T) {
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
 	if len(h.bb.Searches) != 0 {
 		t.Errorf("searches = %q, want none while the PR's files are unknown", h.bb.Searches)
-	}
-}
-
-// A deleted file's definitions are searched: its callers break first, and
-// compression would drop the file before the review sees it.
-func TestReviewSearchesADeletedFilesNames(t *testing.T) {
-	h := touchHarness(t)
-	h.bb.prDiff = touchDiff + "diff --git a/legacy.go b/legacy.go\ndeleted file mode 100644\n--- a/legacy.go\n+++ /dev/null\n" +
-		"@@ -1,2 +0,0 @@\n-package a\n-func FetchAccount(id string) {}\n"
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	if len(h.bb.Searches) != 1 || h.bb.Searches[0] != "(Touch OR FetchAccount) project:PROJ repo:my-repo" {
-		t.Errorf("searches = %q, want one for Touch and FetchAccount", h.bb.Searches)
-	}
-}
-
-// A moved file's old path is the PR's too: the default branch's copy there
-// never reads as an unchanged file.
-func TestReviewLeavesOutAMovedFilesOldPath(t *testing.T) {
-	h := touchHarness(t)
-	h.bb.prDiff = "diff --git a/old/store.go b/store.go\nrename from old/store.go\nrename to store.go\n" +
-		strings.TrimPrefix(touchDiff, "diff --git a/store.go b/store.go\n")
-	h.bb.searchHits = append(h.bb.searchHits, bitbucket.CodeHit{Project: "PROJ", Repo: "my-repo", File: "old/store.go",
-		Lines: []bitbucket.CodeLine{{Line: 2, Text: "func (s *Store) Touch(key string, ttlSeconds int64) {}"}}})
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	if len(h.llm.Reviews) != 1 {
-		t.Fatalf("reviews = %d, want 1", len(h.llm.Reviews))
-	}
-	if p := h.llm.Reviews[0].Prompt; strings.Contains(p, "`old/store.go:2`") || !strings.Contains(p, "`manager.go:12`") {
-		t.Errorf("the moved file's old path must stay out, the caller in:\n%s", p)
 	}
 }

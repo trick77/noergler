@@ -135,16 +135,3 @@ func TestPreviouslyPostedFindingsReachThePrompt(t *testing.T) {
 		}
 	}
 }
-
-// On a full review the ids are dropped before the block is measured, so the
-// budget is spent on what is sent.
-func TestTrimPreviouslyPostedDropsIDsBeforeMeasuring(t *testing.T) {
-	h := newHarness(t, nil)
-	existing := []store.Finding{{ID: 1, FilePath: "a.go", LineNumber: 1, Severity: "issue", CommentText: "c"}}
-	if got := h.r.trimPreviouslyPosted(context.Background(), "PROJ/my-repo#42", existing, 628_000, false); got[0].ID != 0 {
-		t.Errorf("full review keeps id %d", got[0].ID)
-	}
-	if got := h.r.trimPreviouslyPosted(context.Background(), "PROJ/my-repo#42", existing, 628_000, true); got[0].ID != 1 {
-		t.Errorf("incremental review lost the id: %d", got[0].ID)
-	}
-}

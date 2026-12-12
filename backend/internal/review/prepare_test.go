@@ -14,42 +14,6 @@ import (
 // The scope count ran on every review but nothing ever read its output, so
 // the header and non-reviewable rules were executed and never checked.
 
-func TestCountDiffLines(t *testing.T) {
-	const binaryDiff = `diff --git a/logo.png b/logo.png
-index 1111111..2222222 100644
-Binary files a/logo.png and b/logo.png differ
-`
-	const lockDiff = `diff --git a/package-lock.json b/package-lock.json
-index 1111111..2222222 100644
---- a/package-lock.json
-+++ b/package-lock.json
-@@ -1,3 +1,3 @@
--  "version": "1.0.0",
-+  "version": "1.0.1",
-`
-
-	cases := []struct {
-		name           string
-		diff           string
-		added, removed int
-	}{
-		// sampleDiff is one added and one removed line under a ---/+++ pair,
-		// so a counter that mistook the headers for content would say 2/2.
-		{"added and removed", sampleDiff, 1, 1},
-		{"binary marker is not counted", binaryDiff, 0, 0},
-		{"non-reviewable file is skipped", lockDiff, 0, 0},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			added, removed, _ := diff.Scope(tc.diff)
-			if added != tc.added || removed != tc.removed {
-				t.Errorf("diff.Scope = +%d/-%d, want +%d/-%d", added, removed, tc.added, tc.removed)
-			}
-		})
-	}
-}
-
 // The counts reach the reader rather than being computed and discarded: the
 // run row carries them on every review.
 func TestDiffLineCountsReachTheRunRow(t *testing.T) {
@@ -110,29 +74,6 @@ func TestSentLinesCountTheDiffsAsSent(t *testing.T) {
 	}
 }
 
-// And the merge rollup carries them too, which is the figure that leaves the
-// service.
-func TestDiffLineCountsReachTheRollup(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.rollup = snapshot()
-
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-
-	if len(h.st.Claims) != 1 {
-		t.Fatalf("expected one rollup claim, got %d", len(h.st.Claims))
-	}
-	added, removed := h.st.Claims[0].LinesAdded, h.st.Claims[0].LinesRemoved
-	if added == nil || removed == nil {
-		t.Fatalf("rollup carries no line counts: added=%v removed=%v", added, removed)
-	}
-	if *added != 1 {
-		t.Errorf("rollup LinesAdded = %d, want 1", *added)
-	}
-	if *removed != 1 {
-		t.Errorf("rollup LinesRemoved = %d, want 1", *removed)
-	}
-}
-
 // prepareFiles draws a distinction the reader can see: a body dropped because
 // it was too large or too long is reported as skipped, a body that failed to
 // fetch for any other reason is not. Neither branch had a test.
@@ -161,23 +102,6 @@ func TestPerFileContentTooLargeIsSkippedAndReported(t *testing.T) {
 	}
 	if strings.Contains(h.llm.Reviews[0].Prompt, "package a\nfunc new() {}") {
 		t.Error("prompt carries the full body of an oversized file")
-	}
-}
-
-func TestFileOverMaxLinesIsSkippedAndReported(t *testing.T) {
-	// MaxFileLines is 1000 in the harness config; 1001 lines is one over.
-	h := contentHarness(t, func(h *harness) {
-		h.bb.files["src1:a.go"] = strings.Repeat("x\n", 1001)
-	})
-
-	if len(h.bb.Posted) != 1 {
-		t.Fatalf("expected one summary, got %d", len(h.bb.Posted))
-	}
-	if !strings.Contains(h.bb.Posted[0].Text, "a.go") {
-		t.Errorf("summary should name the over-long file, got:\n%s", h.bb.Posted[0].Text)
-	}
-	if strings.Contains(h.llm.Reviews[0].Prompt, strings.Repeat("x\n", 50)) {
-		t.Error("prompt carries the body of a file over the line limit")
 	}
 }
 

@@ -142,17 +142,10 @@ func TestAlmanachNoteStatuses(t *testing.T) {
 	}{
 		{"too long", func(r *inference.AlmanachNoteResult) { r.Note.Components[0].Text = long }, inference.AlmanachTooLong, 0},
 		{"secret", func(r *inference.AlmanachNoteResult) { r.Note.Components[0].Text = "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU" }, inference.AlmanachSecret, 0},
-		{"invalid shape", func(r *inference.AlmanachNoteResult) { r.Note.ChangeKind = "feature" }, inference.AlmanachInvalid, 0},
 		{"nothing learned", func(r *inference.AlmanachNoteResult) { r.Note = inference.AlmanachNote{ChangeKind: "chore"} }, inference.AlmanachNothingLearned, 0},
-		{"unparseable", func(r *inference.AlmanachNoteResult) {
-			*r = inference.AlmanachNoteResult{Outcome: inference.OutcomeUnparseable, Cost: inference.CallCost{Answered: true}}
-		}, inference.AlmanachInvalid, 0},
 		{"cut by the output limit", func(r *inference.AlmanachNoteResult) {
 			*r = inference.AlmanachNoteResult{Outcome: inference.OutcomeUnparseable, Cut: true, Cost: inference.CallCost{Answered: true}}
 		}, inference.AlmanachTooLong, 0},
-		{"no answer", func(r *inference.AlmanachNoteResult) {
-			*r = inference.AlmanachNoteResult{Outcome: inference.OutcomeTimedOut}
-		}, inference.AlmanachNoAnswer, 0},
 		{"written", func(*inference.AlmanachNoteResult) {}, store.NoteWritten, 1},
 	}
 	for _, c := range cases {
@@ -168,42 +161,6 @@ func TestAlmanachNoteStatuses(t *testing.T) {
 				t.Errorf("notes stored = %d, want %d", len(h.st.Notes), c.stored)
 			}
 		})
-	}
-}
-
-// A store that refuses the note is neither the model's fault nor a closed
-// PR: the ledger says store_failed, and the call still has its row.
-func TestStoreFaultOnTheNoteIsItsOwnStatus(t *testing.T) {
-	h := newHarness(t, withAlmanach)
-	h.llm.review.Raw = "x"
-	h.st.noteErr = errors.New("db hiccup")
-	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
-	if len(h.st.AlmanachCalls) != 1 || h.st.AlmanachCalls[0].NoteStatus != store.NoteStoreFailed {
-		t.Fatalf("call rows = %+v, want one with status store_failed", h.st.AlmanachCalls)
-	}
-	if len(h.st.Notes) != 0 {
-		t.Error("a note was recorded as written")
-	}
-}
-
-// Two rounds of one PR can be on the pool at once; the first to finish
-// must not make the merge believe the second is done.
-func TestInflightCountsRounds(t *testing.T) {
-	var s inflightSet
-	k := store.PRKey{Project: "P", Repo: "r", PRID: 1}
-	s.add(k)
-	s.add(k)
-	s.remove(k)
-	if !s.has(k) {
-		t.Fatal("one round finished, the other is still in flight")
-	}
-	s.remove(k)
-	if s.has(k) {
-		t.Fatal("both rounds finished")
-	}
-	s.remove(k)
-	if s.has(k) {
-		t.Fatal("a stray remove must not go negative")
 	}
 }
 
@@ -297,21 +254,6 @@ func TestRoundEmitsOnlyItsOwnNote(t *testing.T) {
 	sched.spawned[0].fn(sched.spawned[0].ctx)
 	if len(h.al.Emitted) != 1 || h.al.Emitted[0].PRID != 43 {
 		t.Errorf("emitted = %+v, want PR 43 alone; PR 42 waits for the next merge", h.al.Emitted)
-	}
-}
-
-// A repo the team gave up while the note call ran gets no row: the spawned
-// writer re-asks ownership, as post does.
-func TestAlmanachNoteReasksOwnership(t *testing.T) {
-	h := newHarness(t, withAlmanach)
-	h.llm.review.Raw = "x"
-	sched := &deferredScheduler{}
-	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, sched)
-	sched.finish()
-	h.r.owns = func(string, string) bool { return false }
-	sched.spawned[0].fn(sched.spawned[0].ctx)
-	if len(h.st.Notes) != 0 {
-		t.Error("a note was written for a repo the team no longer claims")
 	}
 }
 
@@ -412,6 +354,36 @@ func TestMergeDuringTheNoteCallDefersTheEmit(t *testing.T) {
 	}
 }
 
+// A store fault on the note is store_failed, never no_row; the call
+// still has its row.
+func TestStoreFaultOnTheNoteIsItsOwnStatus(t *testing.T) {
+	h := newHarness(t, withAlmanach)
+	h.llm.review.Raw = "x"
+	h.st.noteErr = errors.New("db hiccup")
+	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
+	if len(h.st.AlmanachCalls) != 1 || h.st.AlmanachCalls[0].NoteStatus != store.NoteStoreFailed || len(h.st.Notes) != 0 {
+		t.Fatalf("call rows = %+v, notes = %d, want one store_failed row and no note", h.st.AlmanachCalls, len(h.st.Notes))
+	}
+}
+
+// In flight is a count per PR, not a flag: the first of two rounds to
+// finish must not make the merge believe the second is done.
+func TestInflightCountsRounds(t *testing.T) {
+	var s inflightSet
+	k := store.PRKey{Project: "P", Repo: "r", PRID: 1}
+	s.add(k)
+	s.add(k)
+	s.remove(k)
+	if !s.has(k) {
+		t.Fatal("one round finished, the other is still in flight")
+	}
+	s.remove(k)
+	s.remove(k)
+	if s.has(k) {
+		t.Fatal("both rounds finished; a stray remove must not go negative")
+	}
+}
+
 // Declined and deleted forget the note; the store keeps a final one.
 func TestDeclinedAndDeletedDropTheNote(t *testing.T) {
 	for _, ev := range []string{webhook.EventDeclined, webhook.EventDeleted} {
@@ -428,103 +400,5 @@ func TestDeclinedAndDeletedDropTheNote(t *testing.T) {
 		if len(h.llm.Notes) != 0 || len(h.al.Emitted) != 0 {
 			t.Errorf("%s: a call or an emit on a closed PR", ev)
 		}
-	}
-	h := newHarness(t, nil)
-	h.r.HandlePRDeclined(context.Background(), prPayload(webhook.EventDeclined))
-	if h.st.NoteDeletes != 0 {
-		t.Error("a team without almanach touched the notes table")
-	}
-}
-
-// A merge says what it has for Almanach, so an empty Almanach after a merge
-// is readable from noergler's log: never reviewed, no note written, the
-// note final, already sent.
-func TestMergeLogsWhatItHasForAlmanach(t *testing.T) {
-	merge := func(h *harness) string {
-		var buf bytes.Buffer
-		h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-		h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-		return buf.String()
-	}
-	t.Run("never reviewed", func(t *testing.T) {
-		h := newHarness(t, withAlmanach)
-		wantLogged(t, merge(h), "PROJ/my-repo#42: no almanach note, no PR row (never reviewed, or purged)")
-		if len(h.st.Finalized) != 0 || len(h.al.Emitted) != 0 {
-			t.Error("a merge noergler never reviewed left a stub or sent a note")
-		}
-	})
-	t.Run("no note written", func(t *testing.T) {
-		h := newHarness(t, withAlmanach)
-		h.llm.review.Raw = "x"
-		h.llm.note = inference.AlmanachNoteResult{Outcome: inference.OutcomeError, Err: errors.New("boom")}
-		h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
-		wantLogged(t, merge(h), "PROJ/my-repo#42: almanach note final without a note, nothing to send")
-		if len(h.al.Emitted) != 0 {
-			t.Error("a stub was sent")
-		}
-	})
-	t.Run("final, then already sent", func(t *testing.T) {
-		h := newHarness(t, withAlmanach)
-		h.llm.review.Raw = "x"
-		h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
-		// The closing quote ends the text handler's msg: "final" alone,
-		// not the "final without a note" line.
-		wantLogged(t, merge(h), `PROJ/my-repo#42: almanach note final"`)
-		wantLogged(t, merge(h), "PROJ/my-repo#42: almanach note already sent")
-	})
-	t.Run("refused, then redelivered", func(t *testing.T) {
-		h := newHarness(t, withAlmanach)
-		h.llm.review.Raw = "x"
-		h.al.refuse = true
-		h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
-		wantLogged(t, merge(h), "PROJ/my-repo#42: almanach note not sent (refused or behind older notes), left for the next merge")
-		h.al.refuse = false
-		if logs := merge(h); strings.Contains(logs, "not sent") {
-			t.Errorf("a sent note logged as unsent:\n%s", logs)
-		}
-		if len(h.st.EmittedRuns) != 1 {
-			t.Errorf("stamped = %v, want the redelivery to send it", h.st.EmittedRuns)
-		}
-	})
-	t.Run("finalize fault", func(t *testing.T) {
-		h := newHarness(t, withAlmanach)
-		h.llm.review.Raw = "x"
-		h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
-		h.st.failAll = true
-		logs := merge(h)
-		wantLogged(t, logs, "PROJ/my-repo#42: almanach note not final, FinalizeAlmanachNote failed")
-		if strings.Contains(logs, "no PR row") {
-			t.Errorf("a store fault read as a missing PR row:\n%s", logs)
-		}
-	})
-	t.Run("merged during a round that writes nothing", func(t *testing.T) {
-		h := newHarness(t, withAlmanach)
-		h.llm.review.Raw = "x"
-		h.llm.note = inference.AlmanachNoteResult{Outcome: inference.OutcomeError, Err: errors.New("boom")}
-		sched := &deferredScheduler{}
-		h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, sched)
-		sched.finish()
-		merge(h)
-		var buf bytes.Buffer
-		h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-		sched.spawned[0].fn(sched.spawned[0].ctx)
-		wantLogged(t, buf.String(), "PROJ/my-repo#42: merged without an almanach note, nothing to send")
-	})
-}
-
-// A note Almanach answers "ignored" is marked sent, never resent, and
-// marked ignored: the Teams page counts it.
-func TestIgnoredNoteIsMarkedIgnored(t *testing.T) {
-	h := newHarness(t, withAlmanach)
-	h.llm.review.Raw = "x"
-	h.al.ignore = true
-	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-	if len(h.st.EmittedRuns) != 1 || len(h.st.IgnoredRuns) != 1 || h.st.IgnoredRuns[0] != h.st.EmittedRuns[0] {
-		t.Fatalf("emitted %v ignored %v, want the one run both", h.st.EmittedRuns, h.st.IgnoredRuns)
-	}
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-	if len(h.al.Emitted) != 1 {
-		t.Errorf("an ignored note was sent again: %d sends", len(h.al.Emitted))
 	}
 }

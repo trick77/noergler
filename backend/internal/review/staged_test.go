@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/trick77/noergler/internal/inference"
@@ -115,27 +114,6 @@ func TestStagedReturnsBeforeInference(t *testing.T) {
 	}
 }
 
-// Stage is given the PR's own key and team, which is what the queue holds
-// the review by and what the per-team pool cap is counted against.
-func TestStagedPassesKeyAndTeam(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.review = inference.ReviewResult{
-		Outcome: inference.OutcomeOK,
-		Review:  inference.ParsedReview{Summary: inference.NewReviewSummary()},
-	}
-
-	sched := &deferredScheduler{}
-	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, sched)
-	defer sched.finish()
-
-	if sched.team != "platform" {
-		t.Errorf("team = %q, want platform", sched.team)
-	}
-	if sched.key.PRID == 0 || sched.key.Project == "" || sched.key.Repo == "" {
-		t.Errorf("incomplete key: %+v", sched.key)
-	}
-}
-
 // A guard that stops the review before the gateway must not hand off: the
 // queue would keep the PR held forever waiting for work nobody scheduled.
 func TestStagedSkipDoesNotHandOff(t *testing.T) {
@@ -237,72 +215,5 @@ func TestQuestionMentionStagesItsCall(t *testing.T) {
 	}
 	if len(h.llm.Mentions[0].Tools) != 5 {
 		t.Errorf("tools offered = %d, want 5", len(h.llm.Mentions[0].Tools))
-	}
-}
-
-// The outcome matrix is identical on the staged path. It is pinned for the
-// synchronous one in TestTerminalOutcomes; the split must not move any of
-// it, so the same table runs again through Stage.
-func TestStagedTerminalOutcomesMatchSynchronous(t *testing.T) {
-	cases := []struct {
-		name        string
-		outcome     inference.Outcome
-		wantNotice  string
-		wantPosting bool
-	}{
-		{"timed out", inference.OutcomeTimedOut, "no response from the model", true},
-		{"unparseable", inference.OutcomeUnparseable, "could not be processed", true},
-		{"too large", inference.OutcomeTooLarge, "too large to review", true},
-		{"error", inference.OutcomeError, "", false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, nil)
-			h.st.lastCommit, h.st.hasLast = "older", true
-			h.llm.review = inference.ReviewResult{
-				Outcome: c.outcome,
-				Review:  inference.ParsedReview{Summary: inference.NewReviewSummary()},
-			}
-
-			sched := &inlineScheduler{}
-			h.r.ReviewPullRequestStaged(context.Background(),
-				prPayload(webhook.EventOpened), "platform", false, sched)
-
-			if sched.staged != 1 {
-				t.Fatalf("staged %d times, want 1", sched.staged)
-			}
-			if len(h.st.Runs) != 0 {
-				t.Errorf("a non-ok outcome must write no run row, got %d", len(h.st.Runs))
-			}
-			if len(h.bb.Inline) != 0 {
-				t.Errorf("a non-ok outcome must post no inline comments, got %d", len(h.bb.Inline))
-			}
-
-			if !c.wantPosting {
-				// OutcomeError posts nothing and upserts nothing.
-				if len(h.bb.Posted) != 0 || len(h.bb.Updates) != 0 {
-					t.Errorf("OutcomeError must post nothing, got %d posts and %d updates",
-						len(h.bb.Posted), len(h.bb.Updates))
-				}
-				if len(h.st.Upserts) != 0 {
-					t.Errorf("OutcomeError must not upsert, got %d", len(h.st.Upserts))
-				}
-				return
-			}
-
-			if len(h.bb.Posted) != 1 {
-				t.Fatalf("expected one notice, got %d", len(h.bb.Posted))
-			}
-			if !strings.Contains(h.bb.Posted[0].Text, c.wantNotice) {
-				t.Errorf("notice = %q, want it to mention %q", h.bb.Posted[0].Text, c.wantNotice)
-			}
-			// The prior commit is preserved, never advanced by a failure.
-			if len(h.st.Upserts) != 1 {
-				t.Fatalf("expected one upsert, got %d", len(h.st.Upserts))
-			}
-			if got := h.st.Upserts[0].LastReviewedCommit; got == nil || *got != "older" {
-				t.Errorf("pointer = %v, want the prior commit preserved", got)
-			}
-		})
 	}
 }

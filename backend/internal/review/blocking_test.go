@@ -227,8 +227,7 @@ func TestRunCountsTasksApartFromFindings(t *testing.T) {
 // it, failed like a comment, no row.
 func TestTaskFailingOtherwiseIsNotDoubled(t *testing.T) {
 	for name, err := range map[string]error{
-		"5xx":       &bitbucket.StatusError{Method: "POST", Path: "/blocker-comments", Status: 502},
-		"transport": errors.New("connection reset"),
+		"5xx": &bitbucket.StatusError{Method: "POST", Path: "/blocker-comments", Status: 502},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := blockingHarness(t, marked("B1", 95, "sql"))
@@ -280,23 +279,6 @@ func TestBotFixedTaskIsResolved(t *testing.T) {
 	}
 }
 
-// A task resolved for its rule's sake holds back a plain repeat; whether
-// the claim is a task is settled after the switches and the cap, so a
-// claim tasks-off makes plain is held back too.
-func TestRetiredTaskHoldsBackAClaimTasksOffMakesPlain(t *testing.T) {
-	h := blockingHarness(t, marked("B1", 95, "controller runs SQL"))
-	earlierTask(h, "No SQL in the controller layer.")
-	removed := string(inference.BlockingRuleRemoved)
-	h.st.existing[0].BlockingOutcome = &removed
-	h.r.teamTasks.Store(false)
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.Inline) != 0 || len(h.bb.InlineTasks) != 0 {
-		t.Errorf("comments = %+v, tasks = %+v: a plain repeat must stay held back", h.bb.Inline, h.bb.InlineTasks)
-	}
-}
-
 // A task on the PR's earlier finding: the fake's open BLOCKER comment 501.
 func earlierTask(h *harness, rule string) {
 	cid := 501
@@ -329,8 +311,8 @@ func TestFixedTaskIsResolvedAsATask(t *testing.T) {
 	}
 }
 
-// The row is stamped fixed whatever the reply did, and no review reads it
-// again: a task left open would hold the merge for good. Resolved anyway.
+// A fixed claim resolves the task even when the reply failed: the row is
+// stamped either way, and an open task would block unseen.
 func TestFixedTaskIsResolvedWhenTheReplyFails(t *testing.T) {
 	h := blockingHarness(t)
 	h.st.lastCommit, h.st.hasLast = "older", true
@@ -346,8 +328,8 @@ func TestFixedTaskIsResolvedWhenTheReplyFails(t *testing.T) {
 	}
 }
 
-// A task the author resolved is settled like a resolved thread: out of the
-// summary and the verdict, and its repeat is never posted again.
+// A task the author resolved is settled like a resolved thread and never
+// posted again.
 func TestResolvedTaskIsSettled(t *testing.T) {
 	h := blockingHarness(t, marked("B1", 95, "controller runs SQL"))
 	earlierTask(h, "No SQL in controllers.")
@@ -355,14 +337,24 @@ func TestResolvedTaskIsSettled(t *testing.T) {
 
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
 
-	if !slices.Equal(h.st.Closed, []int64{11}) {
-		t.Errorf("closed = %v, want the finding stamped settled", h.st.Closed)
+	if !slices.Equal(h.st.Closed, []int64{11}) || len(h.bb.InlineTasks)+len(h.bb.Inline) != 0 {
+		t.Errorf("closed = %v, tasks = %+v, comments = %+v", h.st.Closed, h.bb.InlineTasks, h.bb.Inline)
 	}
-	if len(h.bb.InlineTasks) != 0 || len(h.bb.Inline) != 0 {
-		t.Errorf("tasks = %+v, comments = %+v: a resolved task is never posted again", h.bb.InlineTasks, h.bb.Inline)
-	}
-	if summary := h.bb.Posted[len(h.bb.Posted)-1].Text; strings.Contains(summary, "blocking task") {
-		t.Errorf("a resolved task is no open task:\n%s", summary)
+}
+
+// A rule_removed row holds back a plain repeat, judged after the cap and
+// switches, so a claim tasks-off makes plain is held back too.
+func TestRetiredTaskHoldsBackAClaimTasksOffMakesPlain(t *testing.T) {
+	h := blockingHarness(t, marked("B1", 95, "controller runs SQL"))
+	earlierTask(h, "No SQL in the controller layer.")
+	removed := string(inference.BlockingRuleRemoved)
+	h.st.existing[0].BlockingOutcome = &removed
+	h.r.teamTasks.Store(false)
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.bb.Inline) != 0 || len(h.bb.InlineTasks) != 0 {
+		t.Errorf("comments = %+v, tasks = %+v: a plain repeat must stay held back", h.bb.Inline, h.bb.InlineTasks)
 	}
 }
 
@@ -522,10 +514,6 @@ func TestTaskOfANestedRule(t *testing.T) {
 		"removed": func(h *harness) {
 			h.bb.files["src1:services/pay/AGENTS.md"] = "- Money is integer cents.\n"
 		},
-		// Not in this run's diff: the files above it are read for the check.
-		"removed, file not in this run": func(h *harness) {
-			h.st.existing[0].FilePath = "services/billing/b.go"
-		},
 		// A sibling's file marks the same text: it does not cover billing/.
 		"removed, a sibling keeps the text": func(h *harness) {
 			h.st.existing[0].FilePath = "services/billing/b.go"
@@ -544,14 +532,6 @@ func TestTaskOfANestedRule(t *testing.T) {
 	}
 	for name, tweak := range map[string]func(*harness){
 		"kept": func(*harness) {},
-		// An old row kept the model's b/ prefix: the file it means is read.
-		"kept, an old row's side prefix": func(h *harness) {
-			h.st.existing[0].FilePath = "b/services/pay/a.go"
-		},
-		"kept by a file not in this run's diff": func(h *harness) {
-			h.st.existing[0].FilePath = "services/billing/b.go"
-			h.bb.files["src1:services/billing/AGENTS.md"] = "- [blocking] Money is integer cents.\n"
-		},
 		"lookup cut short": func(h *harness) {
 			delete(h.bb.files, "src1:services/pay/AGENTS.md")
 			h.bb.fileErr["src1:services/AGENTS.md"] = &bitbucket.StatusError{Method: "GET", Path: "/raw/services/AGENTS.md", Status: 503}

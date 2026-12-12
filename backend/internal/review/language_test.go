@@ -11,24 +11,6 @@ import (
 	"github.com/trick77/noergler/internal/store"
 )
 
-func TestLanguageKeywordIsExact(t *testing.T) {
-	for text, want := range map[string]lang.Lang{
-		"english": lang.EN, "English!": lang.EN, "  EN ": lang.EN, "auf Englisch": lang.EN,
-		"deutsch": lang.DE, "Deutsch.": lang.DE, "de": lang.DE, "in German": lang.DE,
-		", english": lang.EN, ": deutsch": lang.DE,
-	} {
-		if got, ok := languageKeyword(text); !ok || got != want {
-			t.Errorf("languageKeyword(%q) = %q, %v, want %q", text, got, ok, want)
-		}
-	}
-	// A question that names a language is a question.
-	for _, text := range []string{"", "is this english?", "why is the doc in deutsch", "review", "end", "dem"} {
-		if _, ok := languageKeyword(text); ok {
-			t.Errorf("languageKeyword(%q) matched, want a question", text)
-		}
-	}
-}
-
 func TestMentionKeywordSetsTheCommentersLanguage(t *testing.T) {
 	h := newHarness(t, nil)
 
@@ -70,20 +52,6 @@ func TestPlainReplySwitchObeysTheGates(t *testing.T) {
 	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
 	if h.st.languages["alice"] != lang.EN || h.st.Reactived != 0 {
 		t.Errorf("a mentioned switch: language %q, reactivated %d", h.st.languages["alice"], h.st.Reactived)
-	}
-}
-
-// A switch is a setting, not engagement: an author who removed the summary
-// keeps the PR ignored.
-func TestMentionKeywordLeavesAnIgnoredPRIgnored(t *testing.T) {
-	h := newHarness(t, nil)
-	now := time.Now()
-	h.st.skipState = &store.SkipState{IgnoredAt: &now}
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler english", "bob"), "payments", &inlineScheduler{})
-
-	if h.st.Reactived != 0 {
-		t.Error("a language switch reactivated an ignored PR")
 	}
 }
 

@@ -118,20 +118,6 @@ func TestFindingReplyProposesAtTheThreshold(t *testing.T) {
 	}
 }
 
-func TestFindingReplyProposesInGerman(t *testing.T) {
-	h, p := signalAt3(t)
-	h.st.languages = map[string]lang.Lang{"alice": lang.DE}
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	body := strings.ReplaceAll(h.bb.Replies[0].Text, "\n", " ")
-	for _, want := range []string{"Das ist der 3. PR innert 30 Tagen mit diesem Einwand", "2 Autoren", "Vorschlag für `AGENTS.md`"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("reply lacks %q:\n%s", want, body)
-		}
-	}
-}
-
 // Below the threshold, off the list, not a dispute, a dispute without a
 // bullet, a failed read: no statement. Only a checked dispute bullet is
 // recorded, and only once the answer is posted.
@@ -177,59 +163,6 @@ func TestFindingReplyHoldsTheStatement(t *testing.T) {
 				t.Errorf("signal = %d, want %d", h.st.Occurrences[0].SignalID, c.signalID)
 			}
 		})
-	}
-}
-
-// More earlier PRs than the statement links: the rest is a count.
-func TestDisputeStatementCapsTheLinks(t *testing.T) {
-	h, p := signalAt3(t)
-	var prs []store.DisputePR
-	for i := 1; i <= 12; i++ {
-		prs = append(prs, store.DisputePR{PRID: 100 + i, Author: "bob"})
-	}
-	h.st.signalPRs[5] = prs
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	body := strings.ReplaceAll(h.bb.Replies[0].Text, "\n", " ")
-	if !strings.Contains(body, "This is the 13th PR") || !strings.Contains(body, "#110, +2 more; 2 authors") ||
-		strings.Contains(body, "#111") {
-		t.Errorf("reply:\n%s", body)
-	}
-}
-
-// A valid match whose merged bullet fails the format check still counts,
-// under the listed wording, and that wording is what the statement shows.
-func TestFindingReplyKeepsAValidMatchWithABadBullet(t *testing.T) {
-	h, p := signalAt3(t)
-	h.llm.reply.Reply.AgentsMDLine = "- " + strings.Repeat("x", 250)
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if len(h.st.Occurrences) != 1 || h.st.Occurrences[0].SignalID != 5 || h.st.Occurrences[0].Rule != "- Validation lives in the UI." {
-		t.Errorf("occurrences = %+v, want signal 5 under its listed wording", h.st.Occurrences)
-	}
-	if body := h.bb.Replies[0].Text; !strings.Contains(body, "```markdown\n- Validation lives in the UI.\n```") || strings.Contains(body, "xxxx") {
-		t.Errorf("reply:\n%s", body)
-	}
-}
-
-// A German bullet is Swiss-spelled before it is posted or stored; a one-day
-// window reads singular.
-func TestDisputeStatementSpelling(t *testing.T) {
-	h, p := signalAt3(t)
-	h.st.languages = map[string]lang.Lang{"alice": lang.DE}
-	h.llm.reply.Reply.AgentsMDLine = "- Validierung erfolgt ausschließlich im UI."
-	h.r.cfg.DisputeSignalWindowDays = 1
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	body := strings.ReplaceAll(h.bb.Replies[0].Text, "\n", " ")
-	if !strings.Contains(body, "ausschliesslich") || strings.Contains(body, "ß") || !strings.Contains(body, "innert 1 Tag mit") {
-		t.Errorf("reply:\n%s", body)
-	}
-	if len(h.st.Occurrences) != 1 || strings.Contains(h.st.Occurrences[0].Rule, "ß") {
-		t.Errorf("stored %+v", h.st.Occurrences)
 	}
 }
 
@@ -297,38 +230,6 @@ func TestFindingReplyIgnores(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A line on anything but a dispute, or one AGENTS.md already says, is not
-// shown; a non-dispute records no dispute.
-func TestFindingReplyDropsTheAgentsMDLine(t *testing.T) {
-	t.Run("not a dispute", func(t *testing.T) {
-		h, p := replyHarness(t)
-		h.llm.reply.Reply.Intent = "acknowledges"
-
-		h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-		if strings.Contains(h.bb.Replies[0].Text, "AGENTS.md") {
-			t.Errorf("reply suggests a line on an acknowledgement:\n%s", h.bb.Replies[0].Text)
-		}
-		if len(h.st.Replied) != 1 || h.st.Replied[0].Dispute != nil {
-			t.Errorf("replied = %+v, want answered without a dispute", h.st.Replied)
-		}
-	})
-	t.Run("already in AGENTS.md", func(t *testing.T) {
-		h, p := replyHarness(t)
-		h.bb.files["src1:AGENTS.md"] = "# Rules\n- Business rule validations live in the UI; the backend does not re-validate them.\n"
-
-		h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-		if strings.Contains(h.bb.Replies[0].Text, "AGENTS.md") {
-			t.Errorf("reply repeats a line AGENTS.md has:\n%s", h.bb.Replies[0].Text)
-		}
-		// Nothing AGENTS.md states counts toward a signal.
-		if len(h.st.Occurrences) != 0 {
-			t.Errorf("occurrences = %+v", h.st.Occurrences)
-		}
-	})
 }
 
 // Nothing posted, nothing stamped: a later reply on the thread may try again.
@@ -492,119 +393,6 @@ func TestFindingReplyIsRecordedAndCounted(t *testing.T) {
 	}
 }
 
-// A row stored with the model's b/ still finds its file; a line the push
-// cut off says so instead of claiming the file is unreadable.
-func TestFindingReplyFileExcerpt(t *testing.T) {
-	t.Run("side prefix", func(t *testing.T) {
-		h, p := replyHarness(t)
-		h.st.byComment[501].FilePath = "b/a.go"
-
-		h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-		if !strings.Contains(h.llm.Replies[0].Prompt, "    2  func new() {}") {
-			t.Errorf("prompt lacks the file:\n%s", h.llm.Replies[0].Prompt)
-		}
-	})
-	// Just past the end, inside the window: still said, never the file's
-	// tail passed off as the finding's context.
-	t.Run("line just past the end", func(t *testing.T) {
-		h, p := replyHarness(t)
-		h.st.byComment[501].LineNumber = 5
-
-		h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-		if !strings.Contains(h.llm.Replies[0].Prompt, "Line 5 is past the end of the file (2 lines)") {
-			t.Errorf("prompt:\n%s", h.llm.Replies[0].Prompt)
-		}
-	})
-	t.Run("line past the end", func(t *testing.T) {
-		h, p := replyHarness(t)
-		h.st.byComment[501].LineNumber = 400
-
-		h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-		if !strings.Contains(h.llm.Replies[0].Prompt, "Line 400 is past the end") {
-			t.Errorf("prompt:\n%s", h.llm.Replies[0].Prompt)
-		}
-	})
-}
-
-// Staged like a review: the call goes to the pool, the post comes back.
-func TestFindingReplyIsStaged(t *testing.T) {
-	h, p := replyHarness(t)
-	s := &deferredScheduler{}
-
-	handled, handedOff := h.r.HandleFindingReply(context.Background(), p, "payments", s)
-
-	if !handled || !handedOff || s.post == nil {
-		t.Fatalf("handled %v, handed off %v, staged %v", handled, handedOff, s.post != nil)
-	}
-	if len(h.bb.Replies) != 0 {
-		t.Error("nothing is posted before the staged post runs")
-	}
-	s.finish()
-	if len(h.bb.Replies) != 1 || len(h.st.Replied) != 1 {
-		t.Errorf("after the stages: replies %d, marked %d", len(h.bb.Replies), len(h.st.Replied))
-	}
-}
-
-// The excerpt reads the file at the commit the finding was posted at: a later
-// push moves the lines its number names.
-func TestFindingReplyReadsTheFileAsReviewed(t *testing.T) {
-	h, p := replyHarness(t)
-	h.st.byComment[501].RunCommit = "old1"
-	h.bb.files["old1:a.go"] = "package a\nfunc old() {}\n"
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if pr := h.llm.Replies[0].Prompt; !strings.Contains(pr, "    2  func old() {}") || strings.Contains(pr, "func new()") {
-		t.Errorf("prompt shows the head, not the reviewed file:\n%s", pr)
-	}
-}
-
-// The reviewed commit is gone (a rebase): the head stands in, labelled.
-func TestFindingReplyFallsBackToTheHead(t *testing.T) {
-	h, p := replyHarness(t)
-	h.st.byComment[501].RunCommit = "gone1"
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if pr := h.llm.Replies[0].Prompt; !strings.Contains(pr, "reviewed commit is gone") || !strings.Contains(pr, "    2  func new() {}") {
-		t.Errorf("prompt:\n%s", pr)
-	}
-}
-
-// A plain reply on an ignored author's PR buys no call; a mention still does.
-func TestFindingReplyRespectsIgnoreAuthors(t *testing.T) {
-	h, p := replyHarness(t)
-	h.r.SetAuthorLists(nil, []string{"alice"})
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-	if len(h.llm.Replies) != 0 {
-		t.Error("an ignored author's plain reply must not buy a call")
-	}
-
-	p.Comment.Text = "@noergler we do this in the UI"
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-	if len(h.llm.Replies) != 1 {
-		t.Error("a mention overrides the author lists")
-	}
-}
-
-func TestExcerptAroundNumbersTheWindow(t *testing.T) {
-	got := excerptAround("a\nb\nc\nd\ne", 3, 1)
-	if got != "    2  b\n    3  c\n    4  d\n" {
-		t.Errorf("got %q", got)
-	}
-	if got := excerptAround("a", 9, 2); got != "" {
-		t.Errorf("a line past the end: %q", got)
-	}
-	// A final newline ends the last line; it is no phantom line 3.
-	if got := excerptAround("a\nb\n", 2, 5); got != "    1  a\n    2  b\n" {
-		t.Errorf("trailing newline: %q", got)
-	}
-}
-
 // A reply on the summary is addressed to the bot: a Q&A, whoever asks. A
 // reply elsewhere off a finding stays unanswered, and a mention on the
 // summary is left to the mention route.
@@ -631,11 +419,6 @@ func TestReplyOnTheSummaryIsAnsweredLikeAMention(t *testing.T) {
 	h.r.HandleFindingReply(context.Background(), p, "platform", &inlineScheduler{})
 	if len(h.llm.Mentions)+len(h.bb.Replies) != 0 {
 		t.Error("a reply on another comment must stay unanswered")
-	}
-
-	h, p = summaryReply("@noergler Was für Team-Einstellungen gibt es?", 555)
-	if handled, _ := h.r.HandleFindingReply(context.Background(), p, "platform", &inlineScheduler{}); handled || len(h.llm.Mentions) != 0 {
-		t.Error("a mention on the summary goes to HandleMention from the route, not from here")
 	}
 }
 

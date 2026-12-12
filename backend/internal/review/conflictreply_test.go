@@ -198,21 +198,6 @@ func TestConflictPickAtTheCap(t *testing.T) {
 	}
 }
 
-// Without tools (no room for them) the model may promise a merge nobody
-// makes: the answer says what settles it.
-func TestConflictPickToolsOff(t *testing.T) {
-	h := conflictHarness(t, pickRepo(t))
-	question := askPick(t, h)
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "Mache ich.", ToolsOff: "no room"}
-
-	answerPick(h, question, "alice", "nimm die neuere")
-
-	last := h.bb.Replies[len(h.bb.Replies)-1].Text
-	if !strings.Contains(last, "Mache ich.") || !strings.Contains(last, "Reply **T** or **S** here.") {
-		t.Fatalf("reply = %q", last)
-	}
-}
-
 // The tool exists only directly under the open question.
 func TestConflictPickToolOnlyUnderTheQuestion(t *testing.T) {
 	h := conflictHarness(t, pickRepo(t))

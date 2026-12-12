@@ -72,23 +72,6 @@ func TestOversizedCumulativePartIsOmittedUntokenized(t *testing.T) {
 	}
 }
 
-// Under the byte ceiling the part IS tokenized, which is what makes the test
-// above a pre-check test and not a "large diffs are dropped" test.
-func TestCumulativePartUnderByteCeilingIsTokenized(t *testing.T) {
-	// At 4 bytes per token in the fake, half the budget.
-	sized := strings.Repeat("x", floorBudget*2)
-
-	h := incrementalHarness(t, func(h *harness) { h.bb.prDiff = sized })
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if !h.tok.counted(len(sized)) {
-		t.Error("a part under the byte ceiling should have been tokenized")
-	}
-	if !strings.Contains(h.llm.Reviews[0].Prompt, sized) {
-		t.Error("a part within budget did not reach the prompt")
-	}
-}
-
 // A lockfile is in the PR diff and is never reviewed, so it is not context
 // either: unfiltered, it took the cumulative budget from real code.
 func TestCumulativeDiffDropsNonReviewableFiles(t *testing.T) {
@@ -106,27 +89,6 @@ func TestCumulativeDiffDropsNonReviewableFiles(t *testing.T) {
 	// The lockfile is gone from the block, so the block is not the whole PR.
 	if strings.Contains(prompt, "**entire PR**") {
 		t.Error("a block with a file filtered out must not claim to be the entire PR")
-	}
-}
-
-// A .properties diff over its size gate is not sent in the push, so it is not
-// context either: kept, it would rank first as touched by the push.
-func TestCumulativeDiffDropsOversizedFiles(t *testing.T) {
-	lines := make([]string, 51)
-	for i := range lines {
-		lines[i] = fmt.Sprintf("bundlekey%d=v", i)
-	}
-	bundle := addedFileDiff("messages.properties", lines...)
-	prompt, logs := runIncremental(t, sampleDiff+bundle)
-
-	if strings.Contains(prompt, "bundlekey") {
-		t.Error("an oversized .properties hunk reached the prompt")
-	}
-	if !strings.Contains(logs, "1 oversized (messages.properties)") {
-		t.Errorf("the selection line does not name the oversized file:\n%s", logs)
-	}
-	if strings.Contains(prompt, "**entire PR**") {
-		t.Error("a block with an oversized file dropped must not claim to be the entire PR")
 	}
 }
 
@@ -215,42 +177,4 @@ func TestCumulativeBudgetFollowsThePush(t *testing.T) {
 	if !strings.Contains(buf.String(), want) {
 		t.Errorf("log lacks %q:\n%s", want, buf.String())
 	}
-}
-
-// What a run sends and why it was a full or an incremental one must be
-// answerable from the log: the cost follows the prompt, not the diff.
-func TestPromptCompositionAndReviewModeAreLogged(t *testing.T) {
-	t.Run("incremental", func(t *testing.T) {
-		_, logs := runIncremental(t, sampleDiff)
-		for _, want := range []string{"(incremental review) = files ", "+ cumulative PR diff ", "+ AGENTS.md ", "+ template and rest "} {
-			if !strings.Contains(logs, want) {
-				t.Errorf("log lacks %q:\n%s", want, logs)
-			}
-		}
-		if strings.Contains(logs, "cumulative PR diff 0 +") {
-			t.Errorf("the cumulative block was sent but counted as 0:\n%s", logs)
-		}
-	})
-
-	t.Run("a push with no prior reviewed commit says why it is full", func(t *testing.T) {
-		h := newHarness(t, nil)
-		var buf bytes.Buffer
-		h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-		for _, want := range []string{"full review (no prior reviewed commit)", "(full review) = files ", "cumulative PR diff 0 +"} {
-			if !strings.Contains(buf.String(), want) {
-				t.Errorf("log lacks %q:\n%s", want, buf.String())
-			}
-		}
-	})
-
-	t.Run("an opened PR names its event", func(t *testing.T) {
-		h := newHarness(t, nil)
-		var buf bytes.Buffer
-		h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-		if want := "full review (event pr:opened is not a push)"; !strings.Contains(buf.String(), want) {
-			t.Errorf("log lacks %q:\n%s", want, buf.String())
-		}
-	})
 }

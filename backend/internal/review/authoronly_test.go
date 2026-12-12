@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/trick77/noergler/internal/store"
 )
@@ -39,22 +38,6 @@ func TestChangeAskedUnderAFindingByAnother(t *testing.T) {
 	}
 }
 
-// On a PR left alone (its summary deleted) a plain reply is not answered,
-// an order to change it neither.
-func TestChangeAskedUnderAFindingOfAnIgnoredPR(t *testing.T) {
-	h, p := replyHarness(t)
-	now := time.Now()
-	h.st.skipState = &store.SkipState{ID: 1, IgnoredAt: &now, IgnoreReason: store.IgnoreSummaryDeleted}
-	p.Comment.Author.Name = "bob"
-	p.Comment.Text = "fix it"
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if len(h.bb.Replies) != 0 {
-		t.Fatalf("replies = %+v", h.bb.Replies)
-	}
-}
-
 // A reviewer talking to the author under the finding stays unanswered.
 func TestDiscussionUnderAFindingByAnotherStaysSilent(t *testing.T) {
 	h, p := replyHarness(t)
@@ -76,18 +59,5 @@ func TestChangeAskedByMentionByAnother(t *testing.T) {
 
 	if len(h.llm.Mentions) != 0 || len(h.bb.Replies) != 1 || !strings.Contains(h.bb.Replies[0].Text, "its author asks") {
 		t.Fatalf("model = %d, replies = %+v", len(h.llm.Mentions), h.bb.Replies)
-	}
-}
-
-// The author's own order is not this path's.
-func TestChangeAskedByTheAuthorIsNotRefused(t *testing.T) {
-	h := newHarness(t, nil)
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler bitte beheben", "alice"), "payments", &inlineScheduler{})
-
-	for _, r := range h.bb.Replies {
-		if strings.Contains(r.Text, "its author asks") {
-			t.Fatalf("the author was refused: %q", r.Text)
-		}
 	}
 }

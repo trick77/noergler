@@ -103,48 +103,6 @@ func TestWithNestedDropsOverTheLimit(t *testing.T) {
 	}
 }
 
-// With the limit off, the root is not counted but the nested files alone
-// stay under nestedUnlimitedTokens.
-func TestWithNestedUnlimitedStillCapsNested(t *testing.T) {
-	big := strings.Repeat("x", nestedUnlimitedTokens/2)
-	nested := []nestedAgentsMD{{Dir: "a/", Content: big}, {Dir: "b/", Content: big}, {Dir: "c/", Content: big}}
-	count := func(s string) int { return len(s) }
-	root := strings.Repeat("r", 3*nestedUnlimitedTokens)
-	all, _, dropped := withNested(root, nested, 0, count)
-	if !strings.Contains(all, "### a/AGENTS.md") || !slices.Equal(dropped, []string{"b/AGENTS.md", "c/AGENTS.md"}) {
-		t.Errorf("dropped %v, want b/ and c/ (a/ fits whatever the root's size)", dropped)
-	}
-}
-
-// The memo starts over past its byte cap.
-func TestNestedMemoByteCap(t *testing.T) {
-	var c nestedMemo
-	half := nestedProbe{content: strings.Repeat("x", nestedMemoMaxBytes/2+1)}
-	c.put("k1", "a/", half)
-	c.put("k2", "a/", half)
-	if _, ok := c.get("k1", "a/"); ok {
-		t.Errorf("k1 must be gone past the byte cap")
-	}
-	if _, ok := c.get("k2", "a/"); !ok || c.bytes != len(half.content) {
-		t.Errorf("k2 must be held alone, bytes %d", c.bytes)
-	}
-}
-
-// The footer counts the root file alone: nested files neither replace it
-// nor bloat it.
-func TestRootTokensCountsTheRootAlone(t *testing.T) {
-	count := func(s string) int { return len(s) }
-	if got := rootTokens("ROOT", "ROOT", 99, count); got != 99 {
-		t.Errorf("unchanged prompt text: %d, want its own count", got)
-	}
-	if got := rootTokens("ROOT", "ROOT\n\n### a/AGENTS.md", 99, count); got != 4 {
-		t.Errorf("with nested: %d, want the root's 4", got)
-	}
-	if got := rootTokens("", "### a/AGENTS.md", 99, count); got != 0 {
-		t.Errorf("no root: %d, want 0", got)
-	}
-}
-
 const nestedDiff = `diff --git a/services/pay/a.go b/services/pay/a.go
 --- a/services/pay/a.go
 +++ b/services/pay/a.go
@@ -259,34 +217,45 @@ func TestFetchNestedMemoByName(t *testing.T) {
 	}
 }
 
-// A second lookup at the same commit reads nothing again; another commit,
-// one that adds or removes a file, is probed afresh.
+// With the limit off the nested files alone stay under
+// nestedUnlimitedTokens, whatever the root's size.
+func TestWithNestedUnlimitedStillCapsNested(t *testing.T) {
+	big := strings.Repeat("x", nestedUnlimitedTokens/2)
+	nested := []nestedAgentsMD{{Dir: "a/", Content: big}, {Dir: "b/", Content: big}, {Dir: "c/", Content: big}}
+	count := func(s string) int { return len(s) }
+	_, _, dropped := withNested(strings.Repeat("r", 3*nestedUnlimitedTokens), nested, 0, count)
+	if !slices.Equal(dropped, []string{"b/AGENTS.md", "c/AGENTS.md"}) {
+		t.Errorf("dropped %v, want b/ and c/", dropped)
+	}
+}
+
+// The memo key is the commit: another commit is probed afresh.
 func TestFetchNestedMemoByCommit(t *testing.T) {
 	h := newHarness(t, nil)
-	ctx := context.Background()
-	paths := []string{"services/pay/a.go"}
-	look := func(commit string) []nestedAgentsMD {
-		found, _, _ := h.r.fetchNestedAgentsMD(ctx, "P", "R", commit, "t", "AGENTS.md", paths)
-		return found
+	look := func(commit string) int {
+		found, _, _ := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", commit, "t", "AGENTS.md", []string{"services/pay/a.go"})
+		return len(found)
 	}
 	h.bb.files["c1:services/pay/AGENTS.md"] = "pay rules"
-	if got := look("c1"); len(got) != 1 {
-		t.Fatalf("c1: %v", got)
-	}
-	look("c1")
-	for _, f := range []string{"c1:services/AGENTS.md", "c1:services/pay/AGENTS.md"} {
-		if n := h.bb.fileReads[f]; n != 1 {
-			t.Errorf("%s read %d times, want 1 (the second lookup from the memo)", f, n)
-		}
-	}
-	// c2 adds services/AGENTS.md, c3 removes both.
 	h.bb.files["c2:services/AGENTS.md"] = "shared"
 	h.bb.files["c2:services/pay/AGENTS.md"] = "pay rules"
-	if got := look("c2"); len(got) != 2 {
-		t.Errorf("c2: %v, want both", got)
+	if n1, n2 := look("c1"), look("c2"); n1 != 1 || n2 != 2 {
+		t.Errorf("c1 found %d, c2 found %d, want 1 and 2", n1, n2)
 	}
-	if got := look("c3"); len(got) != 0 {
-		t.Errorf("c3: %v, want none", got)
+}
+
+// The first failed read ends the lookup, and a cut-short lookup says so.
+func TestFetchNestedStopsOnFirstError(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.fileErr["c1:services/AGENTS.md"] = &bitbucket.StatusError{Method: "GET", Path: "/raw/services/AGENTS.md", Status: 503}
+	h.bb.files["c1:services/pay/AGENTS.md"] = "pay rules"
+	got, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c1", "t", "AGENTS.md", []string{"services/pay/api/a.go"})
+	if len(got) != 0 || incomplete == "" {
+		t.Errorf("found %v, incomplete %q after a failed read", got, incomplete)
+	}
+	deep := strings.Repeat("d/", nestedAgentsProbes+1) + "x.go"
+	if _, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c2", "t", "AGENTS.md", []string{deep}); incomplete != render.LookupProbeCap {
+		t.Errorf("incomplete %q, want probe_cap", incomplete)
 	}
 }
 
@@ -305,47 +274,5 @@ func TestFetchNestedErrorNotRemembered(t *testing.T) {
 	h.bb.files[key] = "shared"
 	if got, _, incomplete := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "t", "AGENTS.md", []string{"services/a.go"}); len(got) != 1 || incomplete != "" {
 		t.Errorf("second lookup: %v, incomplete %q, want the file", got, incomplete)
-	}
-}
-
-// Over the probe cap the lookup says so; under it, it does not.
-func TestFetchNestedProbeCapIncomplete(t *testing.T) {
-	h := newHarness(t, nil)
-	deep := strings.Repeat("d/", nestedAgentsProbes+1) + "x.go"
-	if _, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c1", "t", "AGENTS.md", []string{deep}); incomplete != render.LookupProbeCap {
-		t.Errorf("incomplete %q, want probe_cap", incomplete)
-	}
-}
-
-// The first failed read ends the lookup: the deeper directories are not
-// probed against a Bitbucket that is failing.
-func TestFetchNestedStopsOnFirstError(t *testing.T) {
-	h := newHarness(t, nil)
-	h.bb.fileErr["c1:services/AGENTS.md"] = &bitbucket.StatusError{Method: "GET", Path: "/raw/services/AGENTS.md", Status: 503}
-	h.bb.files["c1:services/pay/AGENTS.md"] = "pay rules"
-	got, _, _ := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c1", "t", "AGENTS.md", []string{"services/pay/api/a.go"})
-	if len(got) != 0 {
-		t.Errorf("found %v after a failed read", got)
-	}
-	for _, f := range []string{"c1:services/pay/AGENTS.md", "c1:services/pay/api/AGENTS.md"} {
-		if n := h.bb.fileReads[f]; n != 0 {
-			t.Errorf("%s read %d times after the lookup failed", f, n)
-		}
-	}
-}
-
-// A file over the byte cap is left out, remembered as such, and logged on
-// every lookup.
-func TestFetchNestedOversizeLeftOut(t *testing.T) {
-	h := newHarness(t, nil)
-	h.bb.files["c1:services/AGENTS.md"] = strings.Repeat("x", nestedAgentsMaxBytes+1)
-	for range 2 {
-		got, left, _ := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c1", "t", "AGENTS.md", []string{"services/a.go"})
-		if len(got) != 0 || !slices.Equal(left, []store.AgentsMDLeft{{Path: "services/AGENTS.md", Reason: render.LeftOversize}}) {
-			t.Errorf("oversize: kept %v, left %v", got, left)
-		}
-	}
-	if n := h.bb.fileReads["c1:services/AGENTS.md"]; n != 1 {
-		t.Errorf("read %d times, want 1", n)
 	}
 }

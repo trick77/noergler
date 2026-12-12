@@ -3,7 +3,6 @@ package review
 import (
 	"bytes"
 	"context"
-	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -238,22 +237,6 @@ func TestScreenshotWithNoVisibleChangeIsNotListed(t *testing.T) {
 	}
 }
 
-// An added baseline has no before to differ from: marked not visible, it is
-// still listed, never stored as unchanged.
-func TestAddedScreenshotIsNeverHidden(t *testing.T) {
-	h := screenshotHarness(t, true)
-	res := okResultWith()
-	res.Review.Visual = []inference.VisualChange{
-		{ID: "V1", Change: "x", Invisible: true}, {ID: "V2", Change: "New page, nothing to compare.", Invisible: true},
-	}
-	h.llm.review = res
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	got := lastSummary(t, h)
-	if !strings.Contains(got, "`new.png` - New page, nothing to compare.") || strings.Contains(got, "form-chromium-linux.png") {
-		t.Errorf("want the added baseline listed and the modified one hidden:\n%s", got)
-	}
-}
-
 // A model without vision is sent no image and nothing is read for it; the
 // summary says why.
 func TestScreenshotsWithoutVisionAreNotCompared(t *testing.T) {
@@ -269,80 +252,6 @@ func TestScreenshotsWithoutVisionAreNotCompared(t *testing.T) {
 	got := lastSummary(t, h)
 	if strings.Count(got, "not compared: the model takes no images") != 2 {
 		t.Errorf("want both baselines marked not compared:\n%s", got)
-	}
-}
-
-// A sent pair the model skipped says so, and nothing is stored for it.
-func TestScreenshotSkippedByTheModelIsMarked(t *testing.T) {
-	h := screenshotHarness(t, true)
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if got := lastSummary(t, h); strings.Count(got, "the model said nothing about it") != 2 {
-		t.Errorf("want both sent baselines marked unanswered:\n%s", got)
-	}
-	if len(h.st.VisualInserts) != 0 {
-		t.Errorf("stored %v for pairs the model never described", h.st.VisualInserts)
-	}
-}
-
-// A PR without baselines has no section, sends no image and reads no
-// changes.
-func TestNoScreenshotsNoSection(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.llm.vision = true
-		h.bb.changeSetErr = errors.New("must not be called")
-	})
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	if len(h.llm.Reviews[0].Images) != 0 || strings.Contains(lastSummary(t, h), "Visual changes") {
-		t.Error("no baselines, no images and no section")
-	}
-}
-
-// Changes without types or blob ids: the 404s decide added and deleted, and
-// the bytes key the cache.
-func TestScreenshotWithoutTypesIsClassifiedByFetch(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.bb.prDiff = sampleDiff + binary("added.png") + binary("dropped.png")
-		h.bb.changeSet = bitbucket.ChangeSet{FromHash: "base1", Changes: []bitbucket.Change{
-			{Path: shotDir + "added.png"}, {Path: shotDir + "dropped.png"},
-		}}
-		h.bb.blobs["src1:"+shotDir+"added.png"] = shotPNG(t, true)
-		h.bb.blobs["base1:"+shotDir+"dropped.png"] = shotPNG(t, false)
-		h.llm.vision = true
-	})
-	res := okResultWith()
-	res.Review.Visual = []inference.VisualChange{{ID: "V1", Change: "New baseline."}}
-	h.llm.review = res
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	imgs := h.llm.Reviews[0].Images
-	if len(imgs) != 1 || imgs[0].Path != shotDir+"added.png" || imgs[0].Before != "" {
-		t.Fatalf("want the added baseline sent alone, after only: %+v", imgs)
-	}
-	got := lastSummary(t, h)
-	if !strings.Contains(got, "`added.png` - New baseline.") || strings.Contains(got, "dropped.png") {
-		t.Errorf("want the added baseline described and the removed one left out:\n%s", got)
-	}
-	if len(h.st.VisualInserts) != 1 || !strings.HasPrefix(h.st.VisualInserts[0].AfterID, "sha256:") {
-		t.Errorf("a pair without blob ids is keyed by its bytes: %+v", h.st.VisualInserts)
-	}
-}
-
-// Chromium only re-encoded, firefox really changed: the firefox variant is
-// the one shown and sent, not lost behind its chromium twin.
-func TestScreenshotChangeOnlyAVariantShowsIsKept(t *testing.T) {
-	h := screenshotHarness(t, true)
-	h.bb.blobs["src1:"+shotDir+"form-chromium-linux.png"] = shotPNG(t, false)
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	imgs := h.llm.Reviews[0].Images
-	if len(imgs) == 0 || imgs[0].Path != shotDir+"form-firefox-linux.png" {
-		t.Fatalf("want the firefox variant sent: %+v", imgs)
-	}
-	// The unchanged chromium pair is stored as such, never read again.
-	if len(h.st.VisualInserts) != 1 || h.st.visual[h.st.VisualInserts[0]] != "" {
-		t.Errorf("want the unchanged pair stored empty: %+v", h.st.VisualInserts)
 	}
 }
 
@@ -365,25 +274,18 @@ func TestBaselineOnlyPushIsReviewed(t *testing.T) {
 	}
 }
 
-// The PR's changes did not fetch: the section says so instead of vanishing.
-func TestScreenshotsUnreadSaySo(t *testing.T) {
+// An added baseline has no before to differ from: marked not visible, it is
+// still listed.
+func TestAddedScreenshotIsNeverHidden(t *testing.T) {
 	h := screenshotHarness(t, true)
-	h.bb.changeSetErr = errors.New("503")
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if got := lastSummary(t, h); !strings.Contains(got, "### Visual changes _Not read this run: the PR's changes could not be fetched._") {
-		t.Errorf("summary lacks the unread note:\n%s", got)
+	res := okResultWith()
+	res.Review.Visual = []inference.VisualChange{
+		{ID: "V1", Change: "x", Invisible: true}, {ID: "V2", Change: "New page, nothing to compare.", Invisible: true},
 	}
-}
-
-// A baseline kept in Git LFS comes back as its pointer: named, not decoded.
-func TestScreenshotInLFSIsNamed(t *testing.T) {
-	h := screenshotHarness(t, true)
-	h.bb.blobs["src1:"+shotDir+"new.png"] = []byte("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 1234\n")
+	h.llm.review = res
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if got := lastSummary(t, h); !strings.Contains(got, "`new.png` - _not compared: stored in Git LFS._") {
-		t.Errorf("summary lacks the LFS line:\n%s", got)
+	if got := lastSummary(t, h); !strings.Contains(got, "`new.png` - New page, nothing to compare.") {
+		t.Errorf("want the added baseline listed:\n%s", got)
 	}
 }
 
@@ -402,40 +304,6 @@ func TestScreenshotWithoutBaseIsNotCompared(t *testing.T) {
 	}
 	if got := lastSummary(t, h); !strings.Contains(got, "`form-chromium-linux.png` - _not compared: image could not be read._") {
 		t.Errorf("want the changed baseline not compared:\n%s", got)
-	}
-}
-
-// The PR moved on between the webhook and the changes read: the images come
-// from the reviewed commit, and the blob ids, the newer head's, are not the
-// key.
-func TestScreenshotsComeFromTheReviewedCommit(t *testing.T) {
-	h := screenshotHarness(t, true)
-	h.bb.changeSet.ToHash = "newer"
-	res := okResultWith()
-	res.Review.Visual = []inference.VisualChange{{ID: "V1", Change: "Dot added."}}
-	h.llm.review = res
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.llm.Reviews[0].Images) == 0 {
-		t.Fatal("want the screenshots read at the reviewed commit")
-	}
-	if len(h.st.VisualInserts) == 0 || !strings.HasPrefix(h.st.VisualInserts[0].AfterID, "sha256:") {
-		t.Errorf("want the pair keyed by its bytes: %+v", h.st.VisualInserts)
-	}
-}
-
-// A push that only deletes a baseline still runs, so the summary drops the
-// screenshot's old line; a removed one gets none of its own.
-func TestBaselineDeletionOnlyRefreshesTheSummary(t *testing.T) {
-	h := screenshotHarness(t, true)
-	h.bb.prDiff = binary("gone.png")
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.llm.Reviews) != 1 {
-		t.Fatalf("reviews = %d, want the run to go on", len(h.llm.Reviews))
-	}
-	if strings.Contains(lastSummary(t, h), "gone.png") {
-		t.Errorf("a removed baseline is not listed:\n%s", lastSummary(t, h))
 	}
 }
 

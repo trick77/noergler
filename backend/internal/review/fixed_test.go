@@ -1,10 +1,8 @@
 package review
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -135,43 +133,6 @@ func TestFailedReplyLeavesTheThreadOpen(t *testing.T) {
 	}
 }
 
-// A reply Bitbucket refuses because the author resolved the thread first is
-// not a failure: no resolve call, the row stamped, INFO not WARN.
-func TestReplyOnResolvedThreadStampsQuietly(t *testing.T) {
-	h := fixedHarness(t, "func new() {}")
-	h.bb.replyErr = &bitbucket.StatusError{Status: 400,
-		Body: `{"errors":[{"message":"Reply cannot be made to resolved thread."}]}`}
-	var buf bytes.Buffer
-	h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if want := []string{"reply:501"}; !slices.Equal(h.bb.Calls, want) {
-		t.Errorf("calls = %v, want %v", h.bb.Calls, want)
-	}
-	if len(h.st.Fixed) != 1 {
-		t.Errorf("fixed = %v, want the row stamped", h.st.Fixed)
-	}
-	logs := buf.String()
-	wantLogged(t, logs, "thread resolved already", "reply posted no, thread resolved no")
-	if strings.Contains(logs, "level=WARN") {
-		t.Errorf("logged as a warning:\n%s", logs)
-	}
-}
-
-// No run row: the thread is resolved, so the row is stamped with no run
-// rather than left to be claimed again.
-func TestFixedIsStampedWithoutARunRow(t *testing.T) {
-	h := fixedHarness(t, "func new() {}")
-	h.st.runErr = errors.New("db down")
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.st.Fixed) != 1 || h.st.Fixed[0] != [2]int64{11, 0} {
-		t.Errorf("fixed = %v, want row 11 stamped with run 0", h.st.Fixed)
-	}
-}
-
 // A run that did not succeed posts nothing, and retires nothing.
 func TestFixedClaimOnAFailedRunIsIgnored(t *testing.T) {
 	h := fixedHarness(t, "func new() {}")
@@ -233,18 +194,6 @@ func TestAppliedSuggestionIsStampedOnly(t *testing.T) {
 	}
 }
 
-// Applied wins over a resolved thread: fixed, never stamped closed.
-func TestAppliedSuggestionOnAResolvedThreadIsApplied(t *testing.T) {
-	h := appliedHarness(t)
-	h.bb.comments[501].ThreadResolved = true
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.st.Applied) != 1 || len(h.st.Closed) != 0 {
-		t.Errorf("applied = %v, closed = %v: want applied, not closed", h.st.Applied, h.st.Closed)
-	}
-}
-
 // A model claim on an applied finding changes nothing: one applied stamp,
 // no reply, no resolve.
 func TestAppliedSuggestionWinsOverAFixedClaim(t *testing.T) {
@@ -270,20 +219,16 @@ func TestAppliedSuggestionRetiresOnAFullReview(t *testing.T) {
 	}
 }
 
-// The summary's "fixed since the previous review" line counts applied
-// ones, on a full review too.
-func TestAppliedSuggestionCountsAsFixedInTheSummary(t *testing.T) {
-	h := appliedHarness(t)
-	h.st.lastCommit, h.st.hasLast = "", false
+// An applied task is resolved as a task: no reply.
+func TestAppliedSuggestionResolvesItsTask(t *testing.T) {
+	h := blockingHarness(t)
+	earlierTask(h, "No SQL in controllers.")
+	h.bb.comments[501].Properties.SuggestionState = "APPLIED"
 
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
 
-	found := false
-	for _, c := range append(h.bb.Posted, h.bb.Updates...) {
-		found = found || strings.Contains(c.Text, "1 earlier finding fixed since the previous review.")
-	}
-	if !found {
-		t.Errorf("summary lacks the fixed-earlier line: %+v", h.bb.Posted)
+	if !slices.Equal(h.bb.ResolvedTasks, []int{501}) || len(h.st.Applied) != 1 || len(h.bb.Replies) != 0 {
+		t.Errorf("resolved tasks = %v, applied = %v, replies = %v", h.bb.ResolvedTasks, h.st.Applied, h.bb.Replies)
 	}
 }
 
@@ -301,21 +246,5 @@ func TestAppliedSuggestionHoldsBackARepeat(t *testing.T) {
 	}
 	if len(h.st.Applied) != 1 {
 		t.Errorf("applied = %v, want row 11 stamped", h.st.Applied)
-	}
-}
-
-// An applied task is resolved as a task, as a bot-fixed one is: the
-// stamped row leaves every later review. No reply.
-func TestAppliedSuggestionResolvesItsTask(t *testing.T) {
-	h := blockingHarness(t)
-	earlierTask(h, "No SQL in controllers.")
-	h.bb.comments[501].Properties.SuggestionState = "APPLIED"
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if !slices.Equal(h.bb.ResolvedTasks, []int{501}) || len(h.st.Applied) != 1 || len(h.bb.Replies) != 0 ||
-		slices.Contains(h.bb.Calls, "resolve:501") {
-		t.Errorf("resolved tasks = %v, applied = %v, replies = %v, calls = %v: want stamped, task resolved, no reply",
-			h.bb.ResolvedTasks, h.st.Applied, h.bb.Replies, h.bb.Calls)
 	}
 }

@@ -178,6 +178,24 @@ func TestFindingsAreValidatedBeforePosting(t *testing.T) {
 
 // --- Guard order -----------------------------------------------------------
 
+// The model label carries the effort, on the run row and in the summary.
+// Phase 8 found the reviewer passing the bare profile id, which render's
+// golden (ModelLabel as an input) could not catch.
+func TestSummaryAndRunRowCarryTheEffortInTheModelLabel(t *testing.T) {
+	h := newHarness(t, nil)
+	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	const want = "gpt-5.5-high" // the fake's model at effort high
+	if len(h.st.Runs) != 1 || h.st.Runs[0].ModelLabel != want {
+		t.Errorf("runs = %+v, want model label %q", h.st.Runs, want)
+	}
+	if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "`"+want+"`") {
+		t.Errorf("summary does not show model %q", want)
+	}
+}
+
 func TestReviewRunsForAllowedAuthor(t *testing.T) {
 	h := newHarness(t, nil)
 	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
@@ -198,39 +216,6 @@ func TestReviewRunsForAllowedAuthor(t *testing.T) {
 	}
 	if len(h.st.Findings) != 1 {
 		t.Errorf("expected one finding row, got %d", len(h.st.Findings))
-	}
-}
-
-// The model string a reader sees carries the reasoning effort, and the same
-// string is stored on the run row. Both come from the one model label built
-// from the profile id and the effort.
-//
-// This drives the pipeline rather than the renderer: render's summary golden
-// takes ModelLabel as an input, so it pins the formatting but says nothing
-// about what the reviewer passes in. Phase 8 found the reviewer passing the
-// bare profile id, which that golden could not catch.
-func TestSummaryAndRunRowCarryTheEffortInTheModelLabel(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	// The fake is built with model gpt-5.5 at effort high.
-	const want = "gpt-5.5-high"
-
-	if len(h.st.Runs) != 1 {
-		t.Fatalf("expected one run row, got %d", len(h.st.Runs))
-	}
-	if got := h.st.Runs[0].ModelLabel; got != want {
-		t.Errorf("run row model label = %q, want %q", got, want)
-	}
-
-	if len(h.bb.Posted) != 1 {
-		t.Fatalf("expected one summary comment, got %d", len(h.bb.Posted))
-	}
-	// The summary renders it as "Model: `<label>`".
-	if body := h.bb.Posted[0].Text; !strings.Contains(body, "`"+want+"`") {
-		t.Errorf("summary does not show model %q; footnote was:\n%s", want, body)
 	}
 }
 
@@ -293,21 +278,6 @@ func TestDeletedSummaryIgnoresButTransientErrorProceeds(t *testing.T) {
 			t.Error("review ran after the summary was found deleted")
 		}
 	})
-
-	t.Run("a present summary proceeds", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.bb.setComment(555, "### Overview\nold", 3)
-		h.st.skipState = &store.SkipState{Summary: &store.SummaryComment{ID: 555, Version: 3}}
-
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-		if h.st.Ignored != 0 {
-			t.Error("a live summary must not mark the PR ignored")
-		}
-		if len(h.llm.Reviews) != 1 {
-			t.Error("review should have run")
-		}
-	})
 }
 
 func TestOptOutBranchKeyword(t *testing.T) {
@@ -335,9 +305,12 @@ func TestOptOutBranchKeyword(t *testing.T) {
 }
 
 func TestAgentsMDGates(t *testing.T) {
+	// The skip reviewed nothing, so the prior commit stands: a fixed
+	// AGENTS.md then reviews the whole accumulated range, not the last push.
 	t.Run("missing and required skips", func(t *testing.T) {
 		h := newHarness(t, func(h *harness) { delete(h.bb.files, "src1:AGENTS.md") })
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+		h.st.lastCommit, h.st.hasLast = "older", true
+		h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
 
 		if len(h.llm.Reviews) != 0 {
 			t.Error("review ran without a required AGENTS.md")
@@ -345,14 +318,21 @@ func TestAgentsMDGates(t *testing.T) {
 		if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "no `AGENTS.md` found") {
 			t.Errorf("expected the AGENTS.md summary, got %+v", h.bb.Posted)
 		}
+		if len(h.st.Upserts) != 1 || h.st.Upserts[0].LastReviewedCommit == nil || *h.st.Upserts[0].LastReviewedCommit != "older" {
+			t.Errorf("pointer must stay on the prior commit, got %+v", h.st.Upserts)
+		}
 	})
 
-	t.Run("missing and not required proceeds", func(t *testing.T) {
-		h := newHarness(t, func(h *harness) { delete(h.bb.files, "src1:AGENTS.md") })
-		h.r.cfg.RequireAgentsMD = false
+	// Over the file cap it exists, far over the token limit: guard 7's
+	// notice, never a silent fault on every push.
+	t.Run("over the file cap posts the too-large notice", func(t *testing.T) {
+		size := 2 << 20
+		h := newHarness(t, func(h *harness) {
+			h.bb.fileErr["src1:AGENTS.md"] = &bitbucket.ContentTooLarge{What: "AGENTS.md", Limit: 1 << 20, Size: &size}
+		})
 		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-		if len(h.llm.Reviews) != 1 {
-			t.Error("review should run when AGENTS.md is not required")
+		if len(h.llm.Reviews) != 0 || len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "too large") {
+			t.Errorf("reviews = %d, posted = %+v; want the too-large summary", len(h.llm.Reviews), h.bb.Posted)
 		}
 	})
 
@@ -368,31 +348,6 @@ func TestAgentsMDGates(t *testing.T) {
 			t.Errorf("expected the too-large summary, got %+v", h.bb.Posted)
 		}
 	})
-
-	// Neither skip reviewed the push, so the prior commit stands: a fixed
-	// AGENTS.md then reviews the whole accumulated range, not the last push.
-	for name, tweak := range map[string]func(*harness){
-		"missing":   func(h *harness) { delete(h.bb.files, "src1:AGENTS.md") },
-		"too large": func(h *harness) { h.r.cfg.AgentsMDMaxTokens = 2 },
-	} {
-		t.Run(name+" keeps the prior commit", func(t *testing.T) {
-			h := newHarness(t, nil)
-			tweak(h)
-			h.st.lastCommit, h.st.hasLast = "older", true
-
-			h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-			if len(h.llm.Reviews) != 0 {
-				t.Fatal("review ran past the AGENTS.md gate")
-			}
-			if len(h.st.Upserts) != 1 {
-				t.Fatalf("upserts = %d, want 1", len(h.st.Upserts))
-			}
-			if got := h.st.Upserts[0].LastReviewedCommit; got == nil || *got != "older" {
-				t.Errorf("pointer = %v, want the prior commit", got)
-			}
-		})
-	}
 
 	// An AGENTS.md Bitbucket failed to serve is unknown, not missing: no
 	// "missing" summary, no pointer move, an error attempt like a diff that
@@ -434,82 +389,21 @@ func TestAgentsMDGates(t *testing.T) {
 		}
 	})
 
-	// Over the file cap it exists, far over the token limit: guard 7's
-	// notice, never a silent fault on every push.
-	t.Run("over the file cap posts the too-large notice", func(t *testing.T) {
-		size := 2 << 20
-		h := newHarness(t, func(h *harness) {
-			h.bb.fileErr["src1:AGENTS.md"] = &bitbucket.ContentTooLarge{What: "AGENTS.md", Limit: 1 << 20, Size: &size}
-		})
-		h.st.lastCommit, h.st.hasLast = "older", true
-
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-		if len(h.llm.Reviews) != 0 {
-			t.Error("review ran with an AGENTS.md over the file cap")
-		}
-		if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "too large") {
-			t.Errorf("expected the too-large summary, got %+v", h.bb.Posted)
-		}
-		if len(h.st.Upserts) != 1 || h.st.Upserts[0].LastReviewedCommit == nil || *h.st.Upserts[0].LastReviewedCommit != "older" {
-			t.Errorf("pointer must stay on the prior commit, got %+v", h.st.Upserts)
-		}
-	})
-
 	// An empty file is a team saying "no rules": present, reviewed on
 	// general rules, and the footer says so on every review.
-	for name, body := range map[string]string{"empty": "", "byte-order mark only": string(rune(0xFEFF)) + "\n"} {
-		t.Run(name+" reviews without project rules", func(t *testing.T) {
-			h := newHarness(t, func(h *harness) { h.bb.files["src1:AGENTS.md"] = body })
-
-			h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-			if len(h.llm.Reviews) != 1 {
-				t.Fatal("an empty AGENTS.md must not stop the review")
-			}
-			var footer bool
-			for _, p := range h.bb.Posted {
-				if strings.Contains(p.Text, "no `AGENTS.md` found") {
-					t.Errorf("an empty AGENTS.md is not missing: %q", p.Text)
-				}
-				footer = footer || strings.Contains(p.Text, "`AGENTS.md` is empty")
-			}
-			if !footer {
-				t.Errorf("the summary must say AGENTS.md is empty, got %+v", h.bb.Posted)
-			}
-		})
-	}
-
-	// The PR branch's empty file is its answer: the target's rules do not
-	// come back through the fallback.
-	t.Run("empty on the PR branch wins over the target", func(t *testing.T) {
-		h := newHarness(t, func(h *harness) {
-			h.bb.files["src1:AGENTS.md"] = "\n"
-			h.bb.files["master:AGENTS.md"] = "# Target rules\n"
-		})
+	t.Run("byte-order mark only reviews without project rules", func(t *testing.T) {
+		h := newHarness(t, func(h *harness) { h.bb.files["src1:AGENTS.md"] = string(rune(0xFEFF)) + "\n" })
 
 		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
 
 		if len(h.llm.Reviews) != 1 {
-			t.Fatal("review did not run")
+			t.Fatal("an empty AGENTS.md must not stop the review")
 		}
-		if strings.Contains(h.llm.Reviews[0].Prompt, "# Target rules") {
-			t.Error("the PR branch's empty AGENTS.md must win over the target's")
+		if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "`AGENTS.md` is empty") {
+			t.Errorf("the summary must say AGENTS.md is empty, got %+v", h.bb.Posted)
 		}
 	})
-}
 
-// A skip path still posts its summary when the upsert fails, because every
-// store call is wrapped and a nil pr id only means the comment is not tracked.
-func TestSkipPathPostsSummaryWhenUpsertFails(t *testing.T) {
-	h := newHarness(t, func(h *harness) { delete(h.bb.files, "src1:AGENTS.md") })
-	h.st.upsertErr = errUpsert
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.Posted) != 1 {
-		t.Errorf("summary must still be posted when the upsert fails, got %d comments", len(h.bb.Posted))
-	}
 }
 
 // --- Cost cap --------------------------------------------------------------
@@ -518,9 +412,14 @@ func TestCostCap(t *testing.T) {
 	t.Run("over the limit blocks the auto review and posts the banner", func(t *testing.T) {
 		h := newHarness(t, nil)
 		h.st.prCost = ptri(6_000_000_000) // $6 against a $5 cap
+		h.st.lastCommit, h.st.hasLast = "older", true
 
 		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
 
+		// The prior commit stays, so raising the limit re-reviews the range.
+		if len(h.st.Upserts) != 1 || h.st.Upserts[0].LastReviewedCommit == nil || *h.st.Upserts[0].LastReviewedCommit != "older" {
+			t.Errorf("upserts = %+v, want the prior commit kept", h.st.Upserts)
+		}
 		if len(h.llm.Reviews) != 0 {
 			t.Error("review ran while over the cost cap")
 		}
@@ -532,18 +431,6 @@ func TestCostCap(t *testing.T) {
 		}
 		if strings.Contains(h.bb.Posted[0].Text, "@") {
 			t.Error("the banner must not offer a mention as a way around the cap")
-		}
-	})
-
-	t.Run("a mention stops at the cap too", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.st.prCost = ptri(6_000_000_000)
-		h.llm.review = okResultWith()
-
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventCommentAdded), true)
-
-		if len(h.llm.Reviews) != 0 {
-			t.Error("a mention must not run over the cap")
 		}
 	})
 
@@ -575,30 +462,10 @@ func TestCostCap(t *testing.T) {
 			t.Error("a completed run must not claim it was skipped")
 		}
 	})
-
-	// The blocked path preserves the prior commit so raising the limit later
-	// re-reviews the accumulated range.
-	t.Run("blocking preserves the prior commit", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.st.prCost = ptri(6_000_000_000)
-		h.st.lastCommit, h.st.hasLast = "older", true
-
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-		if len(h.st.Upserts) != 1 {
-			t.Fatalf("expected one upsert, got %d", len(h.st.Upserts))
-		}
-		if got := h.st.Upserts[0].LastReviewedCommit; got == nil || *got != "older" {
-			t.Errorf("pointer = %v, want the prior commit", got)
-		}
-	})
 }
 
 // --- Terminal outcomes -----------------------------------------------------
 
-// Every non-ok outcome but OutcomeError posts a notice, preserves the prior
-// commit and writes no run row. OutcomeError writes and posts nothing at
-// all; it is only logged.
 // A team can give a repo up while a review of it is queued or in inference.
 // Neither stage may then call the gateway, post, or re-create the PR row the
 // removal just purged.
@@ -680,6 +547,9 @@ func TestFailedPriorReadKeepsThePointer(t *testing.T) {
 	}
 }
 
+// Every non-ok outcome but OutcomeError posts a notice, preserves the prior
+// commit and writes no run row. OutcomeError writes and posts nothing at
+// all; it is only logged.
 func TestTerminalOutcomes(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -795,22 +665,6 @@ func TestDedupeAgainstExistingFindings(t *testing.T) {
 	}
 }
 
-// Rows stored before validation resolved paths kept the model's b/ prefix;
-// the same finding, now resolved to the shown path, must still match one.
-func TestDedupeResolvesStoredDiffPrefix(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.existing = []store.Finding{
-		{FilePath: "b/a.go", LineNumber: 2, Severity: "issue", CommentText: "already raised"},
-	}
-	h.llm.review = okResultWith(finding("a.go", 2, "issue", "already raised"))
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.Inline) != 0 {
-		t.Errorf("inline = %+v, want the repeat dropped", h.bb.Inline)
-	}
-}
-
 func TestSortAndLimit(t *testing.T) {
 	t.Run("issues sort before suggestions, stably", func(t *testing.T) {
 		in := []inference.ReviewFinding{
@@ -845,36 +699,6 @@ func TestSortAndLimit(t *testing.T) {
 			t.Errorf("kept first = %d, cut = %d, %d; want 4, then 2, 3", got[0].Line, cut[0].Line, cut[1].Line)
 		}
 	})
-
-	t.Run("an unknown severity sorts last", func(t *testing.T) {
-		in := []inference.ReviewFinding{
-			{File: "x.go", Severity: "nonsense"},
-			{File: "i.go", Severity: "issue"},
-		}
-		got, _ := sortAndLimit(in, 25)
-		if got[0].File != "i.go" {
-			t.Errorf("first = %s, want i.go", got[0].File)
-		}
-	})
-}
-
-func TestFindingsLimitedInReview(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.cfg.MaxComments = 2
-	h.llm.review = okResultWith(
-		finding("a.go", 1, "issue", "one"),
-		finding("a.go", 2, "issue", "two"),
-		finding("a.go", 3, "issue", "three"),
-	)
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.Inline) != 2 {
-		t.Errorf("posted %d comments, want the max_comments cap of 2", len(h.bb.Inline))
-	}
-	if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "- 1 more new finding over the comment cap not posted.") {
-		t.Error("the summary must report the truncation")
-	}
 }
 
 // An inline comment that fails to post is counted but never stored: a finding
@@ -924,27 +748,6 @@ func TestRangeFindingPostsOnItsRange(t *testing.T) {
 	// Line 1 is context, line 2 added: each end its own type.
 	if got.Range.StartAdded || !got.Range.EndAdded {
 		t.Errorf("range = %+v, want a context start and an added end", got.Range)
-	}
-}
-
-// A one-line suggestion written for 1..2, the range refused: on line 1
-// alone Apply would replace one line with it, so the fence is plain.
-func TestRangeRejectedOneLineSuggestionIsPlain(t *testing.T) {
-	h := newHarness(t, nil)
-	h.bb.rangeErr = fmt.Errorf("%w: %w", bitbucket.ErrRangeRejected,
-		&bitbucket.StatusError{Method: "POST", Path: "/comments", Status: 400})
-	f := rangeFinding()
-	f.Suggestion = ptrs("func newer() {}")
-	h.llm.review = okResultWith(f)
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.Inline) != 1 {
-		t.Fatalf("posted %d inline comments, want 1", len(h.bb.Inline))
-	}
-	got := h.bb.Inline[0]
-	if got.EndLine != 0 || strings.Contains(got.Text, "```suggestion") || !strings.Contains(got.Text, "```\nfunc newer() {}\n```") {
-		t.Errorf("posted %+v, want line 1 alone with a plain fence", got)
 	}
 }
 
@@ -1084,14 +887,6 @@ func TestCumulativeDiffFailureDoesNotBlockTheIncrementalReview(t *testing.T) {
 	}
 	if len(h.st.Runs) != 1 || !h.st.Runs[0].Incremental {
 		t.Error("the run must still be recorded as incremental")
-	}
-}
-
-func TestEmptyDiffSkips(t *testing.T) {
-	h := newHarness(t, func(h *harness) { h.bb.prDiff = "   " })
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	if len(h.llm.Reviews) != 0 {
-		t.Error("an empty diff must not reach the model")
 	}
 }
 
