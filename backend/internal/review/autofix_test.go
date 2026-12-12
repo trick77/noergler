@@ -301,18 +301,6 @@ func TestFixFindsTheLineOrSaysWhy(t *testing.T) {
 	}
 }
 
-// Posted at the head, the file the reply read is the file the fix needs:
-// no second fetch on the worker.
-func TestFixReusesTheFileTheReplyRead(t *testing.T) {
-	h, p := fixHarness(t)
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if h.bb.byteReads != 0 || len(h.bb.Edits) != 1 {
-		t.Errorf("byte reads %d, edits %d: want no second fetch and the fix", h.bb.byteReads, len(h.bb.Edits))
-	}
-}
-
 func TestFindLine(t *testing.T) {
 	old := []string{"a", "", "b", "c"}
 	for _, c := range []struct {

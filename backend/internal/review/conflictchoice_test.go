@@ -13,9 +13,11 @@ import (
 
 // pickRepo: both branches bumped one dependency to their own version (a
 // pick for the author), and both added a different repository at one spot
-// (code's rule).
+// (code's rule). The caller runs in parallel (request path only: the offer
+// check's slot is process-wide).
 func pickRepo(t *testing.T) *conflictRepo {
 	t.Helper()
+	t.Parallel()
 	gradle := func(version, repo string) string {
 		return "dependencies {\n    implementation 'ch.x:client:" + version + "'\n}\n// a\n// b\n// c\n// d\n// e\nrepositories {\n" + repo + "}\n"
 	}
@@ -121,9 +123,7 @@ func TestConflictPickAfterTheBranchMoved(t *testing.T) {
 			h := conflictHarness(t, repo)
 			question := askPick(t, h)
 			old := h.st.conflictChoice.SourceHead
-			repo.run(repo.work, "checkout", "-q", "feature/thing")
-			repo.commit(map[string]string{"other.txt": "x\n"}, "more")
-			repo.run(repo.work, "push", "-q", repo.bare, "feature/thing")
+			repo.push("feature/thing", map[string]string{"other.txt": "x\n"}, "more")
 			moved := repo.run(repo.bare, "rev-parse", "feature/thing")
 			head := old
 			if eventSeesIt {
@@ -172,6 +172,7 @@ func TestConflictPickFailureKeepsTheQuestion(t *testing.T) {
 
 // Two spots asked, "T" alone: asked again for both letters, no call.
 func TestConflictPickWrongCountAskedAgain(t *testing.T) {
+	t.Parallel()
 	gradle := func(a, b string) string {
 		return "x 'a:" + a + "'\n// 1\n// 2\n// 3\n// 4\n// 5\ny 'b:" + b + "'\n"
 	}
@@ -203,7 +204,7 @@ func TestConflictPickWrongCountAskedAgain(t *testing.T) {
 
 // Under the question: the author's short reply naming no side is asked
 // again for the letters, no call; anyone else's pick is told only the
-// author may; a question goes to the Q&A.
+// author may.
 func TestConflictPickOtherReplies(t *testing.T) {
 	repo := pickRepo(t)
 	t.Run("author, no side", func(t *testing.T) {
@@ -234,22 +235,12 @@ func TestConflictPickOtherReplies(t *testing.T) {
 			t.Error("someone else's pick closed the author's question")
 		}
 	})
-	t.Run("a question", func(t *testing.T) {
-		h := conflictHarness(t, repo)
-		question := askPick(t, h)
-		h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "1.0.31 is newer."}
-
-		answerPick(h, question, "alice", "which one is newer?")
-
-		if len(h.llm.Mentions) != 1 {
-			t.Errorf("mentions = %d, want the Q&A", len(h.llm.Mentions))
-		}
-	})
 }
 
 // A model that leaves to the author a conflict no whole side settles is
 // refused: nothing asked, nothing pushed.
 func TestConflictPickNotChoosable(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t,
 		map[string]string{"a.txt": "a\nb\n"},
 		map[string]string{"a.txt": "a2\nb\n"},

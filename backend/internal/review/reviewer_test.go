@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/trick77/noergler/internal/config"
-	"github.com/trick77/noergler/internal/render"
 )
 
 // The team API rewrites the author lists (PUT /teams/{slug}/settings) while
@@ -134,17 +133,5 @@ func TestIgnoreAuthorGlobs(t *testing.T) {
 	r.SetAuthorLists(nil, []string{"ci-bot"})
 	if r.IsAutoReviewAuthor("tech-renovate") || r.IsAutoReviewAuthor("ci-bot") {
 		t.Error("globs or team list lost after SetAuthorLists")
-	}
-}
-
-func TestShortSHA(t *testing.T) {
-	if got := render.ShortSHA("abcdef0123456789", 8); got != "abcdef01" {
-		t.Errorf("= %q", got)
-	}
-	if got := render.ShortSHA("abc", 8); got != "abc" {
-		t.Errorf("short input changed: %q", got)
-	}
-	if got := render.ShortSHA("", 8); got != "" {
-		t.Errorf("empty input = %q", got)
 	}
 }

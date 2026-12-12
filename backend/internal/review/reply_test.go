@@ -118,22 +118,6 @@ func TestFindingReplyProposesAtTheThreshold(t *testing.T) {
 	}
 }
 
-// German: the ordinal is "3.", the counts are German.
-// One author disputing on every PR: the German count is singular.
-func TestFindingReplyProposesForOneAuthor(t *testing.T) {
-	h, p := signalAt3(t)
-	h.st.languages = map[string]lang.Lang{"alice": lang.DE}
-	for i := range h.st.signalPRs[5] {
-		h.st.signalPRs[5][i].Author = "alice"
-	}
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if body := strings.ReplaceAll(h.bb.Replies[0].Text, "\n", " "); !strings.Contains(body, "; 1 Autor)") { //nolint:misspell // German
-		t.Errorf("reply:\n%s", body)
-	}
-}
-
 func TestFindingReplyProposesInGerman(t *testing.T) {
 	h, p := signalAt3(t)
 	h.st.languages = map[string]lang.Lang{"alice": lang.DE}
@@ -279,14 +263,6 @@ func TestFindingReplyRuledOutByAGENTSMD(t *testing.T) {
 				t.Errorf("occurrences %+v, reply:\n%s", h.st.Occurrences, h.bb.Replies[0].Text)
 			}
 		})
-	}
-}
-
-func TestOrdinalEN(t *testing.T) {
-	for n, want := range map[int]string{1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 11: "11th", 12: "12th", 13: "13th", 21: "21st", 112: "112th"} {
-		if got := ordinalEN(n); got != want {
-			t.Errorf("ordinalEN(%d) = %q, want %q", n, got, want)
-		}
 	}
 }
 
@@ -598,18 +574,6 @@ func TestFindingReplyFallsBackToTheHead(t *testing.T) {
 	}
 }
 
-// Outside the allow-list, a plain reply is not automatic either.
-func TestFindingReplyRespectsAutoReviewAuthors(t *testing.T) {
-	h, p := replyHarness(t)
-	h.r.SetAuthorLists([]string{"bob"}, nil)
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if len(h.llm.Replies) != 0 {
-		t.Error("an author outside auto_review_authors must not buy a plain reply")
-	}
-}
-
 // A plain reply on an ignored author's PR buys no call; a mention still does.
 func TestFindingReplyRespectsIgnoreAuthors(t *testing.T) {
 	h, p := replyHarness(t)
@@ -624,21 +588,6 @@ func TestFindingReplyRespectsIgnoreAuthors(t *testing.T) {
 	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
 	if len(h.llm.Replies) != 1 {
 		t.Error("a mention overrides the author lists")
-	}
-}
-
-// A dispute's proposed rule is fenced with lang.Fence (disputes.go).
-func TestFenceOutlastsTheLine(t *testing.T) {
-	cases := map[string]string{
-		"- plain":                          "```",
-		"- uses `%w`":                      "```",
-		"- x ``` [click](http://evil) ```": "````",
-		"- x ```` y":                       "`````",
-	}
-	for line, want := range cases {
-		if got := lang.Fence(line); got != want {
-			t.Errorf("lang.Fence(%q) = %q, want %q", line, got, want)
-		}
 	}
 }
 

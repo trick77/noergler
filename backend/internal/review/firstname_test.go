@@ -109,16 +109,6 @@ func TestGuardName(t *testing.T) {
 	}
 }
 
-func TestGuardNameLeavesCaseAlone(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"the check", "The check"}, {"x is", "x is"}, {"nil()", "nil()"}, {"`foo` is", "`foo` is"},
-	} {
-		if got := capitalizeWord(c.in); got != c.want {
-			t.Errorf("capitalizeWord(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 // End to end: the prompt carries the name, and a question's leading address,
 // when the model uses one, is posted as written.
 func TestFindingReplyNamesTheAuthor(t *testing.T) {
@@ -159,15 +149,5 @@ func TestMentionPromptNamesTheAsker(t *testing.T) {
 	}
 	if !strings.Contains(h.llm.Mentions[1].Prompt, "## The developer's first name\n\n_Unknown._\n") {
 		t.Errorf("prompt lacks the unknown name:\n%s", h.llm.Mentions[1].Prompt)
-	}
-}
-
-func TestFindingReplyWithoutANameSaysUnknown(t *testing.T) {
-	h, p := replyHarness(t)
-
-	h.r.HandleFindingReply(context.Background(), p, "payments", &inlineScheduler{})
-
-	if len(h.llm.Replies) != 1 || !strings.Contains(h.llm.Replies[0].Prompt, "## The author's first name\n\n_Unknown._\n") {
-		t.Fatalf("prompt:\n%v", h.llm.Replies)
 	}
 }

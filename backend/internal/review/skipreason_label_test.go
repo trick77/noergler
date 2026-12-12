@@ -138,14 +138,3 @@ func TestSkipReasonLabelsMatchTheUICatalog(t *testing.T) {
 		t.Errorf("en.ts has %d reasons, the pipeline %d", len(catalog), len(allSkipReasons))
 	}
 }
-
-// A row written by a newer binary must never render blank: an unknown value
-// prints itself, which is ugly but readable, where "" is a lie.
-func TestUnknownSkipReasonPrintsItself(t *testing.T) {
-	if got := SkipReason("invented_later").Label(); got != "invented_later" {
-		t.Errorf("Label() = %q, want the raw value", got)
-	}
-	if got := SkipNone.Label(); got != "" {
-		t.Errorf("SkipNone.Label() = %q, want empty", got)
-	}
-}

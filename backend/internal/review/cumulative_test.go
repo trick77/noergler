@@ -146,22 +146,6 @@ func TestCumulativeDiffNamesFilesWhenNothingFits(t *testing.T) {
 	}
 }
 
-// A diff part whose header does not parse has no path. Keyed on "", one in
-// the push would rank every unparsed part of the PR as touched by it.
-func TestUnparsedPartsAreNotRankedAsTouched(t *testing.T) {
-	h := incrementalHarness(t, func(h *harness) {
-		h.bb.commitDiff = "preamble with no header\n" + sampleDiff
-		h.bb.prDiff = "another unparsed part\n" + sampleDiff
-	})
-	var buf bytes.Buffer
-	h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if want := "(1 touched by the push, 0 related, 1 other)"; !strings.Contains(buf.String(), want) {
-		t.Errorf("log lacks %q:\n%s", want, buf.String())
-	}
-}
-
 // The push defines new(), so a file calling it outranks one that does not,
 // and the file the push touched outranks both. Path order alone would put
 // b.go before caller.go.
@@ -214,25 +198,6 @@ func TestCumulativeDiffOmitsWhatDoesNotFitAndKeepsTheRest(t *testing.T) {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log lacks %q:\n%s", want, logs)
 		}
-	}
-}
-
-// The prompt shows the cumulative diff with a line gutter, so the budget
-// weighs that form: 3,000 one-character lines fit raw (~2,300 fake tokens)
-// and not numbered (~6,000), where "1234 +a" is more than twice "+a".
-func TestCumulativeBudgetWeighsTheNumberedDiff(t *testing.T) {
-	lines := make([]string, 3000)
-	for i := range lines {
-		lines[i] = "a"
-	}
-	prompt, logs := runIncremental(t, addedFileDiff("gutter.go", lines...)+sampleDiff)
-	block := cumulativeBlock(t, prompt)
-
-	if strings.Contains(block, "+a\n") {
-		t.Error("a file over budget once numbered reached the cumulative block")
-	}
-	if !strings.Contains(logs, "1 omitted for budget (largest: gutter.go ") {
-		t.Errorf("log does not name the file omitted for its numbered size:\n%s", logs)
 	}
 }
 

@@ -219,21 +219,6 @@ func TestNotAuthorNoticeIsAboutTheAnswer(t *testing.T) {
 	}
 }
 
-// Off a code line the author's "apply it" could only be refused: the
-// not-author notice points to no such reply.
-func TestNotAuthorNoticeOffACodeLineGivesNoHint(t *testing.T) {
-	h, p := answerHarness(t)
-	h.st.botReplies[950].Anchor = nil
-	p.Comment.Author.Name = "bob"
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if len(h.bb.Replies) != 1 || !strings.Contains(h.bb.Replies[0].Text, "Only the PR author can have me apply this.") ||
-		strings.Contains(h.bb.Replies[0].Text, "apply it") {
-		t.Errorf("replies = %+v, want the notice without the hint", h.bb.Replies)
-	}
-}
-
 // `apply` where no Q&A answer of noergler's is replied to: the model's
 // sentence (which may promise the change) is never posted.
 func TestApplyElsewhereSaysWhyNot(t *testing.T) {

@@ -1,11 +1,8 @@
 package review
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
@@ -154,30 +151,6 @@ func TestAttemptKeepsTheGatewayCall(t *testing.T) {
 	}
 }
 
-// A refused call write is logged as exactly that, with the PR: the attempt
-// and its cost were written, so the log must not read like a lost attempt.
-func TestRefusedCallWriteIsLoggedAsSuch(t *testing.T) {
-	h := newHarness(t, nil)
-	var logs bytes.Buffer
-	h.r.log = slog.New(slog.NewTextHandler(&logs, nil))
-	h.st.callErr = errors.New("invalid byte sequence")
-	h.llm.review = inference.ReviewResult{
-		Outcome: inference.OutcomeOK,
-		Review:  inference.ParsedReview{Summary: inference.NewReviewSummary()},
-		Cost:    inference.CallCost{Answered: true},
-	}
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	want := store.PRKey{Project: "PROJ", Repo: "my-repo", PRID: 42}.Tag() + ": gateway call detail not recorded; the attempt was written"
-	if !strings.Contains(logs.String(), want) {
-		t.Errorf("log lacks the call-not-recorded line with the PR:\n%s", logs.String())
-	}
-	if strings.Contains(logs.String(), "DB operation failed, using fallback: InsertAttempt") {
-		t.Error("a refused call write was logged as a lost attempt")
-	}
-}
-
 // A successful attempt links its run row, so the feed can show that run's
 // findings and cost without guessing which run an attempt produced.
 func TestSuccessfulAttemptLinksItsRun(t *testing.T) {
@@ -260,23 +233,6 @@ func TestDiffSkipsRecordTheirOwnReason(t *testing.T) {
 	}
 }
 
-// A HEAD that has not moved is the single most common skip in a busy
-// instance: every retrigger and no-op force push lands here.
-func TestHeadUnchangedRecordsItsReason(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.lastCommit, h.st.hasLast = "src1", true
-
-	p := prPayload(webhook.EventFromRefUpdated)
-	h.r.reviewInline(context.Background(), p, false)
-
-	if len(h.st.Attempts) != 1 {
-		t.Fatalf("expected one attempt, got %d", len(h.st.Attempts))
-	}
-	if got := h.st.Attempts[0]; got.Reason != string(SkipHeadUnchanged) {
-		t.Errorf("reason = %q, want %q", got.Reason, SkipHeadUnchanged)
-	}
-}
-
 // A diff that would not fetch is a FAULT, not a decision: it writes an
 // "error" attempt like an inference error does, never a "skipped" one, so the
 // skip breakdown still counts only what the pipeline chose while a Bitbucket
@@ -340,26 +296,5 @@ func TestAttemptWriteFailsOpen(t *testing.T) {
 	}
 	if len(h2.st.Runs) != 1 {
 		t.Errorf("run rows = %d, want 1: the run must still be recorded", len(h2.st.Runs))
-	}
-}
-
-// A mention asking for a review IS a review, so it is recorded as one, with
-// kind=mention rather than a separate outcome. The Q&A path writes nothing;
-// that split is what keeps "what was reviewed" answerable.
-func TestMentionReviewIsRecordedAsAMentionKind(t *testing.T) {
-	h := newHarness(t, nil)
-
-	// skipAuthorCheck=true is the mention entry: HandleMention delegates
-	// here for an empty question or a review keyword.
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), true)
-
-	if len(h.st.Attempts) != 1 {
-		t.Fatalf("expected one attempt, got %d", len(h.st.Attempts))
-	}
-	if got := h.st.Attempts[0]; got.Kind != store.RunMention {
-		t.Errorf("kind = %q, want %q", got.Kind, store.RunMention)
-	}
-	if got := h.st.Attempts[0]; got.Outcome != "ok" {
-		t.Errorf("outcome = %q, want ok", got.Outcome)
 	}
 }

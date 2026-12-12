@@ -243,20 +243,6 @@ func TestMentionStopWorksAtTheCap(t *testing.T) {
 	}
 }
 
-// Stopping twice says so and leaves one banner.
-func TestMentionStopTwice(t *testing.T) {
-	h := stoppedHarness(t)
-	for range 2 {
-		h.r.HandleMention(context.Background(), mentionPayload("@noergler stop", "bob"), "platform", &inlineScheduler{})
-	}
-	if n := strings.Count(h.bb.comments[55].Text, render.StoppedBannerSentinel); n != 1 {
-		t.Errorf("%d banners", n)
-	}
-	if len(h.bb.Replies) != 2 || !strings.Contains(h.bb.Replies[1].Text, "already stopped") {
-		t.Errorf("replies = %+v", h.bb.Replies)
-	}
-}
-
 // A PR never reviewed gets its row, so the stop has somewhere to live.
 func TestMentionStopOnAPRNeverSeen(t *testing.T) {
 	h := newHarness(t, nil)

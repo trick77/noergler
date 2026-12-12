@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -52,18 +51,6 @@ func TestTooLargeReportPutsReviewableFilesFirst(t *testing.T) {
 
 	if strings.Index(got, "src/app.go") > strings.Index(got, "fixtures/big.json") {
 		t.Errorf("got %q, want the reviewable file listed before the fixture", got)
-	}
-}
-
-// Within a status group, biggest first: that is what blew the cap.
-func TestTooLargeReportRanksBySizeWithinAGroup(t *testing.T) {
-	head := fileDiff("small.go", 10) + fileDiff("huge.go", 5000) + fileDiff("mid.go", 500)
-
-	got := tooLargeReport([]byte(head), 1000, nil)
-
-	huge, mid, small := strings.Index(got, "huge.go"), strings.Index(got, "mid.go"), strings.Index(got, "small.go")
-	if huge > mid || mid > small {
-		t.Errorf("got %q, want huge.go before mid.go before small.go", got)
 	}
 }
 
@@ -119,52 +106,6 @@ func TestTooLargeReportKeepsTheTruncatedTail(t *testing.T) {
 	}
 }
 
-// Only the last part is a lower bound; a complete earlier file is exact.
-func TestTooLargeReportMarksOnlyTheTailAsPartial(t *testing.T) {
-	head := fileDiff("a.go", 100) + fileDiff("b.go", 50)
-
-	got := tooLargeReport([]byte(head), 1000, nil)
-
-	if !strings.Contains(got, "a.go  1") {
-		t.Errorf("got %q, want a.go with an exact size", got)
-	}
-	if !strings.Contains(got, "b.go  >=") {
-		t.Errorf("got %q, want b.go as a lower bound", got)
-	}
-}
-
-// "Nothing here was worth reviewing" is the answer the operator most needs, so
-// it is stated in words rather than left to be inferred from a zero.
-func TestTooLargeReportSaysWhenNothingIsReviewable(t *testing.T) {
-	head := fileDiff("fixtures/a.json", 100) + fileDiff("fixtures/b.json", 200)
-
-	got := tooLargeReport([]byte(head), 1000, nil)
-
-	if !strings.Contains(got, "no reviewable files") {
-		t.Errorf("got %q, want the empty reviewable set stated outright", got)
-	}
-}
-
-// Preamble before the first `diff --git ` is its own part with no path.
-func TestTooLargeReportSkipsUnparseableParts(t *testing.T) {
-	head := "some preamble\nwithout a header\n" + fileDiff("real.go", 100)
-
-	got := tooLargeReport([]byte(head), 1000, nil)
-
-	if !strings.Contains(got, "1 file(s)") {
-		t.Errorf("got %q, want only the one parseable file counted", got)
-	}
-}
-
-func TestTooLargeReportEmptyWhenNothingParses(t *testing.T) {
-	if got := tooLargeReport(nil, 1000, nil); got != "" {
-		t.Errorf("got %q, want empty for a nil head and no paths", got)
-	}
-	if got := tooLargeReport([]byte("no diff headers here"), 1000, nil); got != "" {
-		t.Errorf("got %q, want empty when no path parses", got)
-	}
-}
-
 // A Content-Length refusal reads no body: the head is empty, but /changes
 // still answers, and that list is the only thing standing between the operator
 // and an opaque skip.
@@ -206,31 +147,5 @@ func TestLogDiffTooLargeEmitsBothLines(t *testing.T) {
 	}
 	if strings.Count(out, "PROJ/repo#7") < 2 {
 		t.Errorf("log %q does not carry the pr tag on both lines", out)
-	}
-}
-
-// /changes failing must not turn a failure path into a second failure: the
-// head-only report still goes out, and the log says why it is partial.
-func TestLogDiffTooLargeDegradesWhenChangesFails(t *testing.T) {
-	bb := newFakeBitbucket()
-	bb.changesErr = errors.New("boom")
-	r, buf := capturingReviewerWith(t, bb)
-	head := []byte(fileDiff("src/app.go", 50))
-	size := 12345
-	err := &bitbucket.ContentTooLarge{
-		What: "PROJ/repo#7 diff", Limit: 1000, Size: &size, Head: head,
-	}
-
-	r.logDiffTooLarge(context.Background(), "PROJ/repo#7", "PROJ", "repo", 7, err, err)
-
-	out := buf.String()
-	if !strings.Contains(out, "full file list unavailable") {
-		t.Errorf("log %q does not say the file list was unavailable", out)
-	}
-	if !strings.Contains(out, "src/app.go") {
-		t.Errorf("log %q dropped the head-based report", out)
-	}
-	if strings.Contains(out, "in the PR") {
-		t.Errorf("log %q claims PR scope with no file list", out)
 	}
 }

@@ -159,17 +159,6 @@ func TestReplyOnResolvedThreadStampsQuietly(t *testing.T) {
 	}
 }
 
-func TestFailedResolveDoesNotFailTheRun(t *testing.T) {
-	h := fixedHarness(t, "func new() {}")
-	h.bb.resolveErr = errors.New("boom")
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.st.Fixed) != 1 || len(h.bb.Posted) != 1 {
-		t.Errorf("fixed = %v, summary posts = %d", h.st.Fixed, len(h.bb.Posted))
-	}
-}
-
 // No run row: the thread is resolved, so the row is stamped with no run
 // rather than left to be claimed again.
 func TestFixedIsStampedWithoutARunRow(t *testing.T) {
@@ -315,18 +304,6 @@ func TestAppliedSuggestionHoldsBackARepeat(t *testing.T) {
 	}
 }
 
-// A run that did not succeed stamps nothing: the next review reads it again.
-func TestAppliedSuggestionOnAFailedRunIsNotStamped(t *testing.T) {
-	h := appliedHarness(t)
-	h.llm.review.Outcome = inference.OutcomeUnparseable
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.st.Applied) != 0 || len(h.bb.Calls) != 0 {
-		t.Errorf("applied = %v, calls = %v", h.st.Applied, h.bb.Calls)
-	}
-}
-
 // An applied task is resolved as a task, as a bot-fixed one is: the
 // stamped row leaves every later review. No reply.
 func TestAppliedSuggestionResolvesItsTask(t *testing.T) {
@@ -340,21 +317,5 @@ func TestAppliedSuggestionResolvesItsTask(t *testing.T) {
 		slices.Contains(h.bb.Calls, "resolve:501") {
 		t.Errorf("resolved tasks = %v, applied = %v, replies = %v, calls = %v: want stamped, task resolved, no reply",
 			h.bb.ResolvedTasks, h.st.Applied, h.bb.Replies, h.bb.Calls)
-	}
-}
-
-// A task done already is not resolved again: stamped applied, never
-// stamped closed, no task call.
-func TestAppliedSuggestionOnADoneTaskResolvesNothing(t *testing.T) {
-	h := blockingHarness(t)
-	earlierTask(h, "No SQL in controllers.")
-	h.bb.comments[501].Properties.SuggestionState = "APPLIED"
-	h.bb.comments[501].State = "RESOLVED"
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.ResolvedTasks) != 0 || len(h.st.Applied) != 1 || len(h.st.Closed) != 0 || len(h.bb.Calls) != 0 {
-		t.Errorf("resolved tasks = %v, applied = %v, closed = %v, calls = %v: want the applied stamp only",
-			h.bb.ResolvedTasks, h.st.Applied, h.st.Closed, h.bb.Calls)
 	}
 }

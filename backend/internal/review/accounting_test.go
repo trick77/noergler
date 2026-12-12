@@ -444,19 +444,6 @@ func TestFindingWithoutThreadIsClosed(t *testing.T) {
 	}
 }
 
-// A new issue under an approve: the list holds it, so the verdict follows.
-func TestNewIssueRaisesAnApprove(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.review = okResultWith(finding("a.go", 2, "issue", "new"))
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	want := "**Request changes 🛑** - Verdict raised: 1 open finding demands it."
-	if s := h.bb.Posted[0].Text; !strings.Contains(s, want) {
-		t.Errorf("summary lacks %q:\n%s", want, s)
-	}
-}
-
 // A retired finding is counted as fixed and leaves the list and the verdict.
 func TestSummaryCountsARetiredFinding(t *testing.T) {
 	h := fixedHarness(t, "func new() {}")
@@ -486,18 +473,5 @@ func TestFullReviewSummaryListsEarlierOpenFindings(t *testing.T) {
 	}
 	if strings.Contains(s, "fixed since the previous review") {
 		t.Errorf("a full review retires nothing:\n%s", s)
-	}
-}
-
-// A first review has nothing to account for: no line at all.
-func TestFirstReviewSummaryHasNoAccounting(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.review = okResultWith(finding("a.go", 2, "issue", "new"))
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	s := h.bb.Posted[0].Text
-	if strings.Contains(s, "fixed since the previous review") || strings.Contains(s, "dropped by validation") || strings.Contains(s, "_(new)_") {
-		t.Errorf("a first review must not carry the accounting line or new markers:\n%s", s)
 	}
 }

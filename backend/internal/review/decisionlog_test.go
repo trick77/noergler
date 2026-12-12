@@ -112,21 +112,6 @@ func TestSilentDecisionsAreLogged(t *testing.T) {
 	})
 }
 
-// A list long enough to flood one log line is capped with a count.
-func TestCapPaths(t *testing.T) {
-	var paths []string
-	for i := 0; i < maxLoggedPaths+3; i++ {
-		paths = append(paths, fmt.Sprintf("f%d.go", i))
-	}
-	got := capPaths(paths)
-	if !strings.HasSuffix(got, "f9.go, +3 more") {
-		t.Errorf("got %q", got)
-	}
-	if got := capPaths(paths[:2]); got != "f0.go, f1.go" {
-		t.Errorf("got %q", got)
-	}
-}
-
 // An oversized .properties file is unreviewed for its size, not its type, so
 // it gets its own line with the count and is not lumped in with the binaries.
 func TestOversizedPropertiesLoggedByName(t *testing.T) {

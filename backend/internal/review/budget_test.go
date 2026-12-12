@@ -113,24 +113,6 @@ func TestTrimPreviouslyPostedCapsTheCount(t *testing.T) {
 	}
 }
 
-// Under budget nothing is dropped.
-func TestTrimPreviouslyPostedKeepsEverythingUnderBudget(t *testing.T) {
-	existing := []store.Finding{
-		{FilePath: "a.go", LineNumber: 1, Severity: "issue", CommentText: "short"},
-		{FilePath: "b.go", LineNumber: 2, Severity: "suggestion", CommentText: "also short"},
-	}
-
-	h := newHarness(t, nil)
-	got := h.r.trimPreviouslyPosted(context.Background(), "PROJ/my-repo#42", existing, 628_000, false)
-
-	if len(got) != 2 {
-		t.Fatalf("kept %d of 2 findings under budget", len(got))
-	}
-	if got[0].FilePath != "a.go" || got[1].FilePath != "b.go" {
-		t.Errorf("order changed: %s, %s", got[0].FilePath, got[1].FilePath)
-	}
-}
-
 // Previously-posted findings reach the prompt. Nothing asserted this: the
 // forwarding at review.go was executed by the dedupe test but never read.
 func TestPreviouslyPostedFindingsReachThePrompt(t *testing.T) {

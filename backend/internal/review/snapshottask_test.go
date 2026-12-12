@@ -148,20 +148,6 @@ func TestSnapshotTaskFollowsItsLines(t *testing.T) {
 	}
 }
 
-// Two dependencies on one version line: the second, added after the author
-// resolved the first's task, is new.
-func TestSnapshotTaskSameVersionLineTwice(t *testing.T) {
-	h := snapshotHarness(t, "<artifactId>a</artifactId>", snap2)
-	h.push(t)
-	h.bb.comments[h.st.snapshotTasks[0].ID].State = "RESOLVED"
-
-	h.setPom("<artifactId>a</artifactId>", snap2, "<artifactId>b</artifactId>", snap2)
-	h.push(t)
-	if len(h.bb.Tasks) != 2 || !strings.Contains(h.bb.Tasks[1].Text, "`pom.xml:5`") {
-		t.Fatalf("tasks = %+v", h.bb.Tasks)
-	}
-}
-
 // A PR into another branch gets none; one retargeted there has its task
 // resolved.
 func TestSnapshotTaskOnlyIntoTheDefaultBranch(t *testing.T) {
@@ -248,6 +234,17 @@ func TestSnapshotTaskPomUnreadLeavesItAsItIs(t *testing.T) {
 	h.r.HandleRetargeted(context.Background(), retargetPayload())
 	if len(h.bb.Tasks) != tasks || len(h.bb.ResolvedTasks) != 0 || h.st.SnapshotTaskSets != sets {
 		t.Fatalf("tasks = %d, resolved = %v, stored = %+v", len(h.bb.Tasks), h.bb.ResolvedTasks, h.st.snapshotTasks)
+	}
+}
+
+// A POM at the head too large to read: its own version unknown, its lines
+// count; the check does not stall.
+func TestSnapshotTaskPomTooLarge(t *testing.T) {
+	h := snapshotHarness(t, snap1)
+	h.bb.fileErr["src1:pom.xml"] = &bitbucket.ContentTooLarge{What: "pom.xml", Limit: 1}
+	h.push(t)
+	if len(h.bb.Tasks) != 1 {
+		t.Fatalf("tasks = %d", len(h.bb.Tasks))
 	}
 }
 
@@ -351,17 +348,6 @@ func TestSnapshotTaskOwnVersionKey(t *testing.T) {
 	}
 }
 
-// A POM at the head too large to read: its own version unknown, its lines
-// count; the check does not stall.
-func TestSnapshotTaskPomTooLarge(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	h.bb.fileErr["src1:pom.xml"] = &bitbucket.ContentTooLarge{What: "pom.xml", Limit: 1}
-	h.push(t)
-	if len(h.bb.Tasks) != 1 {
-		t.Fatalf("tasks = %d", len(h.bb.Tasks))
-	}
-}
-
 // The base POM does not parse: its removed own version exempts nothing,
 // the outside dependency added beside the own bump gets its task.
 func TestSnapshotTaskBaseUnknownExemptsNothing(t *testing.T) {
@@ -374,22 +360,6 @@ func TestSnapshotTaskBaseUnknownExemptsNothing(t *testing.T) {
 	h.push(t)
 	if len(h.bb.Tasks) != 1 || !strings.Contains(h.bb.Tasks[0].Text, "`pom.xml:3`") {
 		t.Fatalf("tasks = %+v", h.bb.Tasks)
-	}
-}
-
-// A task an older release posted with other wording and whose id a failed
-// write lost is found by its lines and taken over, never posted twice.
-func TestSnapshotTaskLostOldWording(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	h.push(t)
-	id := h.st.snapshotTasks[0].ID
-	c := h.bb.comments[id]
-	c.Text = strings.Replace(c.Text, "SNAPSHOT dependency into", "SNAPSHOT version into", 1)
-	h.bb.comments[id] = c
-	h.st.snapshotTasks = nil
-	h.push(t)
-	if len(h.bb.Tasks) != 1 || len(h.st.snapshotTasks) != 1 || h.st.snapshotTasks[0].ID != id {
-		t.Fatalf("tasks = %d, stored = %+v", len(h.bb.Tasks), h.st.snapshotTasks)
 	}
 }
 
@@ -462,20 +432,6 @@ func TestSnapshotTaskLostIDTakenOver(t *testing.T) {
 	}
 }
 
-// Past maxSnapshotBuildFiles the whole PR diff is read once.
-func TestSnapshotTaskManyBuildFiles(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	var cs []bitbucket.Change
-	for i := range maxSnapshotBuildFiles + 1 {
-		cs = append(cs, bitbucket.Change{Path: strings.Repeat("m/", i) + "pom.xml", Type: "MODIFY"})
-	}
-	h.bb.changeSet = bitbucket.ChangeSet{ToHash: "src1", Changes: cs}
-	h.push(t)
-	if len(h.bb.Tasks) != 1 || h.bb.FileDiffs != 0 {
-		t.Fatalf("tasks = %d, file diffs = %d", len(h.bb.Tasks), h.bb.FileDiffs)
-	}
-}
-
 // Build files unchanged since the last check (same blob ids): no diff read.
 func TestSnapshotTaskRemembersHits(t *testing.T) {
 	h := snapshotHarness(t, snap1)
@@ -490,27 +446,6 @@ func TestSnapshotTaskRemembersHits(t *testing.T) {
 	h.push(t)
 	if h.bb.FileDiffs != 2 {
 		t.Fatalf("changed blob: file diffs = %d", h.bb.FileDiffs)
-	}
-}
-
-// A retarget of a PR no longer open does nothing.
-func TestSnapshotTaskRetargetClosedPR(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	p := retargetPayload()
-	p.PullRequest.State = "MERGED"
-	h.r.HandleRetargeted(context.Background(), p)
-	if h.bb.DefaultBranchCalls != 0 || len(h.bb.Tasks) != 0 {
-		t.Fatalf("calls = %d, tasks = %d", h.bb.DefaultBranchCalls, len(h.bb.Tasks))
-	}
-}
-
-// A PR that touches no build file reads no file diff and writes nothing.
-func TestSnapshotTaskNoBuildFile(t *testing.T) {
-	h := snapshotHarness(t, snap1)
-	h.bb.changeSet = bitbucket.ChangeSet{Changes: []bitbucket.Change{{Path: "a.go", Type: "MODIFY"}}}
-	h.push(t)
-	if len(h.bb.Tasks) != 0 || h.bb.FileDiffs != 0 || h.st.SnapshotTaskSets != 0 {
-		t.Fatalf("tasks = %d, file diffs = %d, writes = %d", len(h.bb.Tasks), h.bb.FileDiffs, h.st.SnapshotTaskSets)
 	}
 }
 

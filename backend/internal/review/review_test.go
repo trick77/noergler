@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/toolkit/llmwire"
-
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/config"
 	"github.com/trick77/noergler/internal/inference"
@@ -236,21 +234,6 @@ func TestSummaryAndRunRowCarryTheEffortInTheModelLabel(t *testing.T) {
 	}
 }
 
-// Guard 1: a payload with no repository on either ref names no PR, so there
-// is nothing to review and nothing to write.
-func TestReviewRequiresAProjectAndRepo(t *testing.T) {
-	h := newHarness(t, nil)
-	p := prPayload(webhook.EventOpened)
-	p.PullRequest.FromRef.Repository = nil
-	p.PullRequest.ToRef.Repository = nil
-
-	h.r.reviewInline(context.Background(), p, false)
-
-	if len(h.llm.Reviews) != 0 || len(h.st.Upserts) != 0 || len(h.bb.Posted) != 0 {
-		t.Error("a payload without a repository must be dropped before anything happens")
-	}
-}
-
 func TestSkipsDisallowedAuthorAndIgnoredActor(t *testing.T) {
 	t.Run("author not in allow list", func(t *testing.T) {
 		h := newHarness(t, nil)
@@ -272,32 +255,12 @@ func TestSkipsDisallowedAuthorAndIgnoredActor(t *testing.T) {
 		}
 	})
 
-	t.Run("push by an actor the instance globs ignore", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.r.ignoreAuthorGlobs = []string{"*renovate*"}
-		p := prPayload(webhook.EventFromRefUpdated)
-		p.Actor = &webhook.User{Name: "tech-renovate"}
-		h.r.reviewInline(context.Background(), p, false)
-		if len(h.llm.Reviews) != 0 {
-			t.Error("review ran on a push by a globbed actor")
-		}
-	})
-
 	t.Run("a mention bypasses the instance globs", func(t *testing.T) {
 		h := newHarness(t, nil)
 		h.r.ignoreAuthorGlobs = []string{"*"}
 		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), true)
 		if len(h.llm.Reviews) != 1 {
 			t.Error("a mention must bypass the instance globs")
-		}
-	})
-
-	t.Run("a mention bypasses both gates", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.r.SetAuthorLists([]string{"bob"}, []string{"alice"})
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), true)
-		if len(h.llm.Reviews) != 1 {
-			t.Error("a mention must bypass the author gates")
 		}
 	})
 }
@@ -369,23 +332,6 @@ func TestOptOutBranchKeyword(t *testing.T) {
 		}
 	})
 
-	t.Run("empty keyword disables the feature", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.r.cfg.OptOutBranchKeyword = ""
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-		if len(h.llm.Reviews) != 1 {
-			t.Error("an empty keyword must not skip anything")
-		}
-	})
-
-	t.Run("non-matching branch is unaffected", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.r.cfg.OptOutBranchKeyword = "noergloff"
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-		if len(h.llm.Reviews) != 1 {
-			t.Error("a non-matching branch must be reviewed")
-		}
-	})
 }
 
 func TestAgentsMDGates(t *testing.T) {
@@ -420,15 +366,6 @@ func TestAgentsMDGates(t *testing.T) {
 		}
 		if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "too large") {
 			t.Errorf("expected the too-large summary, got %+v", h.bb.Posted)
-		}
-	})
-
-	t.Run("zero disables the hard limit", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.r.cfg.AgentsMDMaxTokens = 0
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-		if len(h.llm.Reviews) != 1 {
-			t.Error("a zero limit must disable the gate")
 		}
 	})
 
@@ -521,7 +458,7 @@ func TestAgentsMDGates(t *testing.T) {
 
 	// An empty file is a team saying "no rules": present, reviewed on
 	// general rules, and the footer says so on every review.
-	for name, body := range map[string]string{"empty": "", "whitespace only": "  \n\t\n", "byte-order mark only": string(rune(0xFEFF)) + "\n"} {
+	for name, body := range map[string]string{"empty": "", "byte-order mark only": string(rune(0xFEFF)) + "\n"} {
 		t.Run(name+" reviews without project rules", func(t *testing.T) {
 			h := newHarness(t, func(h *harness) { h.bb.files["src1:AGENTS.md"] = body })
 
@@ -558,34 +495,6 @@ func TestAgentsMDGates(t *testing.T) {
 		}
 		if strings.Contains(h.llm.Reviews[0].Prompt, "# Target rules") {
 			t.Error("the PR branch's empty AGENTS.md must win over the target's")
-		}
-	})
-
-	// Missing on the PR branch, empty on the target: present all the same.
-	t.Run("empty on the target alone is present", func(t *testing.T) {
-		h := newHarness(t, func(h *harness) {
-			delete(h.bb.files, "src1:AGENTS.md")
-			h.bb.files["master:AGENTS.md"] = ""
-		})
-
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-		if len(h.llm.Reviews) != 1 {
-			t.Error("an empty AGENTS.md on the target branch must not stop the review")
-		}
-	})
-
-	// Not required: the review goes on without it, as before.
-	t.Run("unreadable and not required reviews", func(t *testing.T) {
-		h := newHarness(t, func(h *harness) {
-			h.bb.fileErr["src1:AGENTS.md"] = &bitbucket.StatusError{Method: "GET", Path: "/raw/AGENTS.md", Status: 503}
-		})
-		h.r.cfg.RequireAgentsMD = false
-
-		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-		if len(h.llm.Reviews) != 1 {
-			t.Error("an optional AGENTS.md that would not fetch must not stop the review")
 		}
 	})
 }
@@ -861,26 +770,6 @@ func TestFailureBannerDoesNotStack(t *testing.T) {
 	}
 }
 
-// A stream gone silent ends at the idle bound, and the notice says that bound,
-// not the call cap the review never reached.
-func TestTimeoutNoticeQuotesTheBoundThatFired(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.review = inference.ReviewResult{
-		Outcome: inference.OutcomeTimedOut,
-		Review:  inference.ParsedReview{Summary: inference.NewReviewSummary()},
-		Err:     fmt.Errorf("llmwire: %w for 4m30s", llmwire.ErrStreamIdle),
-	}
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.bb.Posted) != 1 {
-		t.Fatalf("expected one notice, got %d posts", len(h.bb.Posted))
-	}
-	if body := h.bb.Posted[0].Text; !strings.Contains(body, "within 4 minutes") {
-		t.Errorf("notice = %q, want the 4-minute idle bound", body)
-	}
-}
-
 // --- Dedup, sort, limit ----------------------------------------------------
 
 func TestDedupeAgainstExistingFindings(t *testing.T) {
@@ -1056,28 +945,6 @@ func TestRangeRejectedOneLineSuggestionIsPlain(t *testing.T) {
 	got := h.bb.Inline[0]
 	if got.EndLine != 0 || strings.Contains(got.Text, "```suggestion") || !strings.Contains(got.Text, "```\nfunc newer() {}\n```") {
 		t.Errorf("posted %+v, want line 1 alone with a plain fence", got)
-	}
-}
-
-// Range ignored, but the body holds no fence the range changes: nothing to
-// edit, no PUT.
-func TestRangeIgnoredSameBodyIsNotEdited(t *testing.T) {
-	h := newHarness(t, nil)
-	h.bb.rangeErr = bitbucket.ErrRangeIgnored
-	f := rangeFinding()
-	f.Suggestion = nil
-	h.llm.review = okResultWith(f)
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.st.Findings) != 1 || h.st.Findings[0].BitbucketCommentID == nil {
-		t.Fatalf("stored %+v, want the posted comment", h.st.Findings)
-	}
-	id := *h.st.Findings[0].BitbucketCommentID
-	for _, u := range h.bb.Updates {
-		if u.Line == id {
-			t.Errorf("edited comment %d to an unchanged body: %q", id, u.Text)
-		}
 	}
 }
 

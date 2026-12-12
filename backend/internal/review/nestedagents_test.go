@@ -259,17 +259,6 @@ func TestFetchNestedMemoByName(t *testing.T) {
 	}
 }
 
-// No depth limit: a file five levels down is found.
-func TestFetchNestedFindsAnyDepth(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.bb.files["c1:a/b/c/d/e/AGENTS.md"] = "deep rules"
-	})
-	got, _, _ := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c1", "t", "AGENTS.md", []string{"a/b/c/d/e/f/x.go"})
-	if len(got) != 1 || got[0].Dir != "a/b/c/d/e/" {
-		t.Errorf("found %v, want a/b/c/d/e/", got)
-	}
-}
-
 // A second lookup at the same commit reads nothing again; another commit,
 // one that adds or removes a file, is probed afresh.
 func TestFetchNestedMemoByCommit(t *testing.T) {

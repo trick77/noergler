@@ -52,7 +52,10 @@ func (h *harness) offerReply(t *testing.T, text, author string, parent int) {
 	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
 }
 
+// conflictRepoByCode is a conflict code resolves; the caller runs in
+// parallel (request path only: the offer check's slot is process-wide).
 func conflictRepoByCode(t *testing.T) *conflictRepo {
+	t.Parallel()
 	return newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
 }
 

@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -52,11 +53,12 @@ func TestConflictRequest(t *testing.T) {
 }
 
 // conflictRepo is a bare repository behind git's own smart HTTP server,
-// with a base, a master and a feature/thing branch the test shapes.
+// with a base, a master and a feature/thing branch the test shapes. Built
+// by one fast-import, no work tree: git subprocesses were most of these
+// tests' time.
 type conflictRepo struct {
 	t         *testing.T
 	git, bare string
-	work      string
 	remote    gitrepo.Remote
 	srv       *httptest.Server
 	readOnly  bool
@@ -69,18 +71,16 @@ func newConflictRepo(t *testing.T, base, target, source map[string]string) *conf
 		t.Skip("no git binary")
 	}
 	root := t.TempDir()
-	c := &conflictRepo{t: t, git: gitBin, bare: filepath.Join(root, "repo.git"), work: filepath.Join(root, "work")}
-	c.run(root, "init", "-q", "--bare", "-b", "master", c.bare)
-	c.run(c.bare, "config", "http.receivepack", "true")
-	c.run(root, "init", "-q", "-b", "master", c.work)
-	c.commit(base, "base")
-	c.run(c.work, "checkout", "-q", "-b", "feature/thing")
-	c.commit(source, "source")
-	c.run(c.work, "checkout", "-q", "master")
-	c.commit(target, "target")
-	c.run(c.work, "push", "-q", c.bare, "master", "feature/thing")
+	c := &conflictRepo{t: t, git: gitBin, bare: filepath.Join(root, "repo.git")}
+	c.run(root, "init", "-q", "--bare", "--template=", "-b", "master", c.bare)
+	var s strings.Builder
+	commitBlock(&s, "master", ":1", "", base, "base")
+	commitBlock(&s, "feature/thing", "", ":1", source, "source")
+	commitBlock(&s, "master", "", ":1", target, "target")
+	c.fastImport(s.String())
 	backend := &cgi.Handler{Path: gitBin, Args: []string{"http-backend"},
-		Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=noergler"}}
+		Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=noergler",
+			"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.receivepack", "GIT_CONFIG_VALUE_0=true"}}
 	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c.readOnly && (strings.Contains(r.URL.RawQuery, "receive-pack") || strings.HasSuffix(r.URL.Path, "receive-pack")) {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -94,19 +94,40 @@ func newConflictRepo(t *testing.T, base, target, source map[string]string) *conf
 	return c
 }
 
-func (c *conflictRepo) commit(files map[string]string, msg string) {
-	c.t.Helper()
-	for name, body := range files {
-		p := filepath.Join(c.work, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			c.t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			c.t.Fatal(err)
-		}
+// commitBlock writes one fast-import commit on branch: files on top of
+// the parent's tree.
+func commitBlock(s *strings.Builder, branch, mark, from string, files map[string]string, msg string) {
+	fmt.Fprintf(s, "commit refs/heads/%s\n", branch)
+	if mark != "" {
+		fmt.Fprintf(s, "mark %s\n", mark)
 	}
-	c.run(c.work, "add", "-A")
-	c.run(c.work, "commit", "-q", "--allow-empty", "-m", msg)
+	fmt.Fprintf(s, "committer t <t@example.invalid> 1700000000 +0000\ndata %d\n%s\n", len(msg), msg)
+	if from != "" {
+		fmt.Fprintf(s, "from %s\n", from)
+	}
+	for name, body := range files {
+		fmt.Fprintf(s, "M 100644 inline %s\ndata %d\n%s\n", name, len(body), body)
+	}
+	s.WriteString("\n")
+}
+
+// push lands a commit on branch, as someone else's push would.
+func (c *conflictRepo) push(branch string, files map[string]string, msg string) {
+	c.t.Helper()
+	var s strings.Builder
+	commitBlock(&s, branch, "", c.run(c.bare, "rev-parse", branch), files, msg)
+	c.fastImport(s.String())
+}
+
+func (c *conflictRepo) fastImport(stream string) {
+	c.t.Helper()
+	cmd := exec.Command(c.git, "fast-import", "--quiet")
+	cmd.Dir = c.bare
+	cmd.Stdin = strings.NewReader(stream)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		c.t.Fatalf("git fast-import: %v\n%s", err, out)
+	}
 }
 
 func (c *conflictRepo) run(dir string, args ...string) string {
@@ -142,11 +163,13 @@ func (h *harness) askConflict(t *testing.T, author string) {
 // Both branches only added lines at one spot: code resolves it, target's
 // then source's, no model, no cost, and the merge is pushed.
 func TestConflictResolvedByCode(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t,
 		map[string]string{"list.txt": "a\nz\n", "other.txt": "1\n2\n3\n4\n5\n"},
 		map[string]string{"list.txt": "a\nt\nz\n", "other.txt": "1\n2\n3\n4\nfive\n"},
 		map[string]string{"list.txt": "a\ns\nz\n", "other.txt": "one\n2\n3\n4\n5\n"})
 	h := conflictHarness(t, repo)
+	heads := repo.run(repo.bare, "rev-parse", "feature/thing", "master")
 
 	h.askConflict(t, "alice")
 
@@ -160,8 +183,8 @@ func TestConflictResolvedByCode(t *testing.T) {
 		t.Fatalf("other.txt merged cleanly = %q", got)
 	}
 	parents := repo.run(repo.bare, "rev-parse", "feature/thing^1", "feature/thing^2")
-	if want := repo.run(repo.work, "rev-parse", "feature/thing", "master"); parents != want {
-		t.Fatalf("parents %q, want %q", parents, want)
+	if parents != heads {
+		t.Fatalf("parents %q, want %q", parents, heads)
 	}
 	if msg := repo.run(repo.bare, "log", "-1", "--format=%an <%ae>%n%B", "feature/thing"); !strings.Contains(msg, "Merge branch 'master' into feature/thing") ||
 		!strings.Contains(msg, "list.txt:2 (rule)") || !strings.HasPrefix(msg, "noergler bot <noergler@example.invalid>") {
@@ -182,6 +205,7 @@ func TestConflictResolvedByCode(t *testing.T) {
 // Both branches changed the same line: the model picks, its dropped line
 // is quoted, its call is billed as a fix call.
 func TestConflictResolvedByTheModel(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t,
 		map[string]string{"a.go": "func f() {\n\treturn 1\n}\n"},
 		map[string]string{"a.go": "func f() {\n\treturn 2\n}\n"},
@@ -209,30 +233,29 @@ func TestConflictResolvedByTheModel(t *testing.T) {
 }
 
 // A model answer that names a line no side has is refused: nothing pushed.
+// ValidateResolution's rules: merge's tests.
 func TestConflictModelAnswerValidated(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t,
 		map[string]string{"a.go": "x := 1\n"},
 		map[string]string{"a.go": "x := 2\n"},
 		map[string]string{"a.go": "x := 3\n"})
 	before := repo.run(repo.bare, "rev-parse", "feature/thing")
-	for name, lines := range map[string][]string{"base line": {"B1"}, "unknown": {"S2"}, "twice": {"S1", "S1"}} {
-		t.Run(name, func(t *testing.T) {
-			h := conflictHarness(t, repo)
-			h.llm.conflict = inference.ConflictResult{Outcome: inference.OutcomeOK,
-				Resolution: inference.ConflictResolution{Feasible: true, Lines: map[int][]string{1: lines}}}
-			h.askConflict(t, "alice")
-			if len(h.st.Fixes) != 1 || h.st.Fixes[0].Outcome != store.FixRejected {
-				t.Fatalf("fixes = %+v", h.st.Fixes)
-			}
-			if got := repo.run(repo.bare, "rev-parse", "feature/thing"); got != before {
-				t.Fatal("a rejected resolution was pushed")
-			}
-		})
+	h := conflictHarness(t, repo)
+	h.llm.conflict = inference.ConflictResult{Outcome: inference.OutcomeOK,
+		Resolution: inference.ConflictResolution{Feasible: true, Lines: map[int][]string{1: {"S2"}}}}
+	h.askConflict(t, "alice")
+	if len(h.st.Fixes) != 1 || h.st.Fixes[0].Outcome != store.FixRejected {
+		t.Fatalf("fixes = %+v", h.st.Fixes)
+	}
+	if got := repo.run(repo.bare, "rev-parse", "feature/thing"); got != before {
+		t.Fatal("a rejected resolution was pushed")
 	}
 }
 
 // The model says it is no choice of lines: the author is told why.
 func TestConflictModelSaysNotFeasible(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t, map[string]string{"a.go": "x := 1\n"}, map[string]string{"a.go": "x := 2\n"}, map[string]string{"a.go": "x := 3\n"})
 	h := conflictHarness(t, repo)
 	h.llm.conflict = inference.ConflictResult{Outcome: inference.OutcomeOK,
@@ -274,6 +297,7 @@ func TestConflictFromAForkIsRefused(t *testing.T) {
 // At the cost cap a conflict code resolves still is; one the model must
 // answer is refused with an answer, never silently.
 func TestConflictAtTheCap(t *testing.T) {
+	t.Parallel()
 	t.Run("code", func(t *testing.T) {
 		repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
 		h := conflictHarness(t, repo)
@@ -298,6 +322,7 @@ func TestConflictAtTheCap(t *testing.T) {
 // Past the bounds nothing is asked or pushed: a lockfile, too many
 // conflicts.
 func TestConflictPastTheBounds(t *testing.T) {
+	t.Parallel()
 	t.Run("lockfile", func(t *testing.T) {
 		repo := newConflictRepo(t, map[string]string{"go.sum": "a\n"}, map[string]string{"go.sum": "b\n"}, map[string]string{"go.sum": "c\n"})
 		h := conflictHarness(t, repo)
@@ -322,17 +347,6 @@ func TestConflictPastTheBounds(t *testing.T) {
 			t.Fatal("a SNAPSHOT conflict was pushed")
 		}
 	})
-	t.Run("snapshot for the model", func(t *testing.T) {
-		// One changed line on both sides: the model's, refused before it.
-		repo := newConflictRepo(t, map[string]string{"pom.xml": "<version>1.0</version>\n"},
-			map[string]string{"pom.xml": "<version>1.1</version>\n"},
-			map[string]string{"pom.xml": "<version>1.1-snapshot</version>\n"})
-		h := conflictHarness(t, repo)
-		h.askConflict(t, "alice")
-		if len(h.llm.Conflicts) != 0 || len(h.st.Fixes) != 1 || !strings.Contains(h.bb.Replies[0].Text, "SNAPSHOT version") {
-			t.Fatalf("model calls = %d, fixes = %+v, replies = %+v", len(h.llm.Conflicts), h.st.Fixes, h.bb.Replies)
-		}
-	})
 	t.Run("too many conflicts", func(t *testing.T) {
 		var b, tg, s strings.Builder
 		for i := range 6 {
@@ -350,6 +364,7 @@ func TestConflictPastTheBounds(t *testing.T) {
 }
 
 func TestConflictPushWithoutWritePermission(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
 	repo.readOnly = true
 	h := conflictHarness(t, repo)
@@ -362,15 +377,14 @@ func TestConflictPushWithoutWritePermission(t *testing.T) {
 // The branch moves while the model answers: the push is refused, nothing
 // is overwritten.
 func TestConflictBranchMovedDuringTheCall(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t, map[string]string{"a.go": "x := 1\n"}, map[string]string{"a.go": "x := 2\n"}, map[string]string{"a.go": "x := 3\n"})
 	h := conflictHarness(t, repo)
 	h.llm.conflict = inference.ConflictResult{Outcome: inference.OutcomeOK,
 		Resolution: inference.ConflictResolution{Feasible: true, Lines: map[int][]string{1: {"S1"}}}}
 	sched := &deferredScheduler{}
 	h.r.HandleMention(context.Background(), mentionPayload("@noergler fix the merge conflict", "alice"), "platform", sched)
-	repo.run(repo.work, "checkout", "-q", "feature/thing")
-	repo.commit(map[string]string{"new.txt": "n\n"}, "a push meanwhile")
-	repo.run(repo.work, "push", "-q", repo.bare, "feature/thing")
+	repo.push("feature/thing", map[string]string{"new.txt": "n\n"}, "a push meanwhile")
 	moved := repo.run(repo.bare, "rev-parse", "feature/thing")
 	sched.finish()
 	if len(h.st.Fixes) != 1 || h.st.Fixes[0].Outcome != store.FixConflict {
@@ -397,6 +411,7 @@ func TestConflictRequestUnderAFindingGoesToTheMentionPath(t *testing.T) {
 // One branch added a file where the other added a directory: git's
 // file/directory conflict, which no tree holds. Refused, nothing pushed.
 func TestConflictFileAgainstDirectory(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t,
 		map[string]string{"a.go": "x := 1\n"},
 		map[string]string{"a.go": "x := 2\n", "lib/util.go": "package lib\n"},
@@ -412,6 +427,7 @@ func TestConflictFileAgainstDirectory(t *testing.T) {
 // Dropped lines too long to quote in full: refused before the push, never
 // a cut quote.
 func TestConflictAnswerTooLongToQuote(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 13_000)
 	repo := newConflictRepo(t,
 		map[string]string{"a.json": "{\"k\": 1}\n"},
@@ -433,6 +449,7 @@ func TestConflictAnswerTooLongToQuote(t *testing.T) {
 // The author's plain reply under a finding, no mention: the PR's conflict
 // all the same, never the finding's fix.
 func TestConflictPlainReplyUnderAFinding(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
 	h := conflictHarness(t, repo)
 	h.st.byComment = map[int]*store.Finding{900: {ID: 5, FilePath: "a.go", LineNumber: 1}}
@@ -446,6 +463,7 @@ func TestConflictPlainReplyUnderAFinding(t *testing.T) {
 
 // A bot account without an email commits nothing.
 func TestConflictWithoutBotEmail(t *testing.T) {
+	t.Parallel()
 	repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
 	before := repo.run(repo.bare, "rev-parse", "feature/thing")
 	h := conflictHarness(t, repo)

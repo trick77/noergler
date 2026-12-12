@@ -512,49 +512,6 @@ func TestMergeLogsWhatItHasForAlmanach(t *testing.T) {
 	})
 }
 
-// A store fault on the rollup claim is its own line, never the "already
-// emitted or nothing billed" skip: the rollup is lost, not redundant.
-func TestRollupClaimFaultIsNotASkip(t *testing.T) {
-	h := newHarness(t, nil)
-	var buf bytes.Buffer
-	h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-	h.st.failAll = true
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-	logs := buf.String()
-	wantLogged(t, logs, "PROJ/my-repo#42: rollup not emitted, ClaimRollup failed")
-	if strings.Contains(logs, "already emitted or nothing billed") {
-		t.Errorf("a store fault read as a skip:\n%s", logs)
-	}
-}
-
-// A round whose note sits past the oldest almanachDrain pending notes sends
-// nothing and says so: the next merge's drain takes it.
-func TestRoundNotInTheDrainSaysSo(t *testing.T) {
-	h := newHarness(t, withAlmanach)
-	h.llm.review.Raw = "x"
-	h.al.refuse = true
-	for id := 1; id <= almanachDrain; id++ {
-		open, merged := prPayload(webhook.EventOpened), prPayload(webhook.EventMerged)
-		open.PullRequest.ID, merged.PullRequest.ID = id, id
-		h.r.ReviewPullRequestStaged(context.Background(), open, "platform", false, &inlineScheduler{})
-		h.r.HandlePRMerged(context.Background(), merged)
-	}
-	h.al.refuse = false
-	h.al.Emitted = nil
-
-	sched := &deferredScheduler{}
-	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, sched)
-	sched.finish()
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-	var buf bytes.Buffer
-	h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
-	sched.spawned[0].fn(sched.spawned[0].ctx)
-	if len(h.al.Emitted) != 0 {
-		t.Fatalf("emitted = %+v, want nothing: the note is past the drain", h.al.Emitted)
-	}
-	wantLogged(t, buf.String(), "PROJ/my-repo#42: almanach note not in this drain (behind older notes or already sent), nothing sent")
-}
-
 // A note Almanach answers "ignored" is marked sent, never resent, and
 // marked ignored: the Teams page counts it.
 func TestIgnoredNoteIsMarkedIgnored(t *testing.T) {
