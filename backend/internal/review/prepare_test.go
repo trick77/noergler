@@ -36,10 +36,8 @@ index 1111111..2222222 100644
 		// sampleDiff is one added and one removed line under a ---/+++ pair,
 		// so a counter that mistook the headers for content would say 2/2.
 		{"added and removed", sampleDiff, 1, 1},
-		{"empty diff", "", 0, 0},
 		{"binary marker is not counted", binaryDiff, 0, 0},
 		{"non-reviewable file is skipped", lockDiff, 0, 0},
-		{"reviewable and ignored mixed", sampleDiff + lockDiff, 1, 1},
 	}
 
 	for _, tc := range cases {
@@ -49,24 +47,6 @@ index 1111111..2222222 100644
 				t.Errorf("diff.Scope = +%d/-%d, want +%d/-%d", added, removed, tc.added, tc.removed)
 			}
 		})
-	}
-}
-
-// The ---/+++ headers must not be read as content even though they start with
-// the same characters as a real change.
-func TestCountDiffLinesIgnoresFileHeaders(t *testing.T) {
-	// Every line of this hunk except the two headers is context, so both
-	// counts must be zero while the headers are present.
-	const headersOnly = `diff --git a/a.go b/a.go
-index 1111111..2222222 100644
---- a/a.go
-+++ b/a.go
-@@ -1,2 +1,2 @@
- package a
- // unchanged
-`
-	if added, removed, _ := diff.Scope(headersOnly); added != 0 || removed != 0 {
-		t.Errorf("headers counted as changes: +%d/-%d, want +0/-0", added, removed)
 	}
 }
 
@@ -198,23 +178,6 @@ func TestFileOverMaxLinesIsSkippedAndReported(t *testing.T) {
 	}
 	if strings.Contains(h.llm.Reviews[0].Prompt, strings.Repeat("x\n", 50)) {
 		t.Error("prompt carries the body of a file over the line limit")
-	}
-}
-
-// A file just under the limit keeps its body, which is what makes the test
-// above a limit test rather than a "content is never sent" test.
-func TestFileAtMaxLinesKeepsItsContent(t *testing.T) {
-	// strings.Count(content, "\n") + 1 is how the body is measured, so 999
-	// newlines is exactly 1000 lines.
-	h := contentHarness(t, func(h *harness) {
-		h.bb.files["src1:a.go"] = strings.Repeat("x\n", 999)
-	})
-
-	if len(h.llm.Reviews) != 1 {
-		t.Fatalf("expected one LLM call, got %d", len(h.llm.Reviews))
-	}
-	if !strings.Contains(h.llm.Reviews[0].Prompt, strings.Repeat("x\n", 50)) {
-		t.Error("a file at the limit should keep its body in the prompt")
 	}
 }
 

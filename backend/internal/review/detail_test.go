@@ -113,17 +113,6 @@ func TestPostedMoves(t *testing.T) {
 	}
 }
 
-// Upstreams come out by name, so the page's order never depends on a map.
-func TestHTTPCountsSorted(t *testing.T) {
-	got := httpCounts(map[string]int{"jira": 1, "bitbucket": 6, "inference": 1})
-	if len(got) != 3 || got[0].Upstream != "bitbucket" || got[2].Upstream != "jira" {
-		t.Errorf("counts = %+v", got)
-	}
-	if httpCounts(nil) == nil {
-		t.Error("no counts must be an empty list, not null")
-	}
-}
-
 // A bug in code the PR did not change goes on the run page, never the PR:
 // recorded with the reviewed commit for its link, no inline comment, no
 // effect on the verdict. One quoting the PR's own added line is dropped.

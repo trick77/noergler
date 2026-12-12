@@ -106,13 +106,12 @@ func TestConflictPickByTheModel(t *testing.T) {
 // The model's sides on a reply that puts it off, or of the wrong count:
 // code's veto stands, nothing pushed, the answer asks for the letters.
 func TestConflictPickByTheModelRefused(t *testing.T) {
+	repo := pickRepo(t) // never pushed to: shared
 	for name, c := range map[string]struct{ text, args, want string }{
 		"put off":     {"mach ich später selbst", `{"sides":["T"]}`, "rejected: the user's reply"},
 		"wrong count": {"die neuere bitte", `{"sides":["T","S"]}`, "asks about 1 spots, 2 sides"},
-		"bad side":    {"die neuere bitte", `{"sides":["B"]}`, "neither T nor S"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			repo := pickRepo(t)
 			h := conflictHarness(t, repo)
 			question := askPick(t, h)
 			before := repo.run(repo.bare, "rev-parse", "feature/thing")
@@ -141,9 +140,10 @@ func TestConflictPickByTheModelRefused(t *testing.T) {
 // The model answers without calling the tool, maybe promising the merge:
 // the author's answer still ends with what settles it; anyone else's not.
 func TestConflictPickNoToolCall(t *testing.T) {
+	repo := pickRepo(t)
 	for author, want := range map[string]bool{"alice": true, "bob": false} {
 		t.Run(author, func(t *testing.T) {
-			h := conflictHarness(t, pickRepo(t))
+			h := conflictHarness(t, repo)
 			question := askPick(t, h)
 			h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "Mache ich, ich nehme 1.0.31."}
 

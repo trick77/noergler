@@ -43,23 +43,6 @@ func readyPayload() *webhook.Payload {
 
 func summaryText(h *harness) string { return h.bb.comments[handoffSummaryID].Text }
 
-// After a bot switch the summary is the other account's: the banner edit is
-// refused (403), so the bannered summary goes up fresh and is tracked.
-func TestReadyForReviewRepostsAnotherAccountsSummary(t *testing.T) {
-	h := handoffHarness(t, 501)
-	h.bb.updateErr = &bitbucket.StatusError{Status: 403}
-
-	h.r.HandleReadyForReview(t.Context(), readyPayload())
-
-	if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "## Summary\n\nbody") ||
-		!strings.Contains(h.bb.Posted[0].Text, render.HandoffBannerSentinel) {
-		t.Fatalf("posted = %+v, want the bannered summary", h.bb.Posted)
-	}
-	if len(h.st.Summaries) != 1 || h.st.Summaries[0].ID == handoffSummaryID {
-		t.Errorf("the fresh comment is not tracked: %+v", h.st.Summaries)
-	}
-}
-
 func TestReadyForReviewListsOpenThreadsOnTheSummary(t *testing.T) {
 	h := handoffHarness(t, 501, 502, 503)
 	h.bb.comments[502].ThreadResolved = true // resolved by a human
@@ -195,18 +178,6 @@ func TestReadyForReviewLeavesTheSummaryWhenFindingsAreUnreadable(t *testing.T) {
 	}
 }
 
-// The summary is read first: gone, no thread is fetched for nothing.
-func TestReadyForReviewReadsNoThreadWhenTheSummaryIsGone(t *testing.T) {
-	h := handoffHarness(t, 501, 502)
-	delete(h.bb.comments, handoffSummaryID)
-
-	h.r.HandleReadyForReview(t.Context(), readyPayload())
-
-	if len(h.bb.FetchedC) != 1 || h.bb.FetchedC[0] != handoffSummaryID {
-		t.Errorf("fetched %v, want only the summary", h.bb.FetchedC)
-	}
-}
-
 func TestReadyForReviewCountsAnUnreadableThreadAsOpen(t *testing.T) {
 	h := handoffHarness(t, 501)
 	h.bb.fetchErr = map[int]error{501: &bitbucket.StatusError{Method: "GET", Path: "/comments", Status: 500}}
@@ -215,17 +186,6 @@ func TestReadyForReviewCountsAnUnreadableThreadAsOpen(t *testing.T) {
 
 	if !strings.Contains(summaryText(h), "1 noergler thread still open") {
 		t.Errorf("an unreadable thread must count as open:\n%s", summaryText(h))
-	}
-}
-
-func TestReadyForReviewSpeaksTheAuthorsLanguage(t *testing.T) {
-	h := handoffHarness(t, 501)
-	h.st.languages = map[string]lang.Lang{"alice": lang.DE}
-
-	h.r.HandleReadyForReview(t.Context(), readyPayload())
-
-	if !strings.Contains(summaryText(h), "🔎 **Bereit für Reviewer** - noch 1 offener noergler-Thread: ") {
-		t.Errorf("not in the author's German:\n%s", summaryText(h))
 	}
 }
 

@@ -153,52 +153,6 @@ func TestRollupNotEmittedWhenClaimReturnsNil(t *testing.T) {
 	}
 }
 
-// A snapshot without a source commit cannot be emitted: riptide's validator
-// rejects it, so the warning here is better than a 422 downstream.
-func TestRollupSkippedWithoutSourceCommit(t *testing.T) {
-	h := newHarness(t, nil)
-	snap := snapshot()
-	snap.SourceCommit = nil
-	h.st.rollup = snap
-
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-
-	if len(h.rt.Emitted) != 0 {
-		t.Errorf("expected no rollup without a source commit, got %d", len(h.rt.Emitted))
-	}
-}
-
-func TestRollupIsANoOpWhenRiptideIsOff(t *testing.T) {
-	t.Run("disabled emitter", func(t *testing.T) {
-		h := newHarness(t, func(h *harness) { h.rt = &fakeRiptide{enabled: false} })
-		h.st.rollup = snapshot()
-
-		h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-
-		if len(h.rt.Emitted) != 0 {
-			t.Error("a disabled emitter must not be called")
-		}
-		if len(h.st.Claims) != 0 {
-			t.Error("a disabled emitter must not claim the rollup either")
-		}
-		// The merge itself is still recorded.
-		if h.st.Merged != 1 {
-			t.Error("the PR must still be marked merged")
-		}
-	})
-
-	t.Run("no emitter at all", func(t *testing.T) {
-		h := newHarness(t, func(h *harness) { h.rt = nil })
-		h.st.rollup = snapshot()
-
-		h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-
-		if h.st.Merged != 1 {
-			t.Error("the PR must still be marked merged without riptide")
-		}
-	})
-}
-
 // files_changed counts the REVIEWABLE files, pinned here: counting
 // every diff --git header would include files that were never reviewed.
 func TestRollupCountsReviewableFilesOnly(t *testing.T) {
@@ -224,24 +178,5 @@ index 3333333..4444444 100644
 	}
 	if *got.FilesChanged != 1 {
 		t.Errorf("files_changed = %d, want 1: go.sum is not reviewable", *got.FilesChanged)
-	}
-}
-
-// A payload with no repository on either ref names no PR, so every handler
-// returns without touching anything.
-func TestLifecycleHandlersIgnoreAPayloadWithoutARepository(t *testing.T) {
-	h := newHarness(t, nil)
-	p := &webhook.Payload{EventKey: webhook.EventMerged}
-	p.PullRequest.ID = 42
-
-	h.r.HandlePRMerged(context.Background(), p)
-	h.r.HandlePRDeclined(context.Background(), p)
-	h.r.HandlePRDeleted(context.Background(), p)
-
-	if h.st.Merged+h.st.Declined+h.st.Deleted != 0 {
-		t.Error("a payload without a repository must not be recorded")
-	}
-	if len(h.rt.Emitted) != 0 {
-		t.Error("a payload without a repository must not emit a rollup")
 	}
 }

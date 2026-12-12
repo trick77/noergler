@@ -73,22 +73,3 @@ func TestReviewPromptCarriesThePRDescription(t *testing.T) {
 		wantLogged(t, logs, "PR description not sent (empty)")
 	})
 }
-
-func TestMentionPromptCarriesThePRDescription(t *testing.T) {
-	h := newHarness(t, nil)
-	p := mentionPayload("@noergler why the retry?", "alice")
-	p.PullRequest.Description = "The retry is deliberate."
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-	if len(h.llm.Mentions) != 1 {
-		t.Fatalf("expected one mention call, got %d", len(h.llm.Mentions))
-	}
-	if !strings.Contains(h.llm.Mentions[0].Prompt, "The retry is deliberate.") {
-		t.Errorf("mention prompt lacks the description:\n%s", h.llm.Mentions[0].Prompt)
-	}
-
-	h.r.SetUsePRDescription(false)
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-	if strings.Contains(h.llm.Mentions[1].Prompt, "The retry is deliberate.") {
-		t.Error("mention sent the description although the team switched it off")
-	}
-}

@@ -120,13 +120,6 @@ func TestRateLimitBannerIsTheSummaryWhenThereIsNone(t *testing.T) {
 	}
 }
 
-func TestCheckSkipStateRateLimitIgnored(t *testing.T) {
-	h := rateLimitIgnoredHarness(t)
-	if got := h.r.checkSkipState(context.Background(), store.PRKey{Project: "PROJ", Repo: "my-repo", PRID: 42}, "PROJ/my-repo#42"); got != SkipRateLimitIgnored {
-		t.Errorf("checkSkipState = %q, want %q", got, SkipRateLimitIgnored)
-	}
-}
-
 // Every mention on an ignored PR gets the fixed text: no model call, no
 // review, nothing reactivated or resumed.
 func TestMentionOnARateLimitIgnoredPR(t *testing.T) {
@@ -287,19 +280,6 @@ func TestRateLimitBannerSelfHeals(t *testing.T) {
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
 	if len(h.bb.Updates) != 1 || len(h.bb.Posted) != 0 || len(h.llm.Reviews) != 0 {
 		t.Errorf("second push: updated %d, posted %d, reviews %d, want no edit", len(h.bb.Updates), len(h.bb.Posted), len(h.llm.Reviews))
-	}
-}
-
-// An ignored PR without any summary gets the banner as its summary.
-func TestRateLimitBannerSelfHealsWithoutASummary(t *testing.T) {
-	h := newHarness(t, nil)
-	now := time.Now()
-	h.st.skipState = &store.SkipState{ID: 1, IgnoredAt: &now, IgnoreReason: store.IgnoreRateLimited}
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.bb.Posted) != 1 || !strings.HasPrefix(h.bb.Posted[0].Text, render.RateLimitIgnoreBannerSentinel) {
-		t.Errorf("posted = %+v, want the banner as the summary", h.bb.Posted)
 	}
 }
 

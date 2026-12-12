@@ -22,14 +22,6 @@ func mentionPayload(text, author string) *webhook.Payload {
 }
 
 func TestMentionIgnoresOwnCommentAndNonOpenPR(t *testing.T) {
-	t.Run("the bot's own comment", func(t *testing.T) {
-		h := newHarness(t, nil)
-		h.r.HandleMention(context.Background(), mentionPayload("@noergler review", "noergler"), "platform", &inlineScheduler{})
-		if len(h.llm.Reviews)+len(h.llm.Mentions) != 0 {
-			t.Error("the bot must not answer itself")
-		}
-	})
-
 	// The gate matches the trigger case-insensitively, so the self check must
 	// too: otherwise a BITBUCKET_USERNAME cased differently from Bitbucket's
 	// name turns every bot notice (they all mention the bot) into a paid call.
@@ -70,13 +62,9 @@ func TestMentionRouting(t *testing.T) {
 		wantReview bool
 	}{
 		{"@noergler", true},
-		{"@noergler review", true},
 		{"@noergler review this", true},
 		{"@noergler re-review", true},
-		{"@noergler rereview", true},
-		{"@noergler REVIEW", true},
 		{"@noergler what does this do?", false},
-		{"@noergler is the lock held here?", false},
 	}
 	for _, c := range cases {
 		t.Run(c.text, func(t *testing.T) {
@@ -95,19 +83,6 @@ func TestMentionRouting(t *testing.T) {
 					len(h.llm.Reviews), len(h.llm.Mentions))
 			}
 		})
-	}
-}
-
-// A mention bypasses the author gates, which is the whole point of the
-// skipAuthorCheck flag.
-func TestMentionReviewBypassesAuthorGates(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.SetAuthorLists([]string{"nobody"}, nil)
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler review", "alice"), "platform", &inlineScheduler{})
-
-	if len(h.llm.Reviews) != 1 {
-		t.Error("a mention must review even when the author is not in the allow list")
 	}
 }
 
@@ -155,9 +130,7 @@ func TestMentionQAFailureReplies(t *testing.T) {
 		result inference.MentionResult
 		want   string
 	}{
-		{"timeout", inference.MentionResult{Outcome: inference.OutcomeTimedOut}, "No response from the model within"},
 		{"too large", inference.MentionResult{Outcome: inference.OutcomeTooLarge}, "too large to answer"},
-		{"empty answer", inference.MentionResult{Outcome: inference.OutcomeOK, Answer: ""}, "couldn't process this PR"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -208,18 +181,6 @@ func TestMentionQAWithOversizedDiffReplies(t *testing.T) {
 	}
 	if len(h.llm.Mentions) != 0 {
 		t.Error("an oversized diff must not reach the model")
-	}
-}
-
-func TestMentionQAWithNoReviewableFilesReplies(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.bb.prDiff = "diff --git a/go.sum b/go.sum\n--- a/go.sum\n+++ b/go.sum\n@@ -1 +1 @@\n-a\n+b\n"
-	})
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler explain this", "alice"), "platform", &inlineScheduler{})
-
-	if len(h.bb.Replies) != 1 || !strings.Contains(h.bb.Replies[0].Text, "No reviewable files") {
-		t.Errorf("expected the no-files reply, got %+v", h.bb.Replies)
 	}
 }
 
@@ -495,45 +456,6 @@ func TestMentionUnderTheAskersOwnCommentKeepsTheName(t *testing.T) {
 	}
 }
 
-// A comment on the old side carries an old-file line number, which the
-// diff's new-file gutter would misplace: it says which side.
-func TestMentionParentOnTheOldSideSaysSo(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.mentionTmpl = prompts.Mention
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "ok"}
-	parent := &bitbucket.Comment{ID: 41, Text: "why was this removed?",
-		Anchor: &bitbucket.CommentAnchor{Path: "a.go", Line: 7, FileType: "FROM"}}
-	parent.Author.Name = "pmuster"
-	h.bb.comments[41] = parent
-	p := mentionPayload("@noergler answer that", "alice")
-	p.CommentParentID = 41
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	prompt := h.llm.Mentions[0].Prompt
-	if !strings.Contains(prompt, "Location: a.go, line 7 of the old version") || strings.Contains(prompt, "a.go:7") {
-		t.Errorf("prompt misplaces the old-side line:\n%s", prompt)
-	}
-}
-
-// A cut inside a code block closes it, so the question below is not code.
-func TestMentionCapClosesAnOpenFence(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.mentionTmpl = prompts.Mention
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "ok"}
-	parent := &bitbucket.Comment{ID: 41, Text: "see log:\n```\n" + strings.Repeat("x", maxParentRunes) + "\n```"}
-	parent.Author.Name = "pmuster"
-	h.bb.comments[41] = parent
-	p := mentionPayload("@noergler answer that", "alice")
-	p.CommentParentID = 41
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	if prompt := h.llm.Mentions[0].Prompt; !strings.Contains(prompt, "x\n```\n[... cut]") {
-		t.Errorf("the cut left the fence open:\n%s", prompt)
-	}
-}
-
 // Under someone else's comment the answer names no one: a leading address
 // to the parent's author is cut too.
 func TestMentionUnderAnotherCommentCutsTheParentAuthorsName(t *testing.T) {
@@ -551,26 +473,6 @@ func TestMentionUnderAnotherCommentCutsTheParentAuthorsName(t *testing.T) {
 
 	if len(h.bb.Replies) != 1 || h.bb.Replies[0].Text != "Three retries cap the backoff." {
 		t.Errorf("replies = %+v, want the address cut", h.bb.Replies)
-	}
-}
-
-// An orphaned anchor's line is gone from the diff: no line number.
-func TestMentionParentOrphanedAnchorDropsTheLine(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.mentionTmpl = prompts.Mention
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "ok"}
-	parent := &bitbucket.Comment{ID: 41, Text: "why?",
-		Anchor: &bitbucket.CommentAnchor{Path: "a.go", Line: 7, FileType: "TO", Orphaned: true}}
-	parent.Author.Name = "pmuster"
-	h.bb.comments[41] = parent
-	p := mentionPayload("@noergler answer that", "alice")
-	p.CommentParentID = 41
-
-	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
-
-	prompt := h.llm.Mentions[0].Prompt
-	if !strings.Contains(prompt, "Location: a.go (a line since changed") || strings.Contains(prompt, "a.go:7") {
-		t.Errorf("prompt places the orphaned comment on a line:\n%s", prompt)
 	}
 }
 

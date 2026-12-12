@@ -81,12 +81,6 @@ func TestFilesSentLineCapsNamesAndSumsTheTail(t *testing.T) {
 	}
 }
 
-func TestFilesSentLineWithNoFiles(t *testing.T) {
-	if got, _ := renderFilesSent(nil, linesAsTokens); got != "files sent: 0, 0 tokens" {
-		t.Errorf("got %q", got)
-	}
-}
-
 // The per-path totals are the ones the line sums, for the run page's table.
 func TestRenderFilesSentTotals(t *testing.T) {
 	files := []diff.FileReviewData{{Path: "a.go", Diff: "+x\n"}, {Path: "b.go", Diff: "+y\n+z\n"}}

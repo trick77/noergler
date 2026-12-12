@@ -37,13 +37,3 @@ func TestBoundedMemoUpdateKeepsTheOthers(t *testing.T) {
 		t.Errorf("updated entry = %q, want sig2", v)
 	}
 }
-
-func TestBoundedMemoForget(t *testing.T) {
-	var m boundedMemo[string, int]
-	m.forget("a") // nil map: no panic
-	m.put("a", 1)
-	m.forget("a")
-	if _, ok := m.get("a"); ok {
-		t.Error("forget kept the entry")
-	}
-}

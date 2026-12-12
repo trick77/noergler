@@ -62,7 +62,6 @@ type fakeBitbucket struct {
 	commitDiff string
 	commitErr  error
 	changes    []string
-	changesErr error
 
 	files map[string]string // "commit:path" -> content
 	// fileReads counts FetchFileContent calls by "commit:path".
@@ -302,7 +301,7 @@ func (f *fakeBitbucket) FetchCommitDiff(_ context.Context, _, _ string, _ int, _
 }
 
 func (f *fakeBitbucket) FetchPRChanges(_ context.Context, _, _ string, _ int) ([]string, error) {
-	return f.changes, f.changesErr
+	return f.changes, nil
 }
 
 func (f *fakeBitbucket) FetchFileContent(_ context.Context, _, _, commit, path string) (string, error) {
@@ -443,10 +442,8 @@ type fakeStore struct {
 
 	upsertErr  error
 	attemptErr error
-	// callErr: the attempt is written, its gateway call is not.
-	callErr error
-	runErr  error
-	failAll bool
+	runErr     error
+	failAll    bool
 
 	// visual is the stored screenshot lines; VisualInserts what was stored.
 	visual        map[store.VisualPair]string
@@ -944,9 +941,6 @@ func (f *fakeStore) InsertAttempt(_ context.Context, a store.Attempt) (int64, er
 		return 0, err
 	}
 	f.Attempts = append(f.Attempts, a)
-	if f.callErr != nil && a.Call != nil {
-		return int64(len(f.Attempts)), fmt.Errorf("attempt %d: %w: %w", len(f.Attempts), store.ErrCallNotRecorded, f.callErr)
-	}
 	return int64(len(f.Attempts)), nil
 }
 

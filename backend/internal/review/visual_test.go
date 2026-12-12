@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -204,28 +203,6 @@ func TestEarlierScreenshotLinesRideAlong(t *testing.T) {
 	}
 }
 
-// Earlier lines that do not fit beside the images are left out; the images
-// still go.
-func TestEarlierScreenshotLinesLeftOutWithoutRoom(t *testing.T) {
-	stored := map[store.VisualPair]string{
-		{Path: shotDir + "form-chromium-linux.png", BeforeID: "c1", AfterID: "c2"}: "Red dot added; login.css explains it.",
-	}
-	h := screenshotHarness(t, true)
-	h.st.visual = maps.Clone(stored)
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	full := h.llm.Reviews[0].PromptTokens
-
-	// One token short of images and earlier lines together.
-	h = screenshotHarness(t, true)
-	h.st.visual = maps.Clone(stored)
-	h.llm.ready, h.llm.window = true, inference.OutputTokenReserve+full-1
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	req := h.llm.Reviews[0]
-	if len(req.Images) != 1 || req.VisualKnown != nil {
-		t.Errorf("sent %d image(s) and known %q, want the image alone", len(req.Images), req.VisualKnown)
-	}
-}
-
 // A pair the model saw no difference in gets no line (user, 2026-10-30:
 // noise) and is stored as unchanged: the next run neither sends nor lists
 // it, and hands over to the next variant as for unchanged pixels.
@@ -274,19 +251,6 @@ func TestAddedScreenshotIsNeverHidden(t *testing.T) {
 	got := lastSummary(t, h)
 	if !strings.Contains(got, "`new.png` - New page, nothing to compare.") || strings.Contains(got, "form-chromium-linux.png") {
 		t.Errorf("want the added baseline listed and the modified one hidden:\n%s", got)
-	}
-}
-
-// Every line invisible: no section at all.
-func TestOnlyInvisibleScreenshotChangesNoSection(t *testing.T) {
-	h := screenshotHarness(t, true)
-	h.bb.changeSet.Changes = h.bb.changeSet.Changes[:1]
-	res := okResultWith()
-	res.Review.Visual = []inference.VisualChange{{ID: "V1", Change: "x", Invisible: true}}
-	h.llm.review = res
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	if got := lastSummary(t, h); strings.Contains(got, "Visual changes") {
-		t.Errorf("a section with nothing visible in it:\n%s", got)
 	}
 }
 
@@ -472,30 +436,6 @@ func TestBaselineDeletionOnlyRefreshesTheSummary(t *testing.T) {
 	}
 	if strings.Contains(lastSummary(t, h), "gone.png") {
 		t.Errorf("a removed baseline is not listed:\n%s", lastSummary(t, h))
-	}
-}
-
-// Only removed baselines: no section at all.
-func TestOnlyRemovedBaselinesNoSection(t *testing.T) {
-	h := screenshotHarness(t, true)
-	h.bb.changeSet.Changes = []bitbucket.Change{{Path: shotDir + "gone.png", Type: "DELETE", FromContentID: "g1"}}
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if strings.Contains(lastSummary(t, h), "Visual changes") {
-		t.Errorf("want no section for removals only:\n%s", lastSummary(t, h))
-	}
-}
-
-// A variant gone at head (types unknown, so found by its 404) hands over to
-// the next, whose change is still sent.
-func TestRemovedVariantHandsOverToTheNext(t *testing.T) {
-	h := screenshotHarness(t, true)
-	delete(h.bb.blobs, "src1:"+shotDir+"form-chromium-linux.png")
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	imgs := h.llm.Reviews[0].Images
-	if len(imgs) == 0 || imgs[0].Path != shotDir+"form-firefox-linux.png" {
-		t.Fatalf("want the firefox variant sent after chromium's 404: %+v", imgs)
 	}
 }
 

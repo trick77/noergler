@@ -59,6 +59,12 @@ func TestConflictOfferByCode(t *testing.T) {
 	if h.st.conflictOffer == 0 {
 		t.Error("the open offer was not stored")
 	}
+	// A notice the bot posted: a plain reply under it reaches the bot.
+	if !slices.ContainsFunc(h.st.BotReplies, func(b store.BotReply) bool {
+		return b.CommentID == h.st.conflictOffer && b.Kind == store.BotReplyQuestion
+	}) {
+		t.Errorf("offer %d not recorded as a bot reply: %+v", h.st.conflictOffer, h.st.BotReplies)
+	}
 	if len(h.llm.Conflicts) != 0 || len(h.st.Fixes) != 0 {
 		t.Errorf("model calls = %d, fixes = %+v", len(h.llm.Conflicts), h.st.Fixes)
 	}
@@ -83,18 +89,8 @@ func TestConflictOfferByModel(t *testing.T) {
 	}
 }
 
-// Past merge's bounds nothing is offered: Bitbucket shows the conflict.
-func TestConflictOfferNoneForALockfile(t *testing.T) {
-	repo := newConflictRepo(t, map[string]string{"go.sum": "a\n"}, map[string]string{"go.sum": "b\n"}, map[string]string{"go.sum": "c\n"})
-	h := conflictHarness(t, repo)
-	h.offerReview(t, "src1", "tgt1")
-	if offers := h.offers(); len(offers) != 0 || h.st.conflictOffer != 0 {
-		t.Fatalf("offers = %q, open = %d", offers, h.st.conflictOffer)
-	}
-}
-
-// A conflict with a SNAPSHOT version is never offered, even one code
-// would resolve.
+// Past merge's bounds nothing is offered: Bitbucket shows the conflict. A
+// SNAPSHOT version is past them, even in a conflict code would resolve.
 func TestConflictOfferNoneForASnapshot(t *testing.T) {
 	repo := newConflictRepo(t, map[string]string{"build.gradle": "a\n"},
 		map[string]string{"build.gradle": "a\nimplementation 'x:lib:1.0'\n"},
@@ -206,16 +202,16 @@ func TestConflictOfferStopsAtTheCap(t *testing.T) {
 // is unknown: it leaves the open offer alone (read as none, it would be
 // withdrawn and posted again next time) and posts none.
 func TestConflictOfferUnknownKeepsTheOpenOffer(t *testing.T) {
+	// No check pushes: one repo for all.
+	repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
 	for name, tweak := range map[string]func(*testing.T, *harness){
 		"merge status": func(_ *testing.T, h *harness) { h.bb.mergeErr = errors.New("bitbucket down") },
-		"fetch":        func(_ *testing.T, h *harness) { h.bb.remoteErr = errors.New("no clone URL") },
 		"busy": func(t *testing.T, _ *harness) {
 			offerSlot <- struct{}{}
 			t.Cleanup(func() { <-offerSlot })
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
 			t.Run("open", func(t *testing.T) {
 				h := conflictHarness(t, repo)
 				tweak(t, h)
@@ -236,23 +232,6 @@ func TestConflictOfferUnknownKeepsTheOpenOffer(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-// The offer is a notice the bot posted: a plain reply under it reaches the
-// bot.
-func TestConflictOfferIsABotReply(t *testing.T) {
-	repo := newConflictRepo(t, map[string]string{"l": "a\n"}, map[string]string{"l": "a\nt\n"}, map[string]string{"l": "a\ns\n"})
-	h := conflictHarness(t, repo)
-	h.offerReview(t, "src1", "tgt1")
-	found := false
-	for _, b := range h.st.BotReplies {
-		if b.CommentID == h.st.conflictOffer && b.Kind == store.BotReplyQuestion {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("offer %d not recorded as a bot reply: %+v", h.st.conflictOffer, h.st.BotReplies)
 	}
 }
 

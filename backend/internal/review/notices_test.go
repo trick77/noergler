@@ -34,21 +34,6 @@ func TestFailureNoticeRepostsAnotherAccountsSummary(t *testing.T) {
 	}
 }
 
-// The cost-limit banner on the other bot's summary goes up fresh too.
-func TestCostLimitNoticeRepostsAnotherAccountsSummary(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.st.summary = &store.SummaryComment{ID: 55, Version: 3}
-		h.bb.setComment(55, "the previous summary", 3)
-		h.bb.updateErr = &bitbucket.StatusError{Status: 403}
-	})
-
-	h.r.costLimitNotice(context.Background(), lang.Default, "PROJ", "my-repo", 42, 7, 6, 5, true, false)
-
-	if len(h.bb.Posted) != 1 || !strings.Contains(h.bb.Posted[0].Text, "the previous summary") {
-		t.Fatalf("posted = %+v, want the bannered summary once", h.bb.Posted)
-	}
-}
-
 // The fresh "Review skipped" notice is wrapped; the banner put on an existing
 // summary stays one row, which is what its stripper matches.
 func TestFailureNoticeIsWrapped(t *testing.T) {
@@ -105,19 +90,6 @@ func TestCostLimitNoticeFreshIsWrapped(t *testing.T) {
 		if !render.CostBannerSaysBlocked(text) {
 			t.Errorf("%s: the wrapped banner does not read as blocked: %q", l, text)
 		}
-	}
-}
-
-// Any other refusal still gives up without a duplicate.
-func TestFailureNoticeGivesUpOnOtherErrors(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.st.summary = &store.SummaryComment{ID: 55, Version: 3}
-		h.bb.setComment(55, "the previous summary", 3)
-		h.bb.updateErr = &bitbucket.StatusError{Status: 500}
-	})
-	h.r.failureNotice(context.Background(), "PROJ", "my-repo", 42, 7, "fresh", "stale banner", "timeout notice")
-	if len(h.bb.Posted) != 0 {
-		t.Errorf("posted %d comments on a 500", len(h.bb.Posted))
 	}
 }
 

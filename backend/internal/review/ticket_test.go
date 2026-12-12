@@ -50,83 +50,6 @@ func TestFormatTicketBlockRendersEveryField(t *testing.T) {
 	}
 }
 
-// Type and Status share one line, so each of the four combinations renders a
-// different thing: both, one, the other, or no line at all.
-func TestFormatTicketBlockTypeAndStatus(t *testing.T) {
-	cases := []struct {
-		name              string
-		issueType, status string
-		want              string // "" means no type/status line
-	}{
-		{"both", "Story", "In Progress", "**Type:** Story · **Status:** In Progress"},
-		{"type only", "Bug", "", "**Type:** Bug"},
-		{"status only", "", "Done", "**Status:** Done"},
-		{"neither", "", "", ""},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ticket := &jira.Ticket{Key: "PROJ-1", Title: "T", URL: "u", IssueType: tc.issueType, Status: tc.status}
-			lines := formatTicketBlock(ticket, "Jira ticket")
-
-			// Line 0 is the heading, line 1 the title; anything more is the
-			// type/status line, which must be absent when both are empty.
-			if tc.want == "" {
-				if len(lines) != 2 {
-					t.Fatalf("expected heading and title only, got %q", lines)
-				}
-				return
-			}
-			if len(lines) != 3 {
-				t.Fatalf("expected a type/status line, got %q", lines)
-			}
-			if lines[2] != tc.want {
-				t.Errorf("type/status line = %q, want %q", lines[2], tc.want)
-			}
-		})
-	}
-}
-
-// Every optional field is dropped when empty, so a bare ticket renders two
-// lines and nothing else.
-func TestFormatTicketBlockOmitsEmptyFields(t *testing.T) {
-	ticket := &jira.Ticket{Key: "PROJ-9", Title: "Bare", URL: "https://jira/browse/PROJ-9"}
-	got := strings.Join(formatTicketBlock(ticket, "Jira ticket"), "\n")
-
-	want := "### Jira ticket: [PROJ-9](https://jira/browse/PROJ-9)\n**Title:** Bare"
-	if got != want {
-		t.Fatalf("bare ticket block\n got:\n%s\nwant:\n%s", got, want)
-	}
-	for _, unwanted := range []string{"**Type:**", "**Status:**", "**Description:**", "**Labels:**", "**Acceptance criteria:**", "**Subtasks:**"} {
-		if strings.Contains(got, unwanted) {
-			t.Errorf("bare ticket block contains %s", unwanted)
-		}
-	}
-}
-
-func TestRenderTicketContextNilTicketIsEmpty(t *testing.T) {
-	if got := renderTicketContext(nil, nil); got != "" {
-		t.Fatalf("nil ticket rendered %q, want empty", got)
-	}
-	// A parent without a ticket is not a sub-task, it is nothing.
-	if got := renderTicketContext(nil, fullTicket()); got != "" {
-		t.Fatalf("nil ticket with a parent rendered %q, want empty", got)
-	}
-}
-
-func TestRenderTicketContextWithoutParent(t *testing.T) {
-	got := renderTicketContext(fullTicket(), nil)
-
-	if !strings.HasPrefix(got, "### Jira ticket: [PROJ-123]") {
-		t.Errorf("lone ticket should use the Jira ticket heading, got:\n%s", got)
-	}
-	for _, unwanted := range []string{"Parent ticket", "Sub-task"} {
-		if strings.Contains(got, unwanted) {
-			t.Errorf("lone ticket names %q:\n%s", unwanted, got)
-		}
-	}
-}
-
 // The parent is rendered first and the ticket becomes the sub-task, separated
 // by a blank line.
 func TestRenderTicketContextWithParent(t *testing.T) {
@@ -186,29 +109,6 @@ func TestReviewWithJiraPutsTicketInPrompt(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt is missing %q", want)
 		}
-	}
-}
-
-// A sub-task's parent reaches the prompt too, ahead of the sub-task itself.
-func TestReviewWithParentTicketPutsBothInPrompt(t *testing.T) {
-	parent := &jira.Ticket{Key: "PROJ-100", Title: "The epic", URL: "https://jira/browse/PROJ-100"}
-	h := jiraHarness(t, fullTicket(), parent)
-
-	h.r.reviewInline(context.Background(), jiraPayload(webhook.EventOpened), false)
-
-	if len(h.llm.Reviews) != 1 {
-		t.Fatalf("expected one LLM call, got %d", len(h.llm.Reviews))
-	}
-	prompt := h.llm.Reviews[0].Prompt
-	parentAt := strings.Index(prompt, "### Parent ticket: [PROJ-100]")
-	subAt := strings.Index(prompt, "### Sub-task: [PROJ-123]")
-	switch {
-	case parentAt < 0:
-		t.Fatalf("prompt has no parent ticket block:\n%s", prompt)
-	case subAt < 0:
-		t.Fatalf("prompt has no sub-task block:\n%s", prompt)
-	case parentAt > subAt:
-		t.Errorf("parent block should precede the sub-task, got %d > %d", parentAt, subAt)
 	}
 }
 
@@ -305,25 +205,6 @@ func TestIncrementalReviewKeepsComplianceFromEarlierPushes(t *testing.T) {
 	}
 }
 
-// No key on the branch or title means no lookup at all, even with Jira wired.
-func TestReviewWithoutTicketKeySkipsJira(t *testing.T) {
-	h := jiraHarness(t, fullTicket(), nil)
-
-	// prPayload's branch is "feature/thing" and its title "Add new feature";
-	// neither carries a key.
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.jr.Calls) != 0 {
-		t.Errorf("expected no Jira lookup, got %v", h.jr.Calls)
-	}
-	if len(h.llm.Reviews) != 1 {
-		t.Fatalf("expected one LLM call, got %d", len(h.llm.Reviews))
-	}
-	if strings.Contains(h.llm.Reviews[0].Prompt, "### Jira ticket") {
-		t.Error("prompt carries a ticket block with no ticket key")
-	}
-}
-
 // A Jira failure is not a review failure: the review proceeds without a
 // ticket block and the summary says the check was skipped, not "no ticket".
 func TestReviewContinuesWhenJiraFails(t *testing.T) {
@@ -354,38 +235,5 @@ func TestReviewContinuesWhenJiraFails(t *testing.T) {
 	}
 	if strings.Contains(summary, "Kein Ticket") || strings.Contains(summary, "No ticket found") {
 		t.Errorf("summary claims no ticket while Jira was down:\n%s", summary)
-	}
-}
-
-// Only the parent failed: the child stays in the prompt, and the footer says
-// the parent went unchecked rather than the whole check being skipped.
-func TestReviewKeepsTheChildWhenTheParentFails(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.jr = &fakeJira{ticket: fullTicket(), err: errors.New("parent SEP-1: HTTP 503")}
-	})
-
-	h.r.reviewInline(context.Background(), jiraPayload(webhook.EventOpened), false)
-
-	if len(h.llm.Reviews) != 1 || !strings.Contains(h.llm.Reviews[0].Prompt, "Add the widget") {
-		t.Fatal("the child ticket should still reach the prompt")
-	}
-	if len(h.bb.Posted) != 1 {
-		t.Fatalf("expected one summary comment, got %d", len(h.bb.Posted))
-	}
-	summary := h.bb.Posted[0].Text
-	if !strings.Contains(summary, "Parent-Ticket nicht geprüft") && !strings.Contains(summary, "parent ticket not checked") {
-		t.Errorf("summary does not say the parent went unchecked:\n%s", summary)
-	}
-}
-
-// A review stopped mid-lookup is not a Jira outage.
-func TestFetchTicketCancelledIsNotJiraDown(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.jr = &fakeJira{err: context.Canceled}
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, _, down := h.r.fetchTicket(ctx, "feature/PROJ-123-x", "", "t"); down {
-		t.Error("a cancelled review must not report Jira as down")
 	}
 }

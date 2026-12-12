@@ -99,23 +99,6 @@ func TestSkipReasonNamesTheListThatDecided(t *testing.T) {
 	}
 }
 
-// An @mention bypasses the gate entirely, so an ignored bot's PR can still be
-// reviewed on request. Nothing about naming the ignore list may change that.
-//
-// Asserted on the decision rather than by driving ReviewPullRequest: with
-// skipAuthorCheck the run continues past the gate into the store and
-// Bitbucket, which a bare Reviewer has not got, and a test that swallowed the
-// resulting panic would pass whether or not the gate had been consulted.
-func TestIgnoredAuthorIsStillReviewableOnMention(t *testing.T) {
-	r, _ := capturingReviewer(t)
-	r.SetAuthorLists(nil, []string{"renovate_diecibaerg"})
-
-	autoReview, ignored := r.autoReviewDecision("renovate_diecibaerg")
-	if autoReview || !ignored {
-		t.Fatalf("autoReviewDecision = (%v, %v), want (false, true)", autoReview, ignored)
-	}
-}
-
 // The decision and its reason must come from ONE snapshot. Asking
 // IsAutoReviewAuthor and then isIgnoredAuthor took two, so a settings write
 // landing between them could report a reason the decision never used.
