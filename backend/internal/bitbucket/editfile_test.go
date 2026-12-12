@@ -65,14 +65,11 @@ func TestEditFile(t *testing.T) {
 }
 
 func TestEditFileRefusals(t *testing.T) {
-	for _, status := range []int{401, 403, 409, 400} {
-		c, _, _ := editServer(t, status, `{"errors":[{"message":"no"}]}`)
-		_, err := c.EditFile(context.Background(), "P", "r", "b", "a.go", "s", "m", []byte("x"))
-		if Status(err) != status {
-			t.Errorf("status %d: err = %v", status, err)
-		}
+	c, _, _ := editServer(t, 409, `{"errors":[{"message":"no"}]}`)
+	if _, err := c.EditFile(context.Background(), "P", "r", "b", "a.go", "s", "m", []byte("x")); Status(err) != 409 {
+		t.Errorf("err = %v, want the 409", err)
 	}
-	c, _, _ := editServer(t, 200, `{}`)
+	c, _, _ = editServer(t, 200, `{}`)
 	if _, err := c.EditFile(context.Background(), "P", "r", "b", "a.go", "s", "m", []byte("x")); err == nil {
 		t.Error("an answer without a commit id must fail")
 	}

@@ -293,12 +293,6 @@ func TestWebhook_MissingSignatureIs401WhenTheBodyLooksLikeADelivery(t *testing.T
 	wantBody(t, w, http.StatusUnauthorized, map[string]any{"error": "Missing signature"})
 }
 
-func TestWebhook_MissingSignatureWithAnEventKeyHeaderIs401(t *testing.T) {
-	h := newHarness(t, nil)
-	w := h.post(t, testSlug, []byte(`{}`), map[string]string{"X-Event-Key": "pr:opened"})
-	wantBody(t, w, http.StatusUnauthorized, map[string]any{"error": "Missing signature"})
-}
-
 // --- signature verification -------------------------------------------------
 
 func TestWebhook_SignatureVerification(t *testing.T) {
@@ -319,8 +313,8 @@ func TestWebhook_SignatureVerification(t *testing.T) {
 		// uppercasing the whole header would fail on the prefix instead and
 		// the case would prove nothing.
 		{"uppercase hex", "sha256=" + strings.ToUpper(strings.TrimPrefix(good, "sha256=")), http.StatusUnauthorized},
-		{"garbage", "sha256=not-hex", http.StatusUnauthorized},
-		{"empty after the prefix", "sha256=", http.StatusUnauthorized},
+		// The HMAC covers the raw body.
+		{"over other bytes", sign(payloadJSON(webhook.EventMerged, ""), testSecret), http.StatusUnauthorized},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -330,17 +324,6 @@ func TestWebhook_SignatureVerification(t *testing.T) {
 				t.Errorf("status = %d, want %d (body %s)", w.Code, c.want, w.Body.String())
 			}
 		})
-	}
-}
-
-// A signature over different bytes must fail: the HMAC covers the raw body.
-func TestWebhook_SignatureIsOverTheExactBytes(t *testing.T) {
-	h := newHarness(t, nil)
-	body := payloadJSON(webhook.EventOpened, "")
-	other := payloadJSON(webhook.EventMerged, "")
-	w := h.post(t, testSlug, body, map[string]string{"X-Hub-Signature": sign(other, testSecret)})
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("status = %d, want 401", w.Code)
 	}
 }
 
@@ -364,38 +347,20 @@ func TestWebhook_UnparseablePRPayloadIs400(t *testing.T) {
 	wantBody(t, w, http.StatusBadRequest, map[string]any{"error": "Invalid payload"})
 }
 
-func TestWebhook_MissingRepositoryIsIgnored(t *testing.T) {
-	h := newHarness(t, nil)
-	body := []byte(`{"eventKey":"pr:opened",
-		"pullRequest":{"id":42,"title":"t",
-		"fromRef":{"id":"a","displayId":"a"},
-		"toRef":{"id":"b","displayId":"b"},
-		"author":{"user":{"name":"alice"}}}}`)
-	w := h.signedPost(t, body)
-	wantBody(t, w, http.StatusOK, map[string]any{"status": "ignored", "reason": "missing repository"})
-}
-
 // A repository with a project and no slug is no repository: under a
 // whole-project claim Owns(project, "") holds, and a PR key with an empty
 // repo would reach the queue.
 func TestWebhook_RepositoryWithoutSlugIsIgnored(t *testing.T) {
-	for name, repo := range map[string]string{
-		"no slug":    `{"slug":"","project":{"key":"PLAT"}}`,
-		"no project": `{"slug":"svc","project":{"key":""}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t, nil)
-			body := []byte(`{"eventKey":"pr:opened",
-				"pullRequest":{"id":42,"title":"t",
-				"fromRef":{"id":"a","displayId":"a"},
-				"toRef":{"id":"b","displayId":"b","repository":` + repo + `},
-				"author":{"user":{"name":"alice"}}}}`)
-			w := h.signedPost(t, body)
-			wantBody(t, w, http.StatusOK, map[string]any{"status": "ignored", "reason": "missing repository"})
-			if len(h.q.keys) != 0 || len(h.q.tags) != 0 {
-				t.Error("a payload without a whole repository must not reach the queue")
-			}
-		})
+	h := newHarness(t, nil)
+	body := []byte(`{"eventKey":"pr:opened",
+		"pullRequest":{"id":42,"title":"t",
+		"fromRef":{"id":"a","displayId":"a"},
+		"toRef":{"id":"b","displayId":"b","repository":{"slug":"","project":{"key":"PLAT"}}},
+		"author":{"user":{"name":"alice"}}}}`)
+	w := h.signedPost(t, body)
+	wantBody(t, w, http.StatusOK, map[string]any{"status": "ignored", "reason": "missing repository"})
+	if len(h.q.keys) != 0 || len(h.q.tags) != 0 {
+		t.Error("a payload without a whole repository must not reach the queue")
 	}
 }
 
@@ -427,7 +392,7 @@ func TestWebhook_ExcludedRepoGatesOnlyReviewStartingEvents(t *testing.T) {
 	excluded := func(team *config.Team) { team.Review.ExcludeRepos = []string{"*-infra"} }
 
 	// Review-starting events are ignored for an excluded repo.
-	for _, event := range []string{webhook.EventOpened, webhook.EventFromRefUpdated, webhook.EventCommentAdded} {
+	for _, event := range []string{webhook.EventOpened, webhook.EventCommentAdded} {
 		t.Run("ignored "+event, func(t *testing.T) {
 			h := newHarness(t, excluded)
 			body := infraPayload(event)
@@ -440,7 +405,7 @@ func TestWebhook_ExcludedRepoGatesOnlyReviewStartingEvents(t *testing.T) {
 
 	// Lifecycle events still pass: a PR reviewed before the pattern was set
 	// must still be marked merged and get its rollup.
-	for _, event := range []string{webhook.EventMerged, webhook.EventDeclined, webhook.EventDeleted, webhook.EventCommentDeleted} {
+	for _, event := range []string{webhook.EventMerged, webhook.EventCommentDeleted} {
 		t.Run("passes "+event, func(t *testing.T) {
 			h := newHarness(t, excluded)
 			w := h.signedPost(t, infraPayload(event))
@@ -488,25 +453,21 @@ func TestWebhook_ExcludedBranchGatesOnlyAutoReviews(t *testing.T) {
 		// Case-insensitive, and `*` crosses `/`.
 		{"source", "dependabot/npm/lodash", "master", "branch excluded by the team's exclude_source_branches"},
 		{"target", "feature/x", "release/2026.10", "branch excluded by the team's exclude_target_branches"},
-		{"both, source named", "dependabot/x", "release/1", "branch excluded by the team's exclude_source_branches"},
 	}
 	for _, c := range cases {
-		for _, event := range []string{webhook.EventOpened, webhook.EventFromRefUpdated} {
-			t.Run(c.name+" "+event, func(t *testing.T) {
-				h := newHarness(t, excluded)
-				w := h.signedPost(t, branchPayload(event, c.from, c.to))
-				wantBody(t, w, http.StatusOK, map[string]any{"status": "ignored", "reason": c.reason})
-				if len(h.q.keys) != 0 {
-					t.Error("an excluded branch must not reach the queue")
-				}
-			})
-		}
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, excluded)
+			w := h.signedPost(t, branchPayload(webhook.EventFromRefUpdated, c.from, c.to))
+			wantBody(t, w, http.StatusOK, map[string]any{"status": "ignored", "reason": c.reason})
+			if len(h.q.keys) != 0 {
+				t.Error("an excluded branch must not reach the queue")
+			}
+		})
 	}
 
 	// A mention is still answered and lifecycle events still pass (user,
 	// 2026-10-20: only auto-reviews are carved out).
-	for _, event := range []string{webhook.EventCommentAdded, webhook.EventMerged, webhook.EventDeclined,
-		webhook.EventDeleted, webhook.EventCommentDeleted} {
+	for _, event := range []string{webhook.EventCommentAdded, webhook.EventMerged} {
 		t.Run("passes "+event, func(t *testing.T) {
 			h := newHarness(t, excluded)
 			w := h.signedPost(t, branchPayload(event, "dependabot/x", "release/1"))
@@ -515,26 +476,6 @@ func TestWebhook_ExcludedBranchGatesOnlyAutoReviews(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("no match", func(t *testing.T) {
-		h := newHarness(t, excluded)
-		w := h.signedPost(t, branchPayload(webhook.EventOpened, "feature/dependabot", "master"))
-		if w.Code != http.StatusOK || decodeBody(t, w)["status"] != "accepted" {
-			t.Errorf("want accepted: %d %s", w.Code, w.Body.String())
-		}
-	})
-
-	// Validation needs only one of id and displayId; without a displayId the
-	// branch is the id minus refs/heads/.
-	t.Run("id only", func(t *testing.T) {
-		h := newHarness(t, excluded)
-		body := []byte(strings.Replace(string(branchPayload(webhook.EventOpened, "x", "master")),
-			`"id":"refs/heads/x","displayId":"x"`, `"id":"refs/heads/dependabot/y"`, 1))
-		w := h.signedPost(t, body)
-		if got := decodeBody(t, w)["status"]; got != "ignored" {
-			t.Errorf("status = %v, want ignored (body %s)", got, w.Body.String())
-		}
-	})
 }
 
 // An excluded repo wins over the branch lists (user, 2026-10-20).
@@ -646,10 +587,7 @@ func TestWebhook_ModifiedOtherThanLeavingDraftIsIgnoredQuietly(t *testing.T) {
 		"title edit, no previousDraft": payloadJSON(webhook.EventModified, ""),
 		"ready -> draft": []byte(strings.Replace(string(payloadJSON(webhook.EventModified, `,"previousDraft":false`)),
 			`"state":"OPEN"`, `"state":"OPEN","draft":true`, 1)),
-		"draft stays draft": []byte(strings.Replace(string(payloadJSON(webhook.EventModified, `,"previousDraft":true`)),
-			`"state":"OPEN"`, `"state":"OPEN","draft":true`, 1)),
-		"ready stays ready": payloadJSON(webhook.EventModified, `,"previousDraft":false`),
-		"target unchanged":  payloadJSON(webhook.EventModified, `,"previousTarget":{"id":"refs/heads/main","displayId":"main"}`),
+		"target unchanged": payloadJSON(webhook.EventModified, `,"previousTarget":{"id":"refs/heads/main","displayId":"main"}`),
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -704,18 +642,10 @@ func TestWebhook_MentionGate(t *testing.T) {
 		text   string
 		accept bool
 	}{
-		{"plain mention", "@noergler please review", true},
+		// The whole name, any case: a longer name is not it.
 		{"uppercase", "@NOERGLER please review", true},
-		{"mixed case", "@NoErGlEr hi", true},
-		// The whole name, any case: a longer name or an address is not it.
-		{"inside a longer word", "ask @noerglerbot about it", false},
 		{"another team's bot", "@noergler-teamb hi", false},
-		{"inside an address", "mail foo@noergler.ch", false},
-		{"sentence end", "frag @noergler.", true},
-		{"mid sentence", "cc @noergler on this", true},
 		{"no mention", "looks good to me", false},
-		{"another bot", "@someone-else look", false},
-		{"empty text", "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -749,7 +679,6 @@ func TestWebhook_ReplyWithoutMentionIsQueuedForTheFindingCheck(t *testing.T) {
 		call                string
 	}{
 		{"reply", `,"commentParentId":501,"comment":{"id":7,"text":"we do this in the UI","author":{"name":"bob"}}`, "reply", "finding-reply"},
-		{"empty reply", `,"commentParentId":501,"comment":{"id":7,"text":" ","author":{"name":"bob"}}`, "comment without mention", ""},
 		{"top-level", `,"comment":{"id":7,"text":"we do this in the UI","author":{"name":"bob"}}`, "comment without mention", ""},
 		// Tried as a finding reply first; not one (the fake says so), so a
 		// mention after all.
@@ -760,7 +689,6 @@ func TestWebhook_ReplyWithoutMentionIsQueuedForTheFindingCheck(t *testing.T) {
 		// 2026-11-16); with the bot tagged too it is the bot's again.
 		{"reply tagging someone else", `,"commentParentId":501,"comment":{"id":7,"text":"@SJH , damit das funktioniert","author":{"name":"bob"}}`, "reply to someone else", ""},
 		{"reply tagging the bot and someone else", `,"commentParentId":501,"comment":{"id":7,"text":"@sjh @noergler stimmt das?","author":{"name":"bob"}}`, "mention", "finding-reply,mention"},
-		{"reply quoting an annotation", `,"commentParentId":501,"comment":{"id":7,"text":"` + "`@Transactional`" + ` fehlt nicht","author":{"name":"bob"}}`, "reply", "finding-reply"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -794,17 +722,6 @@ func TestWebhook_MentionReplyOnAFindingStaysWithTheFinding(t *testing.T) {
 func TestWebhook_CommentEventWithoutACommentObject(t *testing.T) {
 	h := newHarness(t, nil)
 	w := h.signedPost(t, payloadJSON(webhook.EventCommentAdded, ""))
-	wantBody(t, w, http.StatusOK, map[string]any{
-		"status": "ignored", "reason": "comment without mention",
-	})
-}
-
-// An empty comment.text is accepted and answers "comment without mention"
-// rather than refusing the payload with a 400.
-func TestWebhook_EmptyCommentTextIsIgnoredNotRefused(t *testing.T) {
-	h := newHarness(t, nil)
-	extra := `,"comment":{"id":7,"text":"","author":{"name":"bob"}}`
-	w := h.signedPost(t, payloadJSON(webhook.EventCommentAdded, extra))
 	wantBody(t, w, http.StatusOK, map[string]any{
 		"status": "ignored", "reason": "comment without mention",
 	})

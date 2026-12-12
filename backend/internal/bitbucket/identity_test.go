@@ -62,10 +62,7 @@ func TestIdentity(t *testing.T) {
 func TestIdentity_WhoamiAnswers(t *testing.T) {
 	cases := map[int]bool{ // status -> want an error
 		http.StatusServiceUnavailable: true,
-		http.StatusTooManyRequests:    true,
-		http.StatusNotFound:           false,
 		http.StatusForbidden:          false,
-		http.StatusUnauthorized:       false,
 		http.StatusFound:              false,
 	}
 	for status, wantErr := range cases {

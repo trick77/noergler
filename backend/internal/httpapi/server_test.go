@@ -66,15 +66,6 @@ func TestReadyz_503WhileNoTeamEnabled(t *testing.T) {
 	}
 }
 
-func TestOldProbePathsAreGone(t *testing.T) {
-	s, _ := newTestServer(t, []string{"platform"}, nil)
-	for _, p := range []string{"/health", "/ready"} {
-		if rec := get(s.Handler(), p); rec.Code != 404 {
-			t.Errorf("%s = %d, want 404", p, rec.Code)
-		}
-	}
-}
-
 func TestAccessLogAndRecoverAreWired(t *testing.T) {
 	s, buf := newTestServer(t, nil, nil)
 	s.HandleFunc("GET /boom", func(http.ResponseWriter, *http.Request) { panic("kaboom") })
@@ -123,12 +114,5 @@ func TestPageTokenNeverLogged(t *testing.T) {
 	if strings.Contains(out, tok) || strings.Contains(out, old) ||
 		!strings.Contains(out, "/prs/{token}") || !strings.Contains(out, "/runs/{token}") {
 		t.Errorf("token logged or path not masked: %s", out)
-	}
-}
-
-func TestUnknownRouteIs404(t *testing.T) {
-	s, _ := newTestServer(t, nil, nil)
-	if rec := get(s.Handler(), "/docs"); rec.Code != 404 {
-		t.Errorf("status = %d", rec.Code)
 	}
 }

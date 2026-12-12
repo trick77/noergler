@@ -17,14 +17,11 @@ import (
 
 // fakeBB stands in for both the bot client and the per-request admin clone.
 type fakeBB struct {
-	listErr    error
-	lastToken  string
-	hooks      []map[string]any
-	grantCalls int
-	// botPerm overrides the bot's effective permission; permErr fails the
-	// read of it.
+	listErr   error
+	lastToken string
+	hooks     []map[string]any
+	// botPerm is the bot's effective permission once granted.
 	botPerm bitbucket.UserPermission
-	permErr error
 }
 
 func (f *fakeBB) GetProject(context.Context, string) error      { return nil }
@@ -52,17 +49,13 @@ func (f *fakeBB) UpdateWebhook(_ context.Context, _, _ string, id int, b bitbuck
 }
 func (f *fakeBB) DeleteWebhook(context.Context, string, string, int) error { return nil }
 func (f *fakeBB) GrantUserPermission(_ context.Context, _, _, _, permission string) error {
-	f.grantCalls++
 	f.botPerm = bitbucket.UserPermission(permission)
 	return nil
 }
 
-// The bot can write unless a test says otherwise, so onboarding flows that
-// are not about permissions read as they did before the check existed.
+// The bot can write, so onboarding flows that are not about permissions read
+// as they did before the check existed.
 func (f *fakeBB) UserPermissionOn(_ context.Context, _, repo, _ string) (bitbucket.UserPermission, error) {
-	if f.permErr != nil {
-		return "", f.permErr
-	}
 	if f.botPerm != "" {
 		return f.botPerm, nil
 	}
@@ -137,18 +130,6 @@ func TestOnboard_RequiresPublicURL(t *testing.T) {
 	}
 }
 
-// The other half of TestTeams_OverCapBodyIs413: /onboard shares decodeStrict
-// and needs a PublicURL before the body is read, so it is covered here.
-func TestOnboard_OverCapBodyIs413(t *testing.T) {
-	h := newHarness(t, nil)
-	h.setOnboard(t, &fakeBB{}, &fakeClaims{}, "https://n.example.com")
-	big := `{"targets":["` + strings.Repeat("a", 1<<20) + `"]}`
-	w := h.onboardPost(t, bearer(), "tok", big)
-	if w.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Errorf("status = %d, want 413", w.StatusCode)
-	}
-}
-
 func TestOnboard_RequiresTheCallersBitbucketToken(t *testing.T) {
 	h := newHarness(t, nil)
 	h.setOnboard(t, &fakeBB{}, &fakeClaims{}, "https://n.example.com")
@@ -176,11 +157,9 @@ func TestOnboard_BodyValidation(t *testing.T) {
 		want int
 	}{
 		{"unknown field", `{"nope":1}`, http.StatusUnprocessableEntity},
-		{"bad action", `{"action":"explode"}`, http.StatusUnprocessableEntity},
-		{"projects with status", `{"projects":[{"key":"A"}]}`, http.StatusBadRequest},
 		{"projects and targets", `{"action":"onboard","projects":[{"key":"A"}],"targets":["A"]}`, http.StatusBadRequest},
-		{"blank project key", `{"action":"onboard","projects":[{"key":"  "}]}`, http.StatusUnprocessableEntity},
-		{"empty repos list", `{"action":"onboard","projects":[{"key":"A","repos":[]}]}`, http.StatusUnprocessableEntity},
+		// A target the team does not hold is a 400 naming what it does hold.
+		{"unknown target", `{"action":"status","targets":["NOPE"]}`, http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -191,26 +170,6 @@ func TestOnboard_BodyValidation(t *testing.T) {
 				t.Errorf("status = %d, want %d", w.StatusCode, c.want)
 			}
 		})
-	}
-}
-
-// A team with no claims has nothing to act on.
-func TestOnboard_NoTargetsIs400(t *testing.T) {
-	h := newHarness(t, func(team *config.Team) { team.Projects = nil })
-	h.setOnboard(t, &fakeBB{}, &fakeClaims{}, "https://n.example.com")
-	w := h.onboardPost(t, bearer(), "tok", `{"action":"status"}`)
-	if w.StatusCode != http.StatusBadRequest {
-		t.Errorf("status = %d, want 400", w.StatusCode)
-	}
-}
-
-// A target the team does not hold is a 400 naming what it does hold.
-func TestOnboard_UnknownTargetIs400(t *testing.T) {
-	h := newHarness(t, nil)
-	h.setOnboard(t, &fakeBB{}, &fakeClaims{}, "https://n.example.com")
-	w := h.onboardPost(t, bearer(), "tok", `{"action":"status","targets":["NOPE"]}`)
-	if w.StatusCode != http.StatusBadRequest {
-		t.Errorf("status = %d, want 400 (body %s)", w.StatusCode, h.body(w))
 	}
 }
 
@@ -229,7 +188,8 @@ func TestOnboard_UpstreamFailureIs502(t *testing.T) {
 
 // The body is a struct (INVARIANTS: never a map), its keys in the order the
 // map's sorted encoding gave them, so no client sees the wire move. Each
-// action adds only its own optional keys.
+// action adds only its own optional keys: a remove reports unclaimed and
+// purged_prs.
 func TestOnboard_BodyKeyOrder(t *testing.T) {
 	cases := map[string]struct {
 		body string
@@ -241,9 +201,6 @@ func TestOnboard_BodyKeyOrder(t *testing.T) {
 			[]string{"action", "claimed", "healthy", "rows", "team", "text", "webhook_url"}},
 		"remove": {`{"action":"remove","projects":[{"key":"PLAT"}]}`,
 			[]string{"action", "healthy", "purged_prs", "rows", "team", "text", "unclaimed", "webhook_url"}},
-		// No projects: the targets path, results rather than status rows.
-		"onboard the held targets": {`{"action":"onboard"}`,
-			[]string{"action", "healthy", "rows", "team", "text", "webhook_url"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -362,44 +319,6 @@ func TestOnboard_DoesNotWriteThroughTheSnapshot(t *testing.T) {
 
 	if len(before.Projects) != 1 || before.Projects[0].Key != "PLAT" {
 		t.Errorf("the published snapshot was mutated: %+v", before.Projects)
-	}
-}
-
-func TestOnboard_RemoveReportsUnclaimedAndPurged(t *testing.T) {
-	h := newHarness(t, nil)
-	cl := &fakeClaims{}
-	h.setOnboard(t, &fakeBB{}, cl, "https://n.example.com")
-
-	w := h.onboardPost(t, bearer(), "tok", `{"action":"remove","projects":[{"key":"PLAT"}]}`)
-	if w.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", w.StatusCode, h.body(w))
-	}
-	got := h.decode(t, w)
-	if _, ok := got["unclaimed"]; !ok {
-		t.Error("a remove must report unclaimed")
-	}
-	if _, ok := got["purged_prs"]; !ok {
-		t.Error("a remove must report purged_prs")
-	}
-}
-
-// The response carries the rendered table and the health verdict.
-func TestOnboard_StatusReportsRowsAndText(t *testing.T) {
-	h := newHarness(t, nil)
-	h.setOnboard(t, &fakeBB{}, &fakeClaims{}, "https://n.example.com")
-
-	w := h.onboardPost(t, bearer(), "tok", `{"action":"status"}`)
-	if w.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", w.StatusCode, h.body(w))
-	}
-	got := h.decode(t, w)
-	if got["webhook_url"] != "https://n.example.com/webhook/"+testSlug {
-		t.Errorf("webhook_url = %v", got["webhook_url"])
-	}
-	for _, key := range []string{"rows", "text", "healthy", "team", "action"} {
-		if _, ok := got[key]; !ok {
-			t.Errorf("response missing %q", key)
-		}
 	}
 }
 

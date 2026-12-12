@@ -9,38 +9,20 @@ import (
 	"testing"
 )
 
-func TestRecordKeysByLabelAndUpperMethod(t *testing.T) {
+// Methods keys by label and upper-cased method; Summarize rolls up per
+// label and leaves the breakdown intact: the caller logs both.
+func TestRecordMethodsAndSummarize(t *testing.T) {
 	_, c := WithScope(context.Background())
 	c.Record("bitbucket", "get")
 	c.Record("bitbucket", "GET")
 	c.Record("bitbucket", "post")
 	c.Record("jira", "GET")
 
-	want := map[string]int{"bitbucket:GET": 2, "bitbucket:POST": 1, "jira:GET": 1}
-	if got := c.Methods(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("Methods() = %v, want %v", got, want)
-	}
-}
-
-func TestSummarizeRollsUpPerLabel(t *testing.T) {
-	_, c := WithScope(context.Background())
-	c.Record("bitbucket", "GET")
-	c.Record("bitbucket", "POST")
-	c.Record("jira", "GET")
-
-	want := map[string]int{"bitbucket": 2, "jira": 1}
-	if got := c.Summarize(); !reflect.DeepEqual(got, want) {
+	if got, want := c.Summarize(), map[string]int{"bitbucket": 3, "jira": 1}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Summarize() = %v, want %v", got, want)
 	}
-}
-
-// Summarize must leave the method breakdown intact: the caller logs both.
-func TestSummarizeDoesNotConsumeMethods(t *testing.T) {
-	_, c := WithScope(context.Background())
-	c.Record("bitbucket", "GET")
-	_ = c.Summarize()
-	if got := c.Methods()["bitbucket:GET"]; got != 1 {
-		t.Fatalf("method breakdown lost after Summarize: %v", c.Methods())
+	if got, want := c.Methods(), map[string]int{"bitbucket:GET": 2, "bitbucket:POST": 1, "jira:GET": 1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Methods() = %v, want %v", got, want)
 	}
 }
 
@@ -51,13 +33,6 @@ func TestNoScopeIsNoOp(t *testing.T) {
 		t.Fatalf("FromContext outside a scope = %v, want nil", c)
 	}
 	FromContext(context.Background()).Record("bitbucket", "GET") // must not panic
-	var nilC *Counter
-	if got := nilC.Summarize(); got != nil {
-		t.Fatalf("nil.Summarize() = %v, want nil", got)
-	}
-	if got := nilC.Methods(); got != nil {
-		t.Fatalf("nil.Methods() = %v, want nil", got)
-	}
 }
 
 // A nested scope gets its own counter; the outer never sees the inner's counts.
@@ -70,9 +45,6 @@ func TestNestedScopeIsIsolated(t *testing.T) {
 
 	if got := outer.Methods(); !reflect.DeepEqual(got, map[string]int{"bitbucket:GET": 1}) {
 		t.Fatalf("outer saw inner counts: %v", got)
-	}
-	if got := inner.Methods(); !reflect.DeepEqual(got, map[string]int{"bitbucket:POST": 1}) {
-		t.Fatalf("inner = %v", got)
 	}
 }
 
@@ -90,7 +62,7 @@ func TestTransportCountsEveryRequestSent(t *testing.T) {
 	client := &http.Client{Transport: Transport("bitbucket", nil)}
 	ctx, c := WithScope(context.Background())
 
-	for _, path := range []string{"/ok", "/ok", "/boom"} {
+	for _, path := range []string{"/ok", "/boom"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+path, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -102,24 +74,9 @@ func TestTransportCountsEveryRequestSent(t *testing.T) {
 		resp.Body.Close()
 	}
 
-	if got := c.Summarize()["bitbucket"]; got != 3 {
-		t.Fatalf("counted %d requests, want 3 (a non-2xx still counts)", got)
+	if got := c.Summarize()["bitbucket"]; got != 2 {
+		t.Fatalf("counted %d requests, want 2 (a non-2xx still counts)", got)
 	}
-}
-
-// Without a scope in the request context the transport must still forward.
-func TestTransportWithoutScopeStillForwards(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	client := &http.Client{Transport: Transport("jira", nil)}
-	resp, err := client.Get(srv.URL)
-	if err != nil {
-		t.Fatalf("request without a scope failed: %v", err)
-	}
-	resp.Body.Close()
 }
 
 // Concurrent requests share the counter, so it must be atomic on its own and

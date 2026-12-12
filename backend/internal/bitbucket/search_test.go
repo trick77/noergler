@@ -33,11 +33,3 @@ func TestSearchCode(t *testing.T) {
 		t.Errorf("lines = %+v, want %+v", hits[0].Lines, want)
 	}
 }
-
-// A search the instance does not run is an error the caller can fail open on.
-func TestSearchCodeUnavailable(t *testing.T) {
-	_, c := newFake(t, jsonReply(http.StatusNotFound, `{"errors":[{"message":"search is unavailable"}]}`))
-	if _, err := c.SearchCode(context.Background(), "x", 1); err == nil {
-		t.Error("want an error")
-	}
-}

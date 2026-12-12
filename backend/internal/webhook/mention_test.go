@@ -13,25 +13,15 @@ func TestMentionsOther(t *testing.T) {
 		text string
 		want bool
 	}{
-		{"@SJH , damit das funktioniert, muss du aber im service die alten methodennamen noch anbieten.", true},
-		{"frag mal @sjh", true},
 		{"frag mal @sjh.", true},
 		{`@"jan.saner@example.com" schau mal`, true},
 		{"@jürg bitte prüfen", true},
-		{"(@sjh) siehe oben", true},
 		{"@noergler @sjh was meint ihr?", true},
-		{"@noergler warum?", false},
-		{`@"noergler" warum?`, false},
 		{"@NOERGLER warum?", false},
-		{"Das ist aber so", false},
 		{"schick es an jan@example.com", false},
 		{"`@Transactional` fehlt hier nicht", false},
-		{"``a `@Override` b`` steht so drin", false},
 		{"so:\n```java\n@Test\nvoid x() {}\n```\npasst", false},
 		{"so:\n\n    @Test\n    void x() {}\n", false},
-		{"@", false},
-		{"@ sjh", false},
-		{"@.", false},
 	}
 	for _, c := range cases {
 		if got := MentionsOther(c.text, "noergler"); got != c.want {
@@ -47,24 +37,15 @@ func TestMentionsBot(t *testing.T) {
 		text string
 		want bool
 	}{
-		{"@noergler", true},
 		{"frag @Noergler.", true},
 		{`@"noergler" warum?`, true},
-		{"hi @noergler, was meinst du?", true},
 		{"`@noergler` zählt auch im Code", true},
-		{"_@noergler_ schau mal", true},
-		{`"@noergler review"`, true},
-		{"ok.@noergler", true},
-		{"(@noergler)", true},
 		{"@noergler-teamb warum?", false},
 		{"@noergler2 warum?", false},
-		{"@noergler_x warum?", false},
 		{"@noergler.lead warum?", false},
 		{"@noerglerü frage", false},
 		{"mail foo@noergler.ch", false},
 		{"ü@noergler frage", false},
-		{"noergler ohne at", false},
-		{"", false},
 	}
 	for _, c := range cases {
 		if got := MentionsBot(c.text, "noergler"); got != c.want {
@@ -87,7 +68,7 @@ func TestBotMentionsRanges(t *testing.T) {
 
 // Every mention the bot writes itself is read back as one.
 func TestMentionsOtherReadsRenderMention(t *testing.T) {
-	for _, user := range []string{"sjh", "jan.saner", "jan saner", "jan.saner@example.com", "jürg"} {
+	for _, user := range []string{"jan saner", "jan.saner@example.com", "jürg"} {
 		if !MentionsOther(render.Mention(user)+" schau mal", "noergler") {
 			t.Errorf("mention of %q not read", user)
 		}

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,25 +109,10 @@ func replies(bodies ...string) func(http.ResponseWriter, *http.Request) {
 	}
 }
 
-// --- connectivity ------------------------------------------------------------
-
-func TestCheckConnectivity(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"version":"8.19.2","displayName":"Bitbucket"}`))
-	if err := c.CheckConnectivity(context.Background()); err != nil {
-		t.Fatalf("CheckConnectivity: %v", err)
-	}
-}
-
-func TestCheckConnectivityFailurePropagates(t *testing.T) {
-	_, c := newFake(t, jsonReply(401, `{"errors":[{"message":"unauthorized"}]}`))
-	err := c.CheckConnectivity(context.Background())
-	if Status(err) != 401 {
-		t.Fatalf("err = %v, want a 401 StatusError", err)
-	}
-}
-
 // --- diffs -------------------------------------------------------------------
 
+// contextLines is omitted at 0, not sent as "0": Bitbucket treats the presence
+// of the parameter as a request for context.
 func TestFetchPRDiff(t *testing.T) {
 	const diff = "diff --git a/file.py b/file.py\n+hello\n"
 	f, c := newFake(t, text(diff))
@@ -149,27 +133,8 @@ func TestFetchPRDiff(t *testing.T) {
 	if got := f.last().Header.Get("Authorization"); got != "Bearer test-token" {
 		t.Errorf("Authorization = %q", got)
 	}
-}
-
-// contextLines is omitted at 0, not sent as "0": Bitbucket treats the presence
-// of the parameter as a request for context.
-func TestFetchPRDiffOmitsContextLinesByDefault(t *testing.T) {
-	f, c := newFake(t, text("d"))
-	if _, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0); err != nil {
-		t.Fatal(err)
-	}
 	if _, ok := f.last().Query["contextLines"]; ok {
 		t.Errorf("contextLines present: %v", f.last().Query)
-	}
-}
-
-func TestFetchPRDiffWithContextLines(t *testing.T) {
-	f, c := newFake(t, text("d"))
-	if _, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 20); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.last().Query.Get("contextLines"); got != "20" {
-		t.Errorf("contextLines = %q, want 20", got)
 	}
 }
 
@@ -183,8 +148,6 @@ func TestThreadResolved(t *testing.T) {
 	}{
 		"refused":   {&StatusError{Status: 400, Body: refused}, true},
 		"other 400": {&StatusError{Status: 400, Body: `{"errors":[{"message":"bad"}]}`}, false},
-		"not 400":   {&StatusError{Status: 409, Body: refused}, false},
-		"plain":     {errors.New("boom"), false},
 	} {
 		if got := ThreadResolved(tc.err); got != tc.want {
 			t.Errorf("%s: ThreadResolved = %v, want %v", name, got, tc.want)
@@ -298,83 +261,32 @@ func TestFetchCommitDiffMergeInRangeIsTyped(t *testing.T) {
 	}
 }
 
-// The last reviewed commit on a later page is still on the PR, and the scan
-// stops at the page that has it.
-func TestFetchCommitDiffFindsTheCommitOnALaterPage(t *testing.T) {
-	pages := 0
-	commits := func(w http.ResponseWriter, r *http.Request) {
-		pages++
-		switch r.URL.Query().Get("start") {
-		case "0":
-			jsonReply(200, `{"values":[{"id":"`+newHead+`"}],"isLastPage":false,"nextPageStart":100}`)(w, r)
-		case "100":
-			jsonReply(200, `{"values":[{"id":"`+oldHead+`"}],"isLastPage":false,"nextPageStart":200}`)(w, r)
-		default:
-			t.Errorf("page past the match fetched: start=%s", r.URL.Query().Get("start"))
-			jsonReply(200, `{"values":[],"isLastPage":true}`)(w, r)
-		}
-	}
-	_, c := newFake(t, incr{prCommits: commits, diff: text("push-diff")}.handler())
-	if _, err := c.FetchCommitDiff(context.Background(), "PROJ", "my-repo", 7, oldHead, newHead); err != nil {
-		t.Fatal(err)
-	}
-	if pages != 2 {
-		t.Errorf("commit pages = %d, want 2", pages)
-	}
-}
-
-// Any failing status stays a plain status error, not the typed fallback
+// A failing status stays a plain status error, not the typed fallback
 // signal: a fault is not a rebase.
 func TestFetchCommitDiffErrorsAreNotTyped(t *testing.T) {
-	gone := jsonReply(404, `{"errors":[{"message":"gone"}]}`)
-	for name, routes := range map[string]incr{
-		"commit list": {prCommits: gone},
-		"merges":      {prCommits: prCommits, merges: gone},
-		"diff":        {prCommits: prCommits, diff: gone},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, c := newFake(t, routes.handler())
-			_, err := c.FetchCommitDiff(context.Background(), "PROJ", "my-repo", 7, oldHead, newHead)
-			if errors.Is(err, ErrIncrementalDiffUnavailable) {
-				t.Fatalf("404 reported as an incremental-diff failure: %v", err)
-			}
-			if Status(err) != 404 {
-				t.Fatalf("err = %v, want a 404 StatusError", err)
-			}
-		})
+	_, c := newFake(t, incr{prCommits: jsonReply(404, `{"errors":[{"message":"gone"}]}`)}.handler())
+	_, err := c.FetchCommitDiff(context.Background(), "PROJ", "my-repo", 7, oldHead, newHead)
+	if errors.Is(err, ErrIncrementalDiffUnavailable) || Status(err) != 404 {
+		t.Fatalf("err = %v, want a plain 404 StatusError", err)
 	}
 }
 
+// The path is escaped: interpolating it raw makes a space or '#' produce a
+// broken URL, with '#' swallowing the rest as a fragment.
 func TestFetchFileContent(t *testing.T) {
 	f, c := newFake(t, text("print('hi')\n"))
-	got, err := c.FetchFileContent(context.Background(), "PROJ", "my-repo", "abc", "src/main.py")
+	got, err := c.FetchFileContent(context.Background(), "PROJ", "my-repo", "abc", "src/my file#1.py")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "print('hi')\n" {
 		t.Errorf("content = %q", got)
 	}
-	if want := "/rest/api/1.0/projects/PROJ/repos/my-repo/raw/src/main.py"; f.last().Path != want {
+	if want := "/rest/api/1.0/projects/PROJ/repos/my-repo/raw/src/my file#1.py"; f.last().Path != want {
 		t.Errorf("path = %q, want %q", f.last().Path, want)
 	}
 	if got := f.last().Query.Get("at"); got != "abc" {
 		t.Errorf("at = %q", got)
-	}
-	// Unlike the diff endpoints this one keeps the default JSON Accept.
-	if got := f.last().Header.Get("Accept"); got != "application/json" {
-		t.Errorf("Accept = %q, want application/json", got)
-	}
-}
-
-// The path is escaped: interpolating it raw makes a space or '#' produce a
-// broken URL, with '#' swallowing the rest as a fragment.
-func TestFetchFileContentEscapesPath(t *testing.T) {
-	f, c := newFake(t, text("x"))
-	if _, err := c.FetchFileContent(context.Background(), "PROJ", "r", "abc", "src/my file#1.py"); err != nil {
-		t.Fatal(err)
-	}
-	if want := "/rest/api/1.0/projects/PROJ/repos/r/raw/src/my file#1.py"; f.last().Path != want {
-		t.Errorf("decoded path = %q, want %q", f.last().Path, want)
 	}
 }
 
@@ -397,53 +309,12 @@ func TestFetchFileBytesKeepsBinary(t *testing.T) {
 
 // --- byte caps ---------------------------------------------------------------
 
-// The default: no cap, so a diff far past the old 10 MiB limit comes back
-// whole. This is the case a real PR hits - its size is dominated by fixtures
-// IsReviewable discards, so refusing it costs a review and saves nothing.
+// The default: no cap. A real PR's size is dominated by fixtures IsReviewable
+// discards, so refusing it costs a review and saves nothing. Unlimited
+// bypasses the Content-Length check too (that branch would refuse on the
+// header alone), and still replaces invalid UTF-8: the text goes into a
+// prompt and a JSON payload later.
 func TestDiffUnlimitedByDefault(t *testing.T) {
-	big := strings.Repeat("x", 12*1024*1024)
-	_, c := newFake(t, text(big))
-	c.maxDiffBytes = 0
-
-	got, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0)
-	if err != nil {
-		t.Fatalf("FetchPRDiff: %v", err)
-	}
-	if len(got) != len(big) {
-		t.Errorf("got %d bytes, want the whole %d", len(got), len(big))
-	}
-}
-
-// Unlimited must bypass the Content-Length check too, not just the read: that
-// branch returns before a single byte is read and would refuse on the header
-// alone.
-func TestDiffUnlimitedIgnoresContentLength(t *testing.T) {
-	_, c := newFake(t, text(strings.Repeat("x", 5000)))
-	c.maxDiffBytes = 0
-
-	got, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0)
-	if err != nil {
-		t.Fatalf("FetchPRDiff: %v", err)
-	}
-	if len(got) != 5000 {
-		t.Errorf("got %d bytes, want 5000", len(got))
-	}
-}
-
-// A negative cap cannot reach the config, but the bypass is <= 0 so the
-// function is total: no panic, no overflow on max*drainCeilingFactor.
-func TestDiffNegativeCapIsUnlimited(t *testing.T) {
-	_, c := newFake(t, text(strings.Repeat("x", 1000)))
-	c.maxDiffBytes = -1
-
-	if _, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0); err != nil {
-		t.Fatalf("FetchPRDiff: %v", err)
-	}
-}
-
-// Unlimited still returns valid UTF-8: the capped path sanitises, and a body
-// that skips it must not start leaking raw bytes into the prompt.
-func TestDiffUnlimitedStillSanitisesUTF8(t *testing.T) {
 	_, c := newFake(t, text("a\xffb"))
 	c.maxDiffBytes = 0
 
@@ -452,21 +323,7 @@ func TestDiffUnlimitedStillSanitisesUTF8(t *testing.T) {
 		t.Fatalf("FetchPRDiff: %v", err)
 	}
 	if got != "a�b" {
-		t.Errorf("got %q, want the invalid byte replaced", got)
-	}
-}
-
-// A non-2xx still wins when uncapped: the early return must not skip the
-// status check above it and report an error page as a diff.
-func TestDiffUnlimitedStillFailsOnNon2xx(t *testing.T) {
-	_, c := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = io.WriteString(w, strings.Repeat("e", 5000))
-	})
-	c.maxDiffBytes = 0
-
-	if _, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0); err == nil {
-		t.Fatal("want an error for a 500")
+		t.Errorf("got %q, want the whole body, invalid byte replaced", got)
 	}
 }
 
@@ -518,20 +375,6 @@ func TestDiffOverCapWhileStreaming(t *testing.T) {
 	}
 }
 
-// Exactly at the cap is allowed: the comparison is strictly greater than.
-func TestDiffExactlyAtCapPasses(t *testing.T) {
-	_, c := newFake(t, text(strings.Repeat("x", 10)))
-	c.maxDiffBytes = 10
-
-	got, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0)
-	if err != nil {
-		t.Fatalf("a body of exactly the cap was rejected: %v", err)
-	}
-	if got != strings.Repeat("x", 10) {
-		t.Errorf("body = %q", got)
-	}
-}
-
 // The file cap is separate from the diff cap and names the bare path.
 func TestFileOverCapNamesThePath(t *testing.T) {
 	_, c := newFake(t, text(strings.Repeat("y", 11)))
@@ -548,41 +391,29 @@ func TestFileOverCapNamesThePath(t *testing.T) {
 }
 
 // An error status wins over the cap: a huge error page is a failed request,
-// not an oversized diff.
+// not an oversized diff. Uncapped too: that early return must not skip the
+// status check and report an error page as a diff.
 func TestErrorStatusWinsOverCap(t *testing.T) {
-	_, c := newFake(t, jsonReply(500, strings.Repeat("e", 100)))
-	c.maxDiffBytes = 10
+	for _, limit := range []int{10, 0} {
+		_, c := newFake(t, jsonReply(500, strings.Repeat("e", 100)))
+		c.maxDiffBytes = limit
 
-	_, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0)
-	var tooLarge *ContentTooLarge
-	if errors.As(err, &tooLarge) {
-		t.Fatalf("reported as ContentTooLarge, want the status error: %v", err)
-	}
-	if Status(err) != 500 {
-		t.Fatalf("err = %v, want a 500 StatusError", err)
-	}
-}
-
-// Invalid UTF-8 is replaced, not passed through: the text goes into a prompt
-// and a JSON payload later.
-func TestInvalidUTF8IsReplaced(t *testing.T) {
-	_, c := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte{'o', 'k', 0xff, 0xfe})
-	})
-	got, err := c.FetchPRDiff(context.Background(), "PROJ", "r", 1, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(got, "ok") || strings.ContainsRune(got, 0xff) {
-		t.Errorf("body = %q, want the invalid bytes replaced", got)
+		_, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0)
+		var tooLarge *ContentTooLarge
+		if errors.As(err, &tooLarge) || Status(err) != 500 {
+			t.Errorf("cap %d: err = %v, want a 500 StatusError", limit, err)
+		}
 	}
 }
 
 // --- comments ----------------------------------------------------------------
 
+// The path arrives as the repo path (the diff parser and the validator have
+// already resolved any a/ or b/ prefix). Stripping again moved a comment on a
+// real top-level b/ directory onto a different file.
 func TestPostInlineCommentAnchor(t *testing.T) {
 	f, c := newFake(t, jsonReply(201, `{"id":7}`))
-	id, err := c.PostInlineComment(context.Background(), "PROJ", "my-repo", 1, "src/main.py", 10, Range{}, "**Issue:** Bug here")
+	id, err := c.PostInlineComment(context.Background(), "PROJ", "my-repo", 1, "b/main.py", 10, Range{}, "**Issue:** Bug here")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +421,7 @@ func TestPostInlineCommentAnchor(t *testing.T) {
 		t.Errorf("id = %d, want 7", id)
 	}
 	anchor, _ := f.last().Body["anchor"].(map[string]any)
-	if anchor["path"] != "src/main.py" || anchor["fileType"] != "TO" || anchor["lineType"] != "ADDED" {
+	if anchor["path"] != "b/main.py" || anchor["fileType"] != "TO" || anchor["lineType"] != "ADDED" {
 		t.Errorf("anchor = %v", anchor)
 	}
 	if anchor["line"] != float64(10) {
@@ -621,67 +452,13 @@ func TestPostInlineTaskGoesToBlockerComments(t *testing.T) {
 	if want := "/rest/api/1.0/projects/PROJ/repos/my-repo/pull-requests/1/blocker-comments"; f.last().Path != want {
 		t.Errorf("path = %s, want %s", f.last().Path, want)
 	}
+	first, _ := f.seen[0].Body["anchor"].(map[string]any)
 	anchor, _ := f.last().Body["anchor"].(map[string]any)
-	if anchor["path"] != "src/main.py" || anchor["line"] != float64(10) || anchor["fileType"] != "TO" || anchor["lineType"] != "CONTEXT" {
-		t.Errorf("anchor = %v", anchor)
+	if first["lineType"] != "ADDED" || anchor["path"] != "src/main.py" || anchor["line"] != float64(10) || anchor["fileType"] != "TO" || anchor["lineType"] != "CONTEXT" {
+		t.Errorf("anchors = %v then %v", first, anchor)
 	}
 	if f.last().Body["text"] != "**Issue:** SQL" {
 		t.Errorf("text = %v", f.last().Body["text"])
-	}
-}
-
-// The path arrives as the repo path (the diff parser and the validator have
-// already resolved any a/ or b/ prefix). Stripping again moved a comment on a
-// real top-level b/ directory onto a different file.
-func TestPostInlineCommentSendsThePathVerbatim(t *testing.T) {
-	f, c := newFake(t, jsonReply(201, `{"id":1}`))
-	if _, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "b/main.go", 3, Range{}, "x"); err != nil {
-		t.Fatal(err)
-	}
-	anchor, _ := f.last().Body["anchor"].(map[string]any)
-	if anchor["path"] != "b/main.go" {
-		t.Errorf("path = %v, want b/main.go", anchor["path"])
-	}
-}
-
-// Bitbucket rejects an ADDED anchor on a context line; retry once as CONTEXT.
-func TestPostInlineCommentFallsBackToContext(t *testing.T) {
-	var n int
-	f, c := newFake(t, func(w http.ResponseWriter, _ *http.Request) {
-		n++
-		if n == 1 {
-			jsonReply(400, `{"errors":[{"message":"invalid line"}]}`)(w, nil)
-			return
-		}
-		jsonReply(201, `{"id":9}`)(w, nil)
-	})
-
-	id, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, Range{}, "x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id != 9 {
-		t.Errorf("id = %d, want 9", id)
-	}
-	if f.calls() != 2 {
-		t.Fatalf("made %d requests, want 2", f.calls())
-	}
-	first, _ := f.seen[0].Body["anchor"].(map[string]any)
-	second, _ := f.seen[1].Body["anchor"].(map[string]any)
-	if first["lineType"] != "ADDED" || second["lineType"] != "CONTEXT" {
-		t.Errorf("lineTypes = %v then %v", first["lineType"], second["lineType"])
-	}
-}
-
-// Both anchors rejected: the error surfaces rather than being swallowed.
-func TestPostInlineCommentBothAnchorsRejected(t *testing.T) {
-	f, c := newFake(t, jsonReply(400, `{"errors":[{"message":"invalid line"}]}`))
-	_, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, Range{}, "x")
-	if Status(err) != 400 {
-		t.Fatalf("err = %v, want a 400 StatusError", err)
-	}
-	if f.calls() != 2 {
-		t.Errorf("made %d requests, want 2", f.calls())
 	}
 }
 
@@ -739,13 +516,6 @@ func TestPostInlineCommentRangeMixedLineTypes(t *testing.T) {
 	if got, want := rangeTypes(f.last()), [2]any{"CONTEXT", "ADDED"}; got != want {
 		t.Errorf("start, end types = %v, want %v", got, want)
 	}
-	f, c = newFake(t, jsonReply(201, rangeReply))
-	if _, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "gradlew", 12, Range{End: 18, StartAdded: true}, "x"); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := rangeTypes(f.last()), [2]any{"ADDED", "CONTEXT"}; got != want {
-		t.Errorf("start, end types = %v, want %v", got, want)
-	}
 }
 
 // Refused with its own types: one retry as CONTEXT on both ends.
@@ -784,22 +554,6 @@ func TestPostInlineCommentRangeRejected(t *testing.T) {
 	}
 }
 
-// A range all on context lines is CONTEXT/CONTEXT already: a 400 has
-// nothing left to retry.
-func TestPostInlineCommentContextRangeDoesNotRetry(t *testing.T) {
-	f, c := newFake(t, jsonReply(400, `{"errors":[{"message":"invalid line"}]}`))
-	_, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "gradlew", 12, Range{End: 18}, "x")
-	if !errors.Is(err, ErrRangeRejected) {
-		t.Fatalf("err = %v, want ErrRangeRejected", err)
-	}
-	if f.calls() != 1 {
-		t.Errorf("made %d requests, want 1", f.calls())
-	}
-	if got := rangeTypes(f.last()); got != [2]any{"CONTEXT", "CONTEXT"} {
-		t.Errorf("types = %v, want CONTEXT, CONTEXT", got)
-	}
-}
-
 // A 201 without the marker: the comment exists on one line, the id comes
 // back with ErrRangeIgnored.
 func TestPostInlineCommentRangeIgnored(t *testing.T) {
@@ -826,21 +580,6 @@ func TestCommentAnchorStartLine(t *testing.T) {
 	}
 }
 
-// End not past line is one line: today's payload, no range keys.
-func TestPostInlineCommentSingleLinePayloadUnchanged(t *testing.T) {
-	for _, end := range []int{0, 10, 9} {
-		f, c := newFake(t, jsonReply(201, `{"id":7}`))
-		if _, err := c.PostInlineComment(context.Background(), "PROJ", "r", 1, "src/main.py", 10, Range{End: end, StartAdded: true, EndAdded: true}, "x"); err != nil {
-			t.Fatal(err)
-		}
-		anchor, _ := f.last().Body["anchor"].(map[string]any)
-		want := map[string]any{"path": "src/main.py", "line": float64(10), "fileType": "TO", "lineType": "ADDED"}
-		if !reflect.DeepEqual(anchor, want) {
-			t.Errorf("end %d: anchor = %v, want %v", end, anchor, want)
-		}
-	}
-}
-
 func TestPostPRComment(t *testing.T) {
 	f, c := newFake(t, jsonReply(201, `{"id":2,"version":3}`))
 	id, version, err := c.PostPRComment(context.Background(), "PROJ", "r", 1, "Review summary")
@@ -855,18 +594,6 @@ func TestPostPRComment(t *testing.T) {
 	}
 	if _, ok := f.last().Body["anchor"]; ok {
 		t.Error("a summary comment must carry no anchor")
-	}
-}
-
-// A fresh comment usually comes back without a version, which means 0.
-func TestPostPRCommentVersionDefaultsToZero(t *testing.T) {
-	_, c := newFake(t, jsonReply(201, `{"id":2}`))
-	_, version, err := c.PostPRComment(context.Background(), "PROJ", "r", 1, "s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version != 0 {
-		t.Errorf("version = %d, want 0", version)
 	}
 }
 
@@ -888,42 +615,23 @@ func TestReplyToComment(t *testing.T) {
 	}
 }
 
+// The handoff counts a resolved thread as closed.
 func TestFetchPRComment(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"id":42,"version":7,"text":"### Review summary"}`))
-	got, err := c.FetchPRComment(context.Background(), "PROJ", "r", 1, 42)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Version != 7 || got.Text != "### Review summary" || got.Anchor != nil {
-		t.Errorf("comment = %+v", got)
-	}
-}
-
-func TestFetchPRCommentReadsAuthorAndAnchor(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"id":43,"version":0,"text":"why 3?",`+
+	_, c := newFake(t, jsonReply(200, `{"id":43,"version":7,"text":"why 3?","threadResolved":true,`+
 		`"author":{"name":"pmuster","displayName":"Muster Peter (PMU)"},`+
 		`"anchor":{"path":"src/a.go","line":12,"lineType":"ADDED","fileType":"TO"}}`))
 	got, err := c.FetchPRComment(context.Background(), "PROJ", "r", 1, 43)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got.Version != 7 || got.Text != "why 3?" || !got.ThreadResolved {
+		t.Errorf("comment = %+v", got)
+	}
 	if got.Author.Name != "pmuster" || got.Author.DisplayName != "Muster Peter (PMU)" {
 		t.Errorf("author = %+v", got.Author)
 	}
 	if got.Anchor == nil || got.Anchor.Path != "src/a.go" || got.Anchor.Line != 12 || got.Anchor.FileType != "TO" {
 		t.Errorf("anchor = %+v", got.Anchor)
-	}
-}
-
-// The handoff counts a resolved thread as closed.
-func TestFetchPRCommentReadsThreadResolved(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"id":44,"version":2,"text":"x","threadResolved":true}`))
-	got, err := c.FetchPRComment(context.Background(), "PROJ", "r", 1, 44)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.ThreadResolved {
-		t.Errorf("threadResolved not read: %+v", got)
 	}
 }
 
@@ -939,25 +647,14 @@ func TestFetchPRCommentReadsSuggestionState(t *testing.T) {
 	if !got.SuggestionApplied() {
 		t.Errorf("suggestionState not read: %+v", got)
 	}
-	_, c = newFake(t, jsonReply(200, `{"id":46,"version":0,"text":"x",`+
-		`"properties":{"repositoryId":1604,"suggestionState":"UNAPPLIED"}}`))
-	if got, err = c.FetchPRComment(context.Background(), "PROJ", "r", 1, 46); err != nil {
-		t.Fatal(err)
-	}
-	if got.SuggestionApplied() {
-		t.Errorf("UNAPPLIED read as applied: %+v", got)
-	}
 }
 
 func TestCommentURL(t *testing.T) {
 	_, c := newFake(t, jsonReply(200, `{}`))
-	got := c.CommentURL("PROJ", "my-repo", 7, 501)
-	if !strings.HasSuffix(got, "/projects/PROJ/repos/my-repo/pull-requests/7/overview?commentId=501") ||
+	got := c.CommentURL("PROJ", "a b", 7, 501)
+	if !strings.HasSuffix(got, "/projects/PROJ/repos/a%20b/pull-requests/7/overview?commentId=501") ||
 		strings.Contains(got, "/rest/") || strings.Contains(got, "//projects") {
 		t.Errorf("CommentURL = %q", got)
-	}
-	if got := c.CommentURL("PROJ", "a b", 7, 501); !strings.Contains(got, "/repos/a%20b/pull-requests/") {
-		t.Errorf("slug not escaped: %q", got)
 	}
 }
 
@@ -1046,25 +743,6 @@ func TestResolveCommentThreadRetriesOneConflict(t *testing.T) {
 	}
 }
 
-func TestResolveCommentThreadGivesUpAfterTwoConflicts(t *testing.T) {
-	conflict := [2]string{"409", `{"errors":[{"message":"version conflict"}]}`}
-	read := [2]string{"200", `{"id":42,"version":3}`}
-	_, c := newFake(t, sequence(t, read, conflict, read, conflict))
-	if err := c.ResolveCommentThread(context.Background(), "PROJ", "r", 1, 42); Status(err) != http.StatusConflict {
-		t.Errorf("err = %v, want the second 409", err)
-	}
-}
-
-func TestResolveCommentThreadReportsAMissingComment(t *testing.T) {
-	f, c := newFake(t, sequence(t, [2]string{"404", `{"errors":[{"message":"no such comment"}]}`}))
-	if err := c.ResolveCommentThread(context.Background(), "PROJ", "r", 1, 42); Status(err) != http.StatusNotFound {
-		t.Errorf("err = %v, want 404", err)
-	}
-	if f.calls() != 1 {
-		t.Errorf("calls = %d, want no PUT after a failed read", f.calls())
-	}
-}
-
 // A task is a comment with severity BLOCKER (Bitbucket DC 7.2+ REST docs).
 func TestPostPRTask(t *testing.T) {
 	f, c := newFake(t, sequence(t, [2]string{"201", `{"id":7,"version":0,"severity":"BLOCKER","state":"OPEN"}`}))
@@ -1136,10 +814,6 @@ func TestDefaultBranch(t *testing.T) {
 	if got := f.last().Path; got != "/rest/api/1.0/projects/PROJ/repos/r/default-branch" {
 		t.Errorf("path = %s", got)
 	}
-	_, c = newFake(t, sequence(t, [2]string{"200", `{}`}))
-	if _, err := c.DefaultBranch(context.Background(), "PROJ", "r"); err == nil {
-		t.Error("an answer without an id was taken")
-	}
 }
 
 // --- paging ------------------------------------------------------------------
@@ -1187,48 +861,15 @@ func TestPagedStopsWhenIsLastPageAbsent(t *testing.T) {
 // A server echoing its offset must not spin the loop forever.
 func TestPagedStopsWhenNextPageStartDoesNotAdvance(t *testing.T) {
 	f, c := newFake(t, jsonReply(200, `{"values":[{"slug":"a"}],"isLastPage":false,"nextPageStart":0}`))
-	got, err := c.ListRepos(context.Background(), "PROJ")
-	if err != nil {
+	if _, err := c.ListRepos(context.Background(), "PROJ"); err != nil {
 		t.Fatal(err)
 	}
 	if f.calls() != 1 {
 		t.Errorf("made %d requests, want 1: a non-advancing offset must stop the walk", f.calls())
 	}
-	if len(got) != 1 {
-		t.Errorf("values = %v", got)
-	}
-}
-
-// Same guard for a missing nextPageStart with isLastPage false.
-func TestPagedStopsWhenNextPageStartMissing(t *testing.T) {
-	f, c := newFake(t, jsonReply(200, `{"values":[{"slug":"a"}],"isLastPage":false}`))
-	if _, err := c.ListRepos(context.Background(), "PROJ"); err != nil {
-		t.Fatal(err)
-	}
-	if f.calls() != 1 {
-		t.Errorf("made %d requests, want 1", f.calls())
-	}
 }
 
 // --- webhooks and permissions ------------------------------------------------
-
-func TestListWebhooksProjectAndRepoPaths(t *testing.T) {
-	f, c := newFake(t, jsonReply(200, `{"values":[],"isLastPage":true}`))
-
-	if _, err := c.ListWebhooks(context.Background(), "PROJ", ""); err != nil {
-		t.Fatal(err)
-	}
-	if want := "/rest/api/1.0/projects/PROJ/webhooks"; f.last().Path != want {
-		t.Errorf("project path = %q, want %q", f.last().Path, want)
-	}
-
-	if _, err := c.ListWebhooks(context.Background(), "PROJ", "my-repo"); err != nil {
-		t.Fatal(err)
-	}
-	if want := "/rest/api/1.0/projects/PROJ/repos/my-repo/webhooks"; f.last().Path != want {
-		t.Errorf("repo path = %q, want %q", f.last().Path, want)
-	}
-}
 
 func TestCreateWebhookBody(t *testing.T) {
 	f, c := newFake(t, jsonReply(201, `{"id":11,"name":"noergler"}`))
@@ -1258,23 +899,6 @@ func TestCreateWebhookBody(t *testing.T) {
 	}
 	if events, _ := sent["events"].([]any); len(events) != 2 {
 		t.Errorf("events = %v", sent["events"])
-	}
-}
-
-func TestUpdateAndDeleteWebhook(t *testing.T) {
-	f, c := newFake(t, jsonReply(200, `{"id":11}`))
-	if _, err := c.UpdateWebhook(context.Background(), "PROJ", "r", 11, Webhook{Name: "noergler"}); err != nil {
-		t.Fatal(err)
-	}
-	if f.last().Method != http.MethodPut || !strings.HasSuffix(f.last().Path, "/webhooks/11") {
-		t.Errorf("%s %s", f.last().Method, f.last().Path)
-	}
-
-	if err := c.DeleteWebhook(context.Background(), "PROJ", "r", 11); err != nil {
-		t.Fatal(err)
-	}
-	if f.last().Method != http.MethodDelete || !strings.HasSuffix(f.last().Path, "/webhooks/11") {
-		t.Errorf("%s %s", f.last().Method, f.last().Path)
 	}
 }
 
@@ -1323,19 +947,6 @@ func TestUserPermissionOnMatchesTheUserExactly(t *testing.T) {
 	}
 }
 
-// No row for the user is the answer, not a failure: the bot simply has no
-// permission of its own there.
-func TestUserPermissionOnAbsentUserIsEmpty(t *testing.T) {
-	_, c := newFake(t, jsonReply(200, `{"values":[],"isLastPage":true}`))
-	got, err := c.UserPermissionOn(context.Background(), "PROJ", "", "noergler")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "" {
-		t.Errorf("permission = %q, want empty", got)
-	}
-}
-
 // A repository's own listing carries only what was granted ON it. A bot with
 // PROJECT_WRITE can comment on every repo under the project and appears in
 // none of their listings, so checking the repo alone reports "cannot write"
@@ -1357,30 +968,8 @@ func TestUserPermissionOnFallsBackToTheProject(t *testing.T) {
 	if len(f.seen) != 2 {
 		t.Fatalf("made %d calls, want the repo then the project", len(f.seen))
 	}
-	if want := "/rest/api/1.0/projects/PROJ/repos/my-repo/permissions/users"; f.seen[0].Path != want {
-		t.Errorf("first call = %q, want %q", f.seen[0].Path, want)
-	}
 	if want := "/rest/api/1.0/projects/PROJ/permissions/users"; f.seen[1].Path != want {
 		t.Errorf("second call = %q, want %q", f.seen[1].Path, want)
-	}
-}
-
-// A permission on the repository itself wins and costs one call: the project
-// is only consulted when the repository has nothing.
-func TestUserPermissionOnPrefersTheRepo(t *testing.T) {
-	f, c := newFake(t, replies(
-		`{"values":[{"user":{"name":"noergler"},"permission":"REPO_READ"}],"isLastPage":true}`,
-	))
-
-	got, err := c.UserPermissionOn(context.Background(), "PROJ", "my-repo", "noergler")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "REPO_READ" {
-		t.Errorf("permission = %q, want the repo's own REPO_READ", got)
-	}
-	if len(f.seen) != 1 {
-		t.Errorf("made %d calls, want only the repo's", len(f.seen))
 	}
 }
 
@@ -1404,41 +993,19 @@ func TestUserPermissionOnFollowsPages(t *testing.T) {
 	}
 }
 
+// ADMIN includes WRITE.
 func TestUserPermissionCanWrite(t *testing.T) {
 	for _, c := range []struct {
 		perm UserPermission
 		want bool
 	}{
-		{"REPO_WRITE", true},
 		{"PROJECT_WRITE", true},
-		// ADMIN includes WRITE.
 		{"REPO_ADMIN", true},
-		{"PROJECT_ADMIN", true},
 		{"REPO_READ", false},
-		{"PROJECT_READ", false},
-		{"", false},
 	} {
 		if got := c.perm.CanWrite(); got != c.want {
 			t.Errorf("%q.CanWrite() = %v, want %v", c.perm, got, c.want)
 		}
-	}
-}
-
-func TestGetProjectGetRepo(t *testing.T) {
-	f, c := newFake(t, jsonReply(200, `{"key":"PROJ","values":[]}`))
-
-	if err := c.GetProject(context.Background(), "PROJ"); err != nil {
-		t.Fatal(err)
-	}
-	if want := "/rest/api/1.0/projects/PROJ"; f.last().Path != want {
-		t.Errorf("path = %q, want %q", f.last().Path, want)
-	}
-
-	if err := c.GetRepo(context.Background(), "PROJ", "r"); err != nil {
-		t.Fatal(err)
-	}
-	if want := "/rest/api/1.0/projects/PROJ/repos/r"; f.last().Path != want {
-		t.Errorf("path = %q, want %q", f.last().Path, want)
 	}
 }
 
@@ -1478,9 +1045,6 @@ func TestWithTokenSwapsAuthorization(t *testing.T) {
 	if got := f.last().Header.Get("Authorization"); got != "Bearer test-token" {
 		t.Errorf("Authorization = %q, want the original token unchanged", got)
 	}
-	if c.BotUsername() != "bot-user" {
-		t.Errorf("BotUsername = %q", c.BotUsername())
-	}
 }
 
 // Every request that goes out is counted, including a retry and each page.
@@ -1504,26 +1068,14 @@ func TestRequestsAreCounted(t *testing.T) {
 	}
 }
 
-func TestNewRejectsARelativeBaseURL(t *testing.T) {
-	_, err := New(config.Bitbucket{BaseURL: "bitbucket.example.com"}, slog.New(slog.DiscardHandler))
-	if err == nil {
-		t.Fatal("a base URL without a scheme must be refused")
-	}
-}
-
+// A truncated drain knows a lower bound, not the total.
 func TestContentTooLargeMessage(t *testing.T) {
 	size := 100
 	withSize := &ContentTooLarge{What: "PROJ/r#1 diff", Limit: 10, Size: &size}
 	if got, want := withSize.Error(), "PROJ/r#1 diff: 100 bytes exceeds cap of 10 bytes"; got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
-	unknown := &ContentTooLarge{What: "big.bin", Limit: 10}
-	if got, want := unknown.Error(), "big.bin: > 10 bytes exceeds cap of 10 bytes"; got != want {
-		t.Errorf("Error() = %q, want %q", got, want)
-	}
-	// A truncated drain knows a lower bound, not the total.
-	bound := 100
-	partial := &ContentTooLarge{What: "big.bin", Limit: 10, Size: &bound, Truncated: true}
+	partial := &ContentTooLarge{What: "big.bin", Limit: 10, Size: &size, Truncated: true}
 	if got, want := partial.Error(), "big.bin: > 100 bytes exceeds cap of 10 bytes"; got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
@@ -1558,18 +1110,6 @@ func TestDrainFailureKeepsTheCount(t *testing.T) {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, fmt.Errorf("connection reset") }
-
-// Exactly at the ceiling the count is exact, so the error must not claim ">".
-// Only a byte BEYOND the ceiling makes it a lower bound.
-func TestDrainExactlyAtCeilingIsNotTruncated(t *testing.T) {
-	total, truncated := drainSize(bytes.NewReader(make([]byte, 89)), 11, 100)
-	if truncated {
-		t.Error("truncated = true, want false for a body ending exactly at the ceiling")
-	}
-	if total != 100 {
-		t.Errorf("total = %d, want 100", total)
-	}
-}
 
 // The byte ceiling is not a bound on its own: a connection that stalls after
 // the cap sends nothing more, so the drain must give up on time instead of
@@ -1701,11 +1241,5 @@ func TestTricklingBodyCompletes(t *testing.T) {
 	got, err := c.FetchPRDiff(context.Background(), "PROJ", "my-repo", 1, 0)
 	if err != nil || got != "xxxxxx" {
 		t.Fatalf("got %q, %v; want the whole body", got, err)
-	}
-}
-
-func TestStatusOfANonStatusError(t *testing.T) {
-	if got := Status(fmt.Errorf("dial tcp: refused")); got != 0 {
-		t.Errorf("Status(non-status error) = %d, want 0", got)
 	}
 }

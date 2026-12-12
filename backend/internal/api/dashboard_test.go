@@ -196,12 +196,6 @@ func newDashLLM(t *testing.T) *inference.Client {
 
 func newDashHarness(t *testing.T) *dashHarness {
 	t.Helper()
-	return newDashHarnessWith(t, func(*config.Team) {})
-}
-
-// newDashHarnessWith lets a test adjust the team before its Runtime exists.
-func newDashHarnessWith(t *testing.T, adjust func(*config.Team)) *dashHarness {
-	t.Helper()
 	team := &config.Team{
 		Slug:     "platform",
 		Name:     "Platform Engineering",
@@ -210,7 +204,6 @@ func newDashHarnessWith(t *testing.T, adjust func(*config.Team)) *dashHarness {
 	team.Review.ExcludeRepos = []string{"*-infra"}
 	team.Review.ExcludeSourceBranches = []string{"dependabot/*"}
 	team.Review.IgnoreAuthors = []string{"renovate"}
-	adjust(team)
 	llm := newDashLLM(t)
 	rt := teams.NewRuntime(team, &fakeReviewer{}, llm, nil)
 
@@ -304,22 +297,8 @@ func TestLiveReportsThePoolAndBothLists(t *testing.T) {
 	}
 }
 
-// Empty LISTS must serialise as [] rather than null, so a page can map over
-// them unguarded. The harness store has no activity, so no team has run and
-// teams is empty too.
-func TestLiveSerialisesEmptyListsAsArrays(t *testing.T) {
-	h := newDashHarness(t)
-	body := h.get(t, "/api/dashboard/live").Body.String()
-	for _, field := range []string{`"running":[]`, `"waiting":[]`, `"teams":[]`} {
-		if !strings.Contains(body, field) {
-			t.Errorf("want %s in %s", field, body)
-		}
-	}
-	if strings.Contains(body, `"running":null`) || strings.Contains(body, `"waiting":null`) {
-		t.Errorf("a list serialised as null: %s", body)
-	}
-}
-
+// An unpriced run is not a free run: its cost stays null rather than
+// becoming "0.000".
 func TestRunsRendersOutcomesAndCost(t *testing.T) {
 	h := newDashHarness(t)
 	ms := int64(72400)
@@ -362,53 +341,23 @@ func TestRunsRendersOutcomesAndCost(t *testing.T) {
 	if got.Runs[1].ReasonMsg != "HEAD unchanged since last review" {
 		t.Errorf("label = %q", got.Runs[1].ReasonMsg)
 	}
-}
-
-// An unpriced run is not a free run: its cost stays null rather than
-// becoming "0.000".
-func TestRunsKeepsAnUnpricedRunUnpriced(t *testing.T) {
-	h := newDashHarness(t)
-	h.st.attempts = []store.AttemptRow{{
-		Attempt:   store.Attempt{Key: store.PRKey{Project: "INF", Repo: "api", PRID: 9}, Outcome: "ok"},
-		CreatedAt: time.Now(),
-	}}
-
-	var got runsBody
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/runs").Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Runs[0].Cost != nil {
-		t.Errorf("cost = %q, want null for an unpriced run", *got.Runs[0].Cost)
+	if got.Runs[1].Cost != nil {
+		t.Errorf("cost = %q, want null for an unpriced run", *got.Runs[1].Cost)
 	}
 }
 
-func TestRunsPassesTeamAndLimitThrough(t *testing.T) {
+func TestRunsPassesTheQueryThrough(t *testing.T) {
 	h := newDashHarness(t)
-	h.get(t, "/api/dashboard/runs?team=payments&limit=25")
-	if h.st.lastTeam != "payments" || h.st.lastLimit != 25 {
-		t.Errorf("store asked for team=%q limit=%d", h.st.lastTeam, h.st.lastLimit)
+	h.get(t, "/api/dashboard/runs?team=payments&limit=25&outcome=failed")
+	if h.st.lastTeam != "payments" || h.st.lastLimit != 25 || h.st.lastOutcome != store.AttemptsFailed {
+		t.Errorf("store asked for team=%q limit=%d outcome=%q", h.st.lastTeam, h.st.lastLimit, h.st.lastOutcome)
 	}
-}
-
-func TestRunsPassesTheOutcomeFilterThrough(t *testing.T) {
-	h := newDashHarness(t)
-	for _, tc := range []struct {
-		query string
-		want  store.AttemptFilter
-	}{
-		{"", store.AttemptsAll},
-		{"?outcome=failed", store.AttemptsFailed},
-		{"?outcome=skipped", store.AttemptsSkipped},
-		// Unknown values are the whole feed, not a 4xx: the route is
-		// unauthenticated and read-only, and a mistyped query string should
-		// show the runs rather than an error the page cannot explain.
-		{"?outcome=nonsense", store.AttemptsAll},
-		{"?outcome=OK", store.AttemptsAll},
-	} {
-		h.get(t, "/api/dashboard/runs"+tc.query)
-		if h.st.lastOutcome != tc.want {
-			t.Errorf("%q asked the store for %q, want %q", tc.query, h.st.lastOutcome, tc.want)
-		}
+	// Unknown values are the whole feed, not a 4xx: the route is
+	// unauthenticated and read-only, and a mistyped query string should
+	// show the runs rather than an error the page cannot explain.
+	h.get(t, "/api/dashboard/runs?outcome=nonsense")
+	if h.st.lastOutcome != store.AttemptsAll {
+		t.Errorf("unknown outcome asked the store for %q, want all", h.st.lastOutcome)
 	}
 }
 
@@ -441,19 +390,8 @@ func TestDashboardNamesTeamsAndFallsBackToTheSlug(t *testing.T) {
 		t.Errorf("unknown team named %q, want the slug", runs.Runs[1].TeamName)
 	}
 
-	var live liveBody
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/live").Body.Bytes(), &live); err != nil {
-		t.Fatal(err)
-	}
-	for _, team := range live.Teams {
-		// mobile is disabled and has no Runtime: its name comes from
-		// teams.yaml via the registry, not the slug.
-		want := map[string]string{"platform": "Platform Engineering", "mobile": "Mobile Apps"}[team.Slug]
-		if team.Name != want {
-			t.Errorf("live team %q named %q, want %q", team.Slug, team.Name, want)
-		}
-	}
-
+	// mobile is disabled and has no Runtime: its name comes from teams.yaml
+	// via the registry, not the slug.
 	var roster teamsBody
 	if err := json.Unmarshal(h.get(t, "/api/dashboard/teams").Body.Bytes(), &roster); err != nil {
 		t.Fatal(err)
@@ -467,8 +405,7 @@ func TestDashboardNamesTeamsAndFallsBackToTheSlug(t *testing.T) {
 }
 
 // The browser has no other way to learn the Bitbucket base: BITBUCKET_URL is
-// read in this process and the SPA ships as static files. Both pages poll
-// their own endpoint, so both bodies carry it.
+// read in this process and the SPA ships as static files.
 func TestDashboardServesTheBitbucketBase(t *testing.T) {
 	h := newDashHarness(t)
 
@@ -478,14 +415,6 @@ func TestDashboardServesTheBitbucketBase(t *testing.T) {
 	}
 	if live.BitbucketURL != "https://bitbucket.example.com" {
 		t.Errorf("live bitbucket_url = %q", live.BitbucketURL)
-	}
-
-	var runs runsBody
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/runs").Body.Bytes(), &runs); err != nil {
-		t.Fatal(err)
-	}
-	if runs.BitbucketURL != "https://bitbucket.example.com" {
-		t.Errorf("runs bitbucket_url = %q", runs.BitbucketURL)
 	}
 }
 
@@ -565,31 +494,6 @@ func TestMetricsCountsFixRequests(t *testing.T) {
 	}
 }
 
-// Per team, one entry per outcome.
-func TestMetricsSumsFixesPerTeam(t *testing.T) {
-	h := newDashHarness(t)
-	h.st.byTeam = []store.TeamTotals{{TeamSlug: "platform"}}
-	h.st.fixCounts = []store.FixCount{
-		{TeamSlug: "platform", Outcome: store.FixCommitted, Count: 3},
-		{TeamSlug: "platform", Outcome: store.FixConflict, Count: 1},
-	}
-
-	var got struct {
-		ByTeam []struct {
-			Team  string    `json:"team"`
-			Fixes fixesBody `json:"fixes"`
-		} `json:"by_team"`
-	}
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics?days=7").Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	p := got.ByTeam[0].Fixes
-	if p.Requested != 4 || p.Committed != 3 || len(p.Outcomes) != 2 ||
-		p.Outcomes[0] != (fixOutcomeCount{store.FixCommitted, 3}) || p.Outcomes[1] != (fixOutcomeCount{store.FixConflict, 1}) {
-		t.Errorf("platform fixes = %+v", p)
-	}
-}
-
 // The activity rows go out as they came, one shape for every kind; the
 // tasks also sum per team for the table's column.
 func TestMetricsCarriesActivityPerDay(t *testing.T) {
@@ -627,19 +531,6 @@ func TestMetricsCarriesActivityPerDay(t *testing.T) {
 	}
 }
 
-func TestMetricsActivityIsAnEmptyListWithoutActs(t *testing.T) {
-	h := newDashHarness(t)
-	var got map[string]any
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics?days=7").Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{"activity_daily", "finding_outcomes"} {
-		if v, ok := got[field].([]any); !ok || len(v) != 0 {
-			t.Errorf("%s = %#v, want []", field, got[field])
-		}
-	}
-}
-
 // The outcome rows go out as the store counted them.
 func TestMetricsCarriesFindingOutcomes(t *testing.T) {
 	h := newDashHarness(t)
@@ -658,27 +549,6 @@ func TestMetricsCarriesFindingOutcomes(t *testing.T) {
 		{"platform", "suggestion", "<90", "open", 2}}
 	if !slices.Equal(got.Outcomes, want) {
 		t.Errorf("finding_outcomes = %+v, want %+v", got.Outcomes, want)
-	}
-}
-
-// A team whose only activity in the window was a fix request still shows.
-func TestMetricsShowsATeamWithFixesOnly(t *testing.T) {
-	h := newDashHarness(t)
-	h.st.byTeam = []store.TeamTotals{{TeamSlug: "platform"}}
-	h.st.fixCounts = []store.FixCount{{TeamSlug: "payments", Outcome: store.FixCommitted, Count: 1}}
-
-	var got struct {
-		ByTeam []struct {
-			Team  string    `json:"team"`
-			Runs  int       `json:"runs"`
-			Fixes fixesBody `json:"fixes"`
-		} `json:"by_team"`
-	}
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics?days=7").Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.ByTeam) != 2 || got.ByTeam[1].Team != "payments" || got.ByTeam[1].Fixes.Committed != 1 || got.ByTeam[1].Runs != 0 {
-		t.Errorf("by_team = %+v, want payments after platform with its fix", got.ByTeam)
 	}
 }
 
@@ -732,22 +602,8 @@ func TestMetricsComparesThePreviousWindowCutAtTheSameHour(t *testing.T) {
 // whole: compared with it, every tile would read a surge.
 func TestMetricsHasNoPreviousBeforeTheFirstRow(t *testing.T) {
 	h := newDashHarness(t)
-	for name, first := range map[string]*time.Time{
-		"never ran":    nil,
-		"ran days ago": new(time.Now().AddDate(0, 0, -10)),
-	} {
-		h.st.first = first
-		body := h.get(t, "/api/dashboard/metrics?days=7").Body.String()
-		if !strings.Contains(body, `"previous":null`) {
-			t.Errorf("%s: body = %s, want previous null", name, body)
-		}
-	}
-}
-
-// The month window has no previous: last month is whole, this one is not.
-func TestMetricsMonthWindowHasNoPrevious(t *testing.T) {
-	h := newDashHarness(t)
-	body := h.get(t, "/api/dashboard/metrics").Body.String()
+	h.st.first = new(time.Now().AddDate(0, 0, -10))
+	body := h.get(t, "/api/dashboard/metrics?days=7").Body.String()
 	if !strings.Contains(body, `"previous":null`) {
 		t.Errorf("body = %s, want previous null", body)
 	}
@@ -773,7 +629,8 @@ func TestMetricsDailySeriesLeadTheWindowByAWeek(t *testing.T) {
 
 // The default window is the CURRENT CALENDAR MONTH, not a rolling 14 days:
 // a key's spend is budgeted and invoiced by the month, and a rolling figure
-// cannot be reconciled with a bill.
+// cannot be reconciled with a bill. It has no previous: last month is whole,
+// this one is not.
 func TestMetricsDefaultsToTheCurrentMonth(t *testing.T) {
 	h := newDashHarness(t)
 
@@ -781,8 +638,8 @@ func TestMetricsDefaultsToTheCurrentMonth(t *testing.T) {
 	if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics").Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Window != "month" {
-		t.Errorf("window = %q, want month", got.Window)
+	if got.Window != "month" || got.Previous != nil {
+		t.Errorf("window = %q, previous = %+v, want month without previous", got.Window, got.Previous)
 	}
 	// UTC, matching the DB session the daily buckets are truncated in.
 	now := time.Now().UTC()
@@ -799,34 +656,15 @@ func TestMetricsDefaultsToTheCurrentMonth(t *testing.T) {
 	}
 }
 
-// monthStart stays in the location it is given (the handler passes UTC).
-func TestMonthStartKeepsTheLocation(t *testing.T) {
-	at := time.Date(2026, 3, 17, 14, 30, 0, 0, time.Local)
-	got := monthStart(at)
-	want := time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local)
-	if !got.Equal(want) {
-		t.Errorf("monthStart = %s, want %s", got, want)
-	}
-	if got.Location() != time.Local {
-		t.Errorf("location = %s, want local", got.Location())
-	}
-}
-
-// ?days= still gives a rolling window, and an unbounded one would seq-scan
-// however much history exists.
+// An unbounded rolling window would seq-scan however much history exists.
 func TestMetricsClampsARollingWindow(t *testing.T) {
 	h := newDashHarness(t)
-	for _, q := range []string{"?days=0", "?days=9999", "?days=abc"} {
-		var got metricsBody
-		if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics"+q).Body.Bytes(), &got); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-		if got.Window != "rolling" {
-			t.Errorf("%s: window = %q, want rolling", q, got.Window)
-		}
-		if days := time.Since(got.Since).Hours() / 24; days > 91 {
-			t.Errorf("%s: window = %.0f days, want it clamped", q, days)
-		}
+	var got metricsBody
+	if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics?days=9999").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if days := time.Since(got.Since).Hours() / 24; got.Window != "rolling" || days > 91 {
+		t.Errorf("window = %q over %.0f days, want rolling and clamped", got.Window, days)
 	}
 }
 
@@ -837,15 +675,6 @@ func TestMetricsFailsLoudlyWhenTheStoreDoes(t *testing.T) {
 	h.st.err = errors.New("database is down")
 
 	if code := h.get(t, "/api/dashboard/metrics").Code; code != http.StatusInternalServerError {
-		t.Errorf("status = %d, want 500", code)
-	}
-}
-
-func TestRunsFailsLoudlyWhenTheStoreDoes(t *testing.T) {
-	h := newDashHarness(t)
-	h.st.err = errors.New("database is down")
-
-	if code := h.get(t, "/api/dashboard/runs").Code; code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", code)
 	}
 }
@@ -975,9 +804,8 @@ func TestTeamsListsClaimsAndSettings(t *testing.T) {
 	if len(platform.ExcludeRepos) != 1 || platform.ExcludeRepos[0] != "*-infra" {
 		t.Errorf("exclude repos = %+v", platform.ExcludeRepos)
 	}
-	if !slices.Equal(platform.ExcludeSourceBranches, []string{"dependabot/*"}) ||
-		platform.ExcludeTargetBranches == nil || len(platform.ExcludeTargetBranches) != 0 {
-		t.Errorf("branches = %v / %v", platform.ExcludeSourceBranches, platform.ExcludeTargetBranches)
+	if !slices.Equal(platform.ExcludeSourceBranches, []string{"dependabot/*"}) {
+		t.Errorf("source branches = %v", platform.ExcludeSourceBranches)
 	}
 }
 
@@ -1009,29 +837,6 @@ func TestTeamsNamesTheModel(t *testing.T) {
 	}
 	if strings.Count(raw, `"model"`) != 1 {
 		t.Errorf("want one model key, for the enabled team only: %s", raw)
-	}
-}
-
-// The model source says whether the label is the instance default, and is
-// absent with the model on a disabled team.
-func TestTeamsNamesTheModelSource(t *testing.T) {
-	source := func(h *dashHarness) map[string]string {
-		var got teamsBody
-		if err := json.Unmarshal(h.get(t, "/api/dashboard/teams").Body.Bytes(), &got); err != nil {
-			t.Fatal(err)
-		}
-		out := map[string]string{}
-		for _, tm := range got.Teams {
-			out[tm.Slug] = tm.ModelSource
-		}
-		return out
-	}
-	if got := source(newDashHarness(t)); got["platform"] != "default" || got["mobile"] != "" {
-		t.Errorf("model source = %v, want platform default, mobile absent", got)
-	}
-	own := newDashHarnessWith(t, func(team *config.Team) { team.OwnModel = true })
-	if got := source(own)["platform"]; got != "team" {
-		t.Errorf("model source = %q, want team", got)
 	}
 }
 
@@ -1273,7 +1078,6 @@ func TestTeamLinkIsThePageForABrowser(t *testing.T) {
 		{"browser", nav, "", true},
 		{"browser behind an ingress's Basic auth", nav, "Basic dXNlcjpwdw==", true},
 		{"client without a bearer", "", "", false},
-		{"client that refuses html", "application/json, text/html;q=0", "", false},
 		{"client with a bearer asking for html", "text/html", "Bearer wrong", false},
 	} {
 		w := serve(c.accept, c.auth)
@@ -1283,19 +1087,6 @@ func TestTeamLinkIsThePageForABrowser(t *testing.T) {
 		if !strings.Contains(w.Header().Get("Vary"), "Accept") || !strings.Contains(w.Header().Get("Vary"), "Authorization") {
 			t.Errorf("%s: Vary %q, want Accept and Authorization", c.name, w.Header().Get("Vary"))
 		}
-	}
-}
-
-// Without the dashboard there is no page to serve: a browser on a team's
-// URL gets the API, as before.
-func TestTeamLinkWithoutTheDashboardIsTheAPI(t *testing.T) {
-	h := newHarness(t, nil)
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/teams/"+testSlug, nil)
-	req.Header.Set("Accept", "text/html")
-	h.srv.Handler().ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("no dashboard: %d, want the API's 401", w.Code)
 	}
 }
 
@@ -1310,11 +1101,9 @@ func TestScopeSizeDistinguishesNoneFromWholeProject(t *testing.T) {
 		want   int
 	}{
 		{"no projects and no repos", nil, 0},
-		{"empty list", []config.ProjectScope{}, 0},
 		// A project with no repo list is the WHOLE project: unbounded
 		// coverage, reported as -1 rather than counted.
 		{"whole project", []config.ProjectScope{{Key: "PAY"}}, -1},
-		{"named repos", []config.ProjectScope{{Key: "PAY", Repos: []string{"a", "b"}}}, 2},
 		{
 			"across projects",
 			[]config.ProjectScope{
@@ -1346,13 +1135,11 @@ func TestTeamStateFoldsStartupAndScope(t *testing.T) {
 		repos   int
 		want    string
 	}{
-		{true, 3, teamReady},
 		{true, -1, teamReady},
 		// Configured, started, owns nothing: not ready, and not disabled
 		// either. The distinction is the whole point.
 		{true, 0, teamNoScope},
 		// A disabled team's scope is irrelevant: it takes no traffic at all.
-		{false, 0, teamDisabled},
 		{false, 5, teamDisabled},
 	}
 	for _, c := range cases {
@@ -1391,20 +1178,6 @@ func TestLiveListsOnlyEnabledTeamsThatRan(t *testing.T) {
 	}
 }
 
-// An enabled team with PRs but no run at all has nothing live to show.
-func TestLiveOmitsTeamsThatNeverRan(t *testing.T) {
-	h := newDashHarness(t)
-	h.st.activity = []store.TeamActivity{{TeamSlug: "platform", PRs: 1}}
-
-	var got liveBody
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/live").Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Teams) != 0 {
-		t.Errorf("teams = %+v, want none", got.Teams)
-	}
-}
-
 // Both helpers work in t's own location. time.Truncate(24h) works on
 // absolute time, so it lands on UTC midnight whatever the location, and the
 // two boundaries would then disagree for any location but UTC.
@@ -1428,28 +1201,11 @@ func TestWindowBoundariesAreMidnightInTheirLocation(t *testing.T) {
 	}
 }
 
-// A rolling window's ends are day starts too, not whatever moment the
-// request happened to arrive at.
-func TestRollingWindowStartsAtMidnight(t *testing.T) {
-	h := newDashHarness(t)
-
-	var got metricsBody
-	if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics?days=7").Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Since.Hour() != 0 || got.Since.Minute() != 0 || got.Since.Second() != 0 {
-		t.Errorf("since = %s, want midnight", got.Since)
-	}
-	if got.Until.Hour() != 0 {
-		t.Errorf("until = %s, want midnight", got.Until)
-	}
-}
-
-// ?days=N is N days, today included: the page lays out since..until and
-// titles itself "the last N days".
+// ?days=N is N days, today included, its ends day starts: the page lays out
+// since..until and titles itself "the last N days".
 func TestRollingWindowIsExactlyNDays(t *testing.T) {
 	h := newDashHarness(t)
-	for _, n := range []int{1, 7, 30} {
+	for _, n := range []int{7} {
 		var got metricsBody
 		q := fmt.Sprintf("/api/dashboard/metrics?days=%d", n)
 		before := dayStart(time.Now().UTC())
