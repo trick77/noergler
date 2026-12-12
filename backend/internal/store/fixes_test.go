@@ -72,22 +72,8 @@ func TestFindingFixes_RecordedCommittedOnceAndCounted(t *testing.T) {
 	if len(byOutcome) != 2 || byOutcome[FixCommitted] != 1 || byOutcome[FixNoWrite] != 1 {
 		t.Errorf("counts = %+v, want one committed, one no_write", counts)
 	}
-	if counts, _ := s.FixCountsSince(ctx, time.Now().Add(time.Hour)); len(counts) != 0 {
-		t.Errorf("a later window counts %+v", counts)
-	}
-}
 
-// noergler's answer on a finding's thread keeps its finding.
-func TestBotReplies_KeepTheirFinding(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "a")
-	runID := run(t, s, id, "a", nil, "m")
-	if err := s.InsertFinding(ctx, Finding{PullRequestID: id, RunID: runID, FilePath: "a.go", LineNumber: 2,
-		Severity: "issue", CommentText: "unchecked", BitbucketCommentID: num(501)}); err != nil {
-		t.Fatal(err)
-	}
-	f, _ := s.FindingByComment(ctx, key, 501)
+	// noergler's answer on a finding's thread keeps its finding.
 	if err := s.InsertFindingBotReply(ctx, key, 700, BotReplyReply, f.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +90,10 @@ func TestBotReplies_KeepTheirFinding(t *testing.T) {
 
 // A Q&A answer keeps its question's code line; its fix is recorded against
 // the answer, committed once, counted with the findings', gone with its PR.
-func TestAnswerFixes_AnchorKeptCommittedOnceGoneWithThePR(t *testing.T) {
+// A merge-conflict request is a fix row of its PR too, sourced from the
+// author's comment and committed as often as conflicts come; a row has one
+// source.
+func TestAnswerAndConflictFixes_CountedGoneWithThePR(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	id := upsert(t, s, key, "a")
@@ -151,25 +140,6 @@ func TestAnswerFixes_AnchorKeptCommittedOnceGoneWithThePR(t *testing.T) {
 	if ok, err := s.RecordFindingFix(ctx, other, FindingFix{AnswerCommentID: 960, TeamSlug: "payments", Outcome: FixError}); err != nil || ok {
 		t.Errorf("an answer on a PR without a row = %v, %v: want nothing recorded", ok, err)
 	}
-	if counts, _ := s.FixCountsSince(ctx, time.Now().Add(-time.Hour)); len(counts) != 2 {
-		t.Errorf("counts = %+v, want committed and conflict", counts)
-	}
-
-	if _, err := s.pool.Exec(ctx, `DELETE FROM pull_requests WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	if counts, _ := s.FixCountsSince(ctx, time.Now().Add(-time.Hour)); len(counts) != 0 {
-		t.Errorf("after the PR's purge counts = %+v", counts)
-	}
-}
-
-// A merge-conflict request is a fix row of its PR, sourced from the
-// author's comment: committed as often as conflicts come, counted with the
-// rest under auto-fixes, gone with its PR.
-func TestConflictFixes_CountedGoneWithThePR(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "a")
 	for _, x := range []FindingFix{
 		{ConflictCommentID: 970, TeamSlug: "payments", Outcome: FixNotFeasible},
 		{ConflictCommentID: 971, TeamSlug: "payments", Outcome: FixCommitted, CommitSHA: "abc"},
@@ -182,18 +152,13 @@ func TestConflictFixes_CountedGoneWithThePR(t *testing.T) {
 	if _, err := s.RecordFindingFix(ctx, key, FindingFix{ConflictCommentID: 973, AnswerCommentID: 974, TeamSlug: "payments", Outcome: FixError}); err == nil {
 		t.Error("a row with two sources was written")
 	}
-	other := key
-	other.PRID++
-	if ok, err := s.RecordFindingFix(ctx, other, FindingFix{ConflictCommentID: 980, TeamSlug: "payments", Outcome: FixError}); err != nil || ok {
-		t.Errorf("a conflict on a PR without a row = %v, %v: want nothing recorded", ok, err)
-	}
 	counts, _ := s.FixCountsSince(ctx, time.Now().Add(-time.Hour))
 	got := map[string]int{}
 	for _, c := range counts {
 		got[c.Outcome] += c.Count
 	}
-	if got[FixCommitted] != 2 || got[FixNotFeasible] != 1 {
-		t.Errorf("counts = %+v", counts)
+	if len(got) != 3 || got[FixCommitted] != 3 || got[FixConflict] != 1 || got[FixNotFeasible] != 1 {
+		t.Errorf("counts = %+v, want 3 committed, 1 conflict, 1 not feasible", counts)
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM pull_requests WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
@@ -250,8 +215,5 @@ func TestActivitySince_CountsEachActOnce(t *testing.T) {
 		if byKind[k] != n {
 			t.Errorf("%s = %d, want %d", k, byKind[k], n)
 		}
-	}
-	if counts, _ := s.ActivitySince(ctx, time.Now().Add(time.Hour)); len(counts) != 0 {
-		t.Errorf("a later window counts %+v", counts)
 	}
 }

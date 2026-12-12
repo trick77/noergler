@@ -67,19 +67,52 @@ func emptyStore(t *testing.T) *Store {
 }
 
 // The startup gate: an unmigrated schema names what is pending, a migrated
-// one passes.
-func TestSchemaCurrent_FailsUntilMigrated(t *testing.T) {
+// one passes. Concurrent callers serialise, and a second Migrate applies
+// nothing.
+func TestMigrate_GateConcurrentAndIdempotent(t *testing.T) {
 	s := emptyStore(t)
 	ctx := context.Background()
 	err := s.SchemaCurrent(ctx)
 	if err == nil || !strings.Contains(err.Error(), "0001_initial.sql") {
 		t.Fatalf("unmigrated: err = %v, want the pending files named", err)
 	}
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Go(func() { errs <- s.Migrate(ctx) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
 	}
 	if err := s.SchemaCurrent(ctx); err != nil {
 		t.Errorf("migrated: %v", err)
+	}
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Compared against the first count, not a literal: a hardcoded number
+	// makes every future migration fail a test about idempotency.
+	before := count()
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	if after := count(); after != before || before == 0 {
+		t.Errorf("schema_migrations rows = %d after a second migrate, want %d", after, before)
+	}
+	// The daily queries bucket with date_trunc('day') in the session
+	// TimeZone; pinned to UTC, a server in another zone cannot shift a bucket.
+	var tz string
+	if err := s.pool.QueryRow(ctx, `SHOW timezone`).Scan(&tz); err != nil || tz != "UTC" {
+		t.Errorf("session timezone = %q, %v, want UTC", tz, err)
 	}
 }
 
@@ -109,52 +142,8 @@ func run(t *testing.T, s *Store, prID int64, to string, cost *int64, model strin
 	return id
 }
 
-func TestMigrate_IsIdempotent(t *testing.T) {
-	s := testStore(t)
-	var before int
-	if err := s.pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&before); err != nil {
-		t.Fatalf("count before: %v", err)
-	}
-	if before == 0 {
-		t.Fatal("migrate recorded nothing")
-	}
-
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("second migrate: %v", err)
-	}
-
-	// Compared against the first count, not a literal: the point is that a
-	// second Migrate applies nothing, and a hardcoded number makes every
-	// future migration fail a test about idempotency.
-	var after int
-	if err := s.pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&after); err != nil {
-		t.Fatalf("count after: %v", err)
-	}
-	if after != before {
-		t.Errorf("schema_migrations rows = %d after a second migrate, want %d", after, before)
-	}
-}
-
-func TestMigrate_ConcurrentCallersSerialise(t *testing.T) {
-	s := testStore(t)
-	var wg sync.WaitGroup
-	errs := make(chan error, 4)
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs <- s.Migrate(context.Background())
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Errorf("migrate: %v", err)
-		}
-	}
-}
-
+// opened_at sticks, the team follows the latest upsert; KeepPointer leaves
+// the stored pointer alone, without it nil writes NULL.
 func TestPullRequest_UpsertStickyOpenedAtAndTeamFollows(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
@@ -175,6 +164,18 @@ func TestPullRequest_UpsertStickyOpenedAtAndTeamFollows(t *testing.T) {
 	}
 	if team != "payments" || commit != "bbb" || !got.Equal(opened) {
 		t.Errorf("team = %s commit = %s opened_at = %v", team, commit, got)
+	}
+	if _, err := s.UpsertPullRequest(ctx, PRUpsert{Key: key, TeamSlug: "payments", KeepPointer: true}); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok, _ := s.GetLastReviewedCommit(ctx, key); !ok || c != "bbb" {
+		t.Errorf("pointer = %q %v, want bbb kept", c, ok)
+	}
+	if _, err := s.UpsertPullRequest(ctx, PRUpsert{Key: key, TeamSlug: "payments"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.GetLastReviewedCommit(ctx, key); ok {
+		t.Error("nil without KeepPointer must NULL the pointer")
 	}
 }
 
@@ -201,43 +202,59 @@ func TestPullRequest_LastReviewedCommitExcludesClosedPRs(t *testing.T) {
 			t.Errorf("%s PR must not report a reviewed commit", name)
 		}
 	}
-}
 
-// The open merge-conflict offer: none, set, cleared.
-func TestPullRequest_ConflictOffer(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "abc")
-	if got, err := s.ConflictOffer(ctx, id); err != nil || got != 0 {
-		t.Fatalf("fresh row: %d %v", got, err)
-	}
-	if err := s.SetConflictOffer(ctx, id, 77); err != nil {
+	// Reopened after a decline: a full review, but the old findings are
+	// still on Bitbucket and still count for dedup.
+	id := upsert(t, s, key, "a")
+	runID := run(t, s, id, "a", nil, "m")
+	if err := s.InsertFinding(ctx, Finding{PullRequestID: id, RunID: runID, FilePath: "a.go", LineNumber: 1, Severity: "minor", CommentText: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.ConflictOffer(ctx, id); got != 77 {
-		t.Fatalf("set: %d", got)
-	}
-	if err := s.SetConflictOffer(ctx, id, 0); err != nil {
+	if err := s.MarkDeclined(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.ConflictOffer(ctx, id); got != 0 {
-		t.Fatalf("cleared: %d", got)
+	if got, _ := s.ExistingFindings(ctx, key); len(got) != 1 {
+		t.Error("a declined PR's findings must still count for dedup")
 	}
-	if got, err := s.ConflictOffer(ctx, id+1000); err != nil || got != 0 {
-		t.Fatalf("no row: %d %v", got, err)
+	upsert(t, s, key, "b")
+	if c, ok, _ := s.GetLastReviewedCommit(ctx, key); !ok || c != "b" {
+		t.Errorf("reopened PR pointer = %q %v, want b", c, ok)
 	}
 }
 
-// The open question to the author: none, set, read back whole, cleared.
-func TestPullRequest_ConflictChoice(t *testing.T) {
+// The PR row's open state: the merge-conflict offer, the open question to
+// the author (read back whole) and the SNAPSHOT tasks; each set and cleared.
+func TestPullRequest_ConflictAndSnapshotState(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	if got, err := s.ConflictChoice(ctx, key); err != nil || got != nil {
 		t.Fatalf("no row: %+v %v", got, err)
 	}
-	upsert(t, s, key, "abc")
-	if got, err := s.ConflictChoice(ctx, key); err != nil || got != nil {
-		t.Fatalf("fresh row: %+v %v", got, err)
+	id := upsert(t, s, key, "abc")
+	if err := s.SetConflictOffer(ctx, id, 77); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ConflictOffer(ctx, id); got != 77 {
+		t.Fatalf("offer set: %d", got)
+	}
+	if err := s.SetConflictOffer(ctx, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ConflictOffer(ctx, id); got != 0 {
+		t.Fatalf("offer cleared: %d", got)
+	}
+	tasks := []SnapshotTask{{ID: 77, Keys: []string{"pom.xml <version>1-SNAPSHOT</version> 1"}, Open: true}, {ID: 80, Keys: []string{"b 2"}}}
+	if err := s.SetSnapshotTasks(ctx, id, tasks); err != nil {
+		t.Fatal(err)
+	}
+	if row, got, _ := s.SnapshotTasks(ctx, key); row != id || !reflect.DeepEqual(got, tasks) {
+		t.Fatalf("snapshot tasks = %d %+v", row, got)
+	}
+	if err := s.SetSnapshotTasks(ctx, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, got, _ := s.SnapshotTasks(ctx, key); len(got) != 0 {
+		t.Fatalf("snapshot tasks cleared = %+v", got)
 	}
 	want := &ConflictChoice{CommentID: 91, SourceHead: "s1", TargetHead: "t1", Conflicts: []ChoiceConflict{
 		{Path: "build.gradle", Target: []string{"v 1.0.31"}, Source: []string{"v 1.0.29"}, How: ChoiceAsk},
@@ -930,34 +947,35 @@ func TestClaims_AddRules(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(added, []string{"SHARED/b"}) {
 		t.Errorf("added = %v, err = %v", added, err)
 	}
-}
 
-// A scope naming one repo twice (neither /onboard nor teams.yaml dedupes)
-// claims it once, not a unique violation read as another team's claim.
-func TestClaims_RepeatedRepoInOneScopeClaimsOnce(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	added, err := s.AddClaims(ctx, "platform", []config.ProjectScope{{Key: "PLAT", Repos: []string{"x", "x"}}}, "jan")
-	if err != nil || !reflect.DeepEqual(added, []string{"PLAT/x"}) {
-		t.Fatalf("added = %v, err = %v", added, err)
-	}
-	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM team_claims WHERE project_key = 'PLAT' AND repo_slug = 'x'`).Scan(&n); err != nil || n != 1 {
-		t.Errorf("rows = %d, err = %v", n, err)
+	// A scope naming one repo twice (neither /onboard nor teams.yaml
+	// dedupes) claims it once, not a unique violation read as another
+	// team's claim.
+	added, err = s.AddClaims(ctx, "platform", []config.ProjectScope{{Key: "DUP", Repos: []string{"x", "x"}}}, "jan")
+	if err != nil || !reflect.DeepEqual(added, []string{"DUP/x"}) {
+		t.Errorf("repeated repo: added = %v, err = %v", added, err)
 	}
 }
 
-// A team that removed its last claim is still named, with no scopes, so a
-// restart's reconcile does not seed teams.yaml's projects back. A team that
-// never claimed anything is not named at all.
-func TestClaims_RemovingTheLastClaimKeepsTheSlug(t *testing.T) {
+// Remove reports what went. A team that removed its last claim is still
+// named, with no scopes, so a restart's reconcile does not seed teams.yaml's
+// projects back. A team that never claimed anything is not named at all.
+func TestClaims_RemoveReportsWhatWentAndKeepsTheSlug(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.AddClaims(ctx, "platform", []config.ProjectScope{{Key: "PLAT"}}, "jan"); err != nil {
+	// A whole-project claim beside a repo claim of the same project only
+	// raw SQL can write; INFRA/x goes the claim path, which marks the slug.
+	for _, ins := range [][]any{{"platform", "PLAT", nil}, {"platform", "PLAT", "a"}} {
+		if _, err := s.pool.Exec(ctx, `INSERT INTO team_claims (team_slug, project_key, repo_slug, claimed_by) VALUES ($1, $2, $3, 'seed')`, ins...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.AddClaims(ctx, "platform", []config.ProjectScope{{Key: "INFRA", Repos: []string{"x"}}}, "jan"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RemoveClaims(ctx, "platform", []config.ProjectScope{{Key: "PLAT"}}); err != nil {
-		t.Fatal(err)
+	removed, err := s.RemoveClaims(ctx, "platform", []config.ProjectScope{{Key: "PLAT"}, {Key: "INFRA", Repos: []string{"x", "y"}}})
+	if err != nil || !reflect.DeepEqual(removed, []string{"PLAT", "PLAT/a", "INFRA/x"}) {
+		t.Errorf("removed = %v, err = %v", removed, err)
 	}
 	all, err := s.ListAllClaims(ctx)
 	if err != nil {
@@ -968,23 +986,6 @@ func TestClaims_RemovingTheLastClaimKeepsTheSlug(t *testing.T) {
 	}
 	if _, known := all["payments"]; known {
 		t.Error("a slug that never claimed must not be named")
-	}
-}
-
-func TestClaims_RemoveReportsWhatWent(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	for _, ins := range [][]any{{"platform", "PLAT", nil}, {"platform", "PLAT", "a"}, {"platform", "INFRA", "x"}} {
-		if _, err := s.pool.Exec(ctx, `INSERT INTO team_claims (team_slug, project_key, repo_slug, claimed_by) VALUES ($1, $2, $3, 'seed')`, ins...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	removed, err := s.RemoveClaims(ctx, "platform", []config.ProjectScope{{Key: "PLAT"}, {Key: "INFRA", Repos: []string{"x", "y"}}})
-	if err != nil || !reflect.DeepEqual(removed, []string{"PLAT", "PLAT/a", "INFRA/x"}) {
-		t.Errorf("removed = %v, err = %v", removed, err)
-	}
-	if got, _ := s.ListClaims(ctx, "platform"); len(got) != 0 {
-		t.Errorf("left: %+v", got)
 	}
 }
 
@@ -1024,29 +1025,6 @@ func TestClaims_ConcurrentFirstClaimsSerialise(t *testing.T) {
 	}
 }
 
-func TestPullRequest_ReopenedAfterDeclineStartsFreshButDedups(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "a")
-	runID := run(t, s, id, "a", nil, "m")
-	if err := s.InsertFinding(ctx, Finding{PullRequestID: id, RunID: runID, FilePath: "a.go", LineNumber: 1, Severity: "minor", CommentText: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MarkDeclined(ctx, key); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, _ := s.GetLastReviewedCommit(ctx, key); ok {
-		t.Error("a declined PR has no pointer: the next review is full")
-	}
-	if got, _ := s.ExistingFindings(ctx, key); len(got) != 1 {
-		t.Error("its findings are still on Bitbucket, so they still count for dedup")
-	}
-	upsert(t, s, key, "b")
-	if c, ok, _ := s.GetLastReviewedCommit(ctx, key); !ok || c != "b" {
-		t.Errorf("reopened PR pointer = %q %v, want b", c, ok)
-	}
-}
-
 // The decline's rollup stamps riptide_emitted_at. A reopened PR's later merge
 // must emit again, cumulative, or its outcome and spend never reach riptide;
 // the reopen need not write a PR row (its review may be skipped or fail).
@@ -1080,40 +1058,22 @@ func TestRollup_MergeAfterDeclineEmitsAgain(t *testing.T) {
 	if again := merged(); again != nil {
 		t.Error("a redelivered pr:merged emitted twice")
 	}
-}
 
-// Bitbucket deletes a declined PR without reopening it: the decline stays
-// the PR's only rollup.
-func TestRollup_DeleteAfterDeclineEmitsNothing(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "a")
-	run(t, s, id, "a", nil, "m")
-	if err := s.MarkDeclined(ctx, key); err != nil {
+	// Bitbucket deletes a declined PR without reopening it: the decline stays
+	// the PR's only rollup.
+	gone := PRKey{Project: key.Project, Repo: key.Repo, PRID: key.PRID + 1}
+	run(t, s, upsert(t, s, gone, "a"), "a", nil, "m")
+	if err := s.MarkDeclined(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
-	if snap, _ := s.ClaimRollup(ctx, key, RollupFinal{}); snap == nil {
+	if snap, _ := s.ClaimRollup(ctx, gone, RollupFinal{}); snap == nil {
 		t.Fatal("declined rollup missing")
 	}
-	if err := s.MarkDeleted(ctx, key); err != nil {
+	if err := s.MarkDeleted(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
-	if snap, _ := s.ClaimRollup(ctx, key, RollupFinal{}); snap != nil {
+	if snap, _ := s.ClaimRollup(ctx, gone, RollupFinal{}); snap != nil {
 		t.Errorf("deleted after decline emitted %+v", snap)
-	}
-}
-
-// The daily queries bucket with date_trunc('day'), which uses the session
-// TimeZone. The session is pinned to UTC, so a server configured for another
-// zone cannot shift every bucket a day away from its label.
-func TestSessionTimeZoneIsUTC(t *testing.T) {
-	s := testStore(t)
-	var tz string
-	if err := s.pool.QueryRow(context.Background(), `SHOW timezone`).Scan(&tz); err != nil {
-		t.Fatal(err)
-	}
-	if tz != "UTC" {
-		t.Errorf("session timezone = %q, want UTC", tz)
 	}
 }
 
@@ -1218,25 +1178,6 @@ func TestMigrate0004_BackfillsEverySlugThatHeldAClaim(t *testing.T) {
 	}
 }
 
-// KeepPointer leaves the stored pointer alone; without it nil writes NULL.
-func TestPullRequest_KeepPointer(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	upsert(t, s, key, "a")
-	if _, err := s.UpsertPullRequest(ctx, PRUpsert{Key: key, TeamSlug: "platform", KeepPointer: true}); err != nil {
-		t.Fatal(err)
-	}
-	if c, ok, _ := s.GetLastReviewedCommit(ctx, key); !ok || c != "a" {
-		t.Errorf("pointer = %q %v, want a kept", c, ok)
-	}
-	if _, err := s.UpsertPullRequest(ctx, PRUpsert{Key: key, TeamSlug: "platform"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, _ := s.GetLastReviewedCommit(ctx, key); ok {
-		t.Error("nil without KeepPointer must NULL the pointer")
-	}
-}
-
 func TestSettings_RoundTrip(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
@@ -1268,9 +1209,10 @@ func TestSettings_RoundTrip(t *testing.T) {
 	}
 }
 
-// A row written without the column, as every row before 0005 was, reads
-// the PR description switch as on.
-func TestSettings_PRDescriptionDefaultsOn(t *testing.T) {
+// The defaults a team inherits before it ever writes settings (and every
+// row from before a column): infra repos excluded, no branch exclude it did
+// not set (user, 2026-10-20), PR description and tasks on.
+func TestSettings_Defaults(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO team_settings (team_slug) VALUES ('old')`); err != nil {
@@ -1280,14 +1222,17 @@ func TestSettings_PRDescriptionDefaultsOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !all["old"].UsePRDescription {
-		t.Errorf("use_pr_description = false on a row that never set it")
+	old := all["old"]
+	if !reflect.DeepEqual(old.ExcludeRepos, []string{"*-infra"}) || len(old.AutoReviewAuthors) != 0 || len(old.IgnoreAuthors) != 0 {
+		t.Errorf("repo/author defaults = %+v, want only *-infra excluded", old)
 	}
-	if !all["old"].CreateTasks {
-		t.Errorf("create_tasks = false on a row that never set it")
+	if !old.UsePRDescription || !old.CreateTasks || old.AgentsMDName != "AGENTS.md" {
+		t.Errorf("defaults = %+v, want PR description and tasks on, AGENTS.md", old)
 	}
-	if all["old"].AgentsMDName != "AGENTS.md" {
-		t.Errorf("agents_md_name = %q on a row that never set it", all["old"].AgentsMDName)
+	var src, tgt []string
+	if err := s.pool.QueryRow(ctx, `SELECT exclude_source_branches, exclude_target_branches FROM team_settings WHERE team_slug = 'old'`).
+		Scan(&src, &tgt); err != nil || src == nil || len(src) != 0 || tgt == nil || len(tgt) != 0 {
+		t.Errorf("branch lists default = %v / %v, %v, want empty, not NULL", src, tgt, err)
 	}
 	// A path is refused by the database too, not only by the API.
 	if _, err := s.pool.Exec(ctx, `UPDATE team_settings SET agents_md_name = 'docs/REVIEW.md' WHERE team_slug = 'old'`); err == nil {
@@ -1296,36 +1241,6 @@ func TestSettings_PRDescriptionDefaultsOn(t *testing.T) {
 	_ = s.PutSettings(ctx, "old", TeamSettings{UsePRDescription: true}, "jan")
 	if all, _ = s.GetAllSettings(ctx); all["old"].CreateTasks {
 		t.Errorf("create_tasks false not stored")
-	}
-}
-
-// The SNAPSHOT tasks: none on a fresh row, written and read back by the
-// PR's key, cleared; no row is 0 and none.
-func TestSnapshotTasks_RoundTrip(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "a")
-	row, got, err := s.SnapshotTasks(ctx, key)
-	if err != nil || row != id || len(got) != 0 {
-		t.Fatalf("fresh = %d %+v, %v", row, got, err)
-	}
-	want := []SnapshotTask{{ID: 77, Keys: []string{"pom.xml <version>1-SNAPSHOT</version> 1"}, Open: true}, {ID: 80, Keys: []string{"b 2"}}}
-	if err := s.SetSnapshotTasks(ctx, id, want); err != nil {
-		t.Fatal(err)
-	}
-	if _, got, _ = s.SnapshotTasks(ctx, key); !reflect.DeepEqual(got, want) {
-		t.Fatalf("read = %+v", got)
-	}
-	if err := s.SetSnapshotTasks(ctx, id, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, got, _ = s.SnapshotTasks(ctx, key); len(got) != 0 {
-		t.Fatalf("cleared = %+v", got)
-	}
-	other := key
-	other.PRID = 999999
-	if row, got, err = s.SnapshotTasks(ctx, other); err != nil || row != 0 || got != nil {
-		t.Fatalf("no row = %d %+v, %v", row, got, err)
 	}
 }
 

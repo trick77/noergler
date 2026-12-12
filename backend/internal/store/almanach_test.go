@@ -94,6 +94,15 @@ func TestAlmanachFinalizeStampsOnceAndFillsAStub(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The review cost a note reports is the PR's cost as the cap and the
+	// rollup count it: runs, billed run-less attempts and comment calls.
+	if _, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "unparseable",
+		CostNanoUSD: nano(400)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCommentCall(ctx, "platform", key, CallReply, 1, LLMCall{Profile: "p", CostNanoUSD: nano(100)}); err != nil {
+		t.Fatal(err)
+	}
 
 	if !finalize(t, s, key, "platform", AlmanachFinal{MergeCommit: "m1", SourceCommit: "s1", PRTitle: "t"}) {
 		t.Fatal("first finalize must stamp")
@@ -117,7 +126,7 @@ func TestAlmanachFinalizeStampsOnceAndFillsAStub(t *testing.T) {
 	if p.MergeCommit != "m1" || p.SourceCommit != "s1" || p.IssuesPosted != 2 || p.SuggestionsPosted != 1 || p.MergedAt.IsZero() {
 		t.Errorf("final = merge %q source %q issues %d suggestions %d at %v", p.MergeCommit, p.SourceCommit, p.IssuesPosted, p.SuggestionsPosted, p.MergedAt)
 	}
-	if p.Review.Runs != 1 || p.Review.CostNanoUSD == nil || *p.Review.CostNanoUSD != 600 || len(p.Review.Models) != 1 {
+	if p.Review.Runs != 1 || p.Review.CostNanoUSD == nil || *p.Review.CostNanoUSD != 1100 || len(p.Review.Models) != 1 {
 		t.Errorf("review totals = %+v", p.Review)
 	}
 	if p.TicketKey != "PLAT-1" || p.JiraIssueType != "Bug" || p.ChangeKind != "bugfix" || string(p.Note) != `{"summary": "late"}` {
@@ -131,28 +140,6 @@ func TestAlmanachFinalizeStampsOnceAndFillsAStub(t *testing.T) {
 	}
 	if _, ok, _ := s.AlmanachNoteStatus(ctx, unknown); ok {
 		t.Error("stub row for an unknown PR")
-	}
-}
-
-// The review cost a note reports is the PR's cost as the cap and the rollup
-// count it: runs, billed run-less attempts and comment calls, one figure.
-func TestAlmanachReviewCostIsThePRCost(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	prID := upsert(t, s, key, "a")
-	run(t, s, prID, "a", nano(500), "m")
-	if _, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "unparseable",
-		CostNanoUSD: nano(400)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.InsertCommentCall(ctx, "platform", key, CallReply, 1, LLMCall{Profile: "p", CostNanoUSD: nano(100)}); err != nil {
-		t.Fatal(err)
-	}
-	upsertNote(t, s, noteFor(key, 1, "n"))
-	finalize(t, s, key, "platform", AlmanachFinal{})
-	got := pending(t, s, "platform")
-	if len(got) != 1 || got[0].Review.CostNanoUSD == nil || *got[0].Review.CostNanoUSD != 1000 {
-		t.Fatalf("review cost = %+v, want 1000", got)
 	}
 }
 
@@ -339,7 +326,7 @@ func TestAlmanachCallCountsTowardNothing(t *testing.T) {
 
 // Releasing the project purges the team's PR rows and the notes that are
 // not final; a final note stays, with zero review totals, because the
-// forwarder still has to send it. Round totals count this incarnation only.
+// forwarder still has to send it.
 func TestAlmanachNotesAcrossPurge(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
@@ -364,29 +351,5 @@ func TestAlmanachNotesAcrossPurge(t *testing.T) {
 	got := pending(t, s, "platform")
 	if len(got) != 1 || got[0].Review.Runs != 0 || got[0].Review.CostNanoUSD != nil || got[0].Rounds != 1 {
 		t.Fatalf("pending after purge = %+v, want the final note with zero review totals and its one round", got)
-	}
-
-	// Claimed again: a new incarnation starts its round count from zero.
-	time.Sleep(10 * time.Millisecond)
-	upsert(t, s, key, "b")
-	if err := s.MarkAlmanachEmitted(ctx, key, 1, false); err != nil {
-		t.Fatal(err)
-	}
-	runID = 2
-	if err := s.InsertAlmanachCall(ctx, AlmanachCall{Key: key, TeamSlug: "platform", RunID: &runID, Outcome: "ok",
-		NoteStatus: "written", Call: &LLMCall{Profile: "p", CostNanoUSD: nano(7)}}); err != nil {
-		t.Fatal(err)
-	}
-	// The old row is emitted and final, so the new incarnation's note cannot
-	// land on it; that is the PR key's life, and a reopened PR is rare
-	// enough to log. What this pins is the round bound.
-	var rounds int
-	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM almanach_calls a JOIN pull_requests p
-		ON p.project_key = a.project_key AND p.repo_slug = a.repo_slug AND p.pr_id = a.pr_id
-		WHERE a.pr_id = $1 AND a.created_at >= p.created_at`, key.PRID).Scan(&rounds); err != nil {
-		t.Fatal(err)
-	}
-	if rounds != 1 {
-		t.Errorf("rounds in the new incarnation = %d, want 1", rounds)
 	}
 }

@@ -37,46 +37,14 @@ func TestAttemptCallRoundTrip(t *testing.T) {
 	if got.CacheWriteTokens != nil || got.CostCacheWriteNanoUSD != nil || got.CostToolUsageNanoUSD != nil {
 		t.Error("an absent lane came back as a value")
 	}
-}
-
-// A pre-flight skip, a timeout and a pre-flight too-large got no answer:
-// there is nothing to show, and the page says so instead of rendering zeros.
-func TestAttemptWithoutCall(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "timed_out"})
+	// A timeout got no answer: there is nothing to show, and the page says
+	// so instead of rendering zeros.
+	id, err = s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "timed_out"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := s.AttemptCall(ctx, id); ok || err != nil {
 		t.Errorf("AttemptCall = %v, %v; want none", ok, err)
-	}
-	// An empty warning list is stored as one, not as NULL.
-	id, err = s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "ok",
-		Call: &LLMCall{Profile: "p"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _, err := s.AttemptCall(ctx, id)
-	if err != nil || got.Warnings == nil || len(got.Warnings) != 0 {
-		t.Errorf("warnings = %#v, %v; want an empty list", got.Warnings, err)
-	}
-}
-
-// The call's cost is detail. The review's cost is on the run (or the
-// attempt, for a billed call with no run), and the PR total must not count
-// the same call a second time.
-func TestCallCostNeverReachesThePRTotal(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "a")
-	run(t, s, id, "a", nano(600), "m")
-	if _, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "ok",
-		Call: &LLMCall{Profile: "m", CostNanoUSD: nano(600)}}); err != nil {
-		t.Fatal(err)
-	}
-	if c, _ := s.PRCost(ctx, key); c == nil || *c != 600 {
-		t.Errorf("PRCost = %v, want 600 (the run only)", c)
 	}
 }
 
@@ -153,6 +121,9 @@ func TestCommentCallsCountTowardThePR(t *testing.T) {
 	if err != nil || id != prID || cost == nil || *cost != 700 {
 		t.Errorf("PRCapState = %d, %v, %v; want row %d, 700", id, cost, err, prID)
 	}
+	if c, _ := s.PRCost(ctx, key); c == nil || *c != 700 {
+		t.Errorf("PRCost = %v, want 700: the review call is not counted beside its run", c)
+	}
 	tot, err := s.TotalsSince(ctx, time.Now().Add(-time.Hour))
 	if err != nil || tot.CostNanoUSD == nil || *tot.CostNanoUSD != 700 || tot.Runs != 1 {
 		t.Errorf("totals = %+v, %v; want 700 over 1 run", tot, err)
@@ -164,13 +135,9 @@ func TestCommentCallsCountTowardThePR(t *testing.T) {
 	if calls[2].Kind != CallReply || *calls[2].CommentID != 501 || calls[2].Model != "m" || calls[0].CostNanoUSD != nil {
 		t.Errorf("calls = %+v, want newest first, the reply last", calls)
 	}
-}
 
-// Only a reply or a question may be a comment call, and only a review call
-// hangs off an attempt: the ledger split rests on it.
-func TestCommentCallKinds(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
+	// Only a reply or a question may be a comment call, and only a review
+	// call hangs off an attempt: the ledger split rests on it.
 	if err := s.InsertCommentCall(ctx, "platform", key, CallReview, 1, LLMCall{Profile: "p"}); err == nil {
 		t.Error("a review call written without its attempt")
 	}

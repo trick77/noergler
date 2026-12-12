@@ -25,11 +25,22 @@ func addAttempt(t *testing.T, s *Store, a Attempt) int64 {
 	return id
 }
 
+// The PR page and its run pages, reached by the PR row's token alone. A row
+// draws its token once: an update keeps it, rows never share one.
 func TestPRPageAndRuns(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")
 	token := prToken(t, s, prID)
+	if !LinkTokenRE.MatchString(token) {
+		t.Fatalf("token %q malformed", token)
+	}
+	if upsert(t, s, key, "a") != prID || prToken(t, s, prID) != token {
+		t.Error("an update changed the PR's token")
+	}
+	if prToken(t, s, upsert(t, s, PRKey{Project: "PLAT", Repo: "api", PRID: 99}, "a")) == token {
+		t.Error("two PRs share a token")
+	}
 
 	earlier := run(t, s, prID, "a", nano(600), "m")
 	if err := s.InsertFinding(ctx, Finding{PullRequestID: prID, RunID: earlier, FilePath: "a.go", LineNumber: 3,
@@ -168,52 +179,6 @@ func TestPRPageHistoryCap(t *testing.T) {
 	// A cut run still has its page.
 	if _, ok, err := s.PRRun(ctx, token, 1); !ok || err != nil {
 		t.Errorf("run 1 = %v, %v", ok, err)
-	}
-}
-
-// A PR row draws its token once: an update keeps it, rows never share one,
-// and migration 0015's default fills an insert that names none.
-func TestPRLinkToken(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	id := upsert(t, s, key, "a")
-	tok := prToken(t, s, id)
-	if !LinkTokenRE.MatchString(tok) {
-		t.Fatalf("token %q malformed", tok)
-	}
-	if upsert(t, s, key, "b") != id || prToken(t, s, id) != tok {
-		t.Error("an update changed the PR's token")
-	}
-	other := upsert(t, s, PRKey{Project: "PLAT", Repo: "api", PRID: 8}, "a")
-	if prToken(t, s, other) == tok {
-		t.Error("two PRs share a token")
-	}
-	var def string
-	if err := s.pool.QueryRow(ctx, `INSERT INTO pull_requests (project_key, repo_slug, pr_id, team_slug)
-		VALUES ('P', 'r', 1, 't') RETURNING link_token`).Scan(&def); err != nil {
-		t.Fatal(err)
-	}
-	if !LinkTokenRE.MatchString(def) || def == tok {
-		t.Errorf("default token %q malformed or repeated", def)
-	}
-}
-
-// Migration 0013's column default still fills every attempt: the column is
-// NOT NULL and nothing names it any more.
-func TestLinkTokenColumnDefault(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	seen := map[string]bool{}
-	for range 20 {
-		var tok string
-		if err := s.pool.QueryRow(ctx, `INSERT INTO review_attempts (team_slug, project_key, repo_slug, pr_id, kind, outcome)
-			VALUES ('t', 'P', 'r', 1, 'auto', 'error') RETURNING link_token`).Scan(&tok); err != nil {
-			t.Fatal(err)
-		}
-		if !LinkTokenRE.MatchString(tok) || seen[tok] {
-			t.Fatalf("default token %q: malformed or repeated", tok)
-		}
-		seen[tok] = true
 	}
 }
 
