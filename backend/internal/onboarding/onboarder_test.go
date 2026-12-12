@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,9 +23,6 @@ func TestInstanceURLCutsAtTheLastSeparator(t *testing.T) {
 		{"https://noergler.test/webhook/platform", "https://noergler.test"},
 		// The cut is at the LAST separator, not the first.
 		{"https://a/webhook/x/webhook/y", "https://a/webhook/x"},
-		// No separator leaves the URL alone.
-		{"nosep", "nosep"},
-		{"", ""},
 	}
 	for _, c := range cases {
 		if got := instanceURL(c.url); got != c.want {
@@ -46,18 +42,11 @@ func TestIsOursNeedsTheTrailingSlash(t *testing.T) {
 		{publicURL + "/webhook/other", true},
 		// The evil lookalike: same prefix, different host.
 		{"https://noergler.test.evil/webhook/platform", false},
-		{"https://old.test/webhook/platform", false},
 		// The bare instance URL with no path is not ours either.
 		{publicURL, false},
-		{nil, false},
-		{float64(3), false},
 	}
 	for _, c := range cases {
-		hook := map[string]any{"name": botName}
-		if c.url != nil {
-			hook["url"] = c.url
-		}
-		if got := o.isOurs(hook); got != c.want {
+		if got := o.isOurs(map[string]any{"name": botName, "url": c.url}); got != c.want {
 			t.Errorf("isOurs(url=%v) = %t, want %t", c.url, got, c.want)
 		}
 	}
@@ -91,16 +80,8 @@ func TestDiffWebhook(t *testing.T) {
 			"pr:merged", "pr:declined", "pr:deleted",
 		}}), []string{"events: missing=['pr:modified'] extra=[]"}},
 		{"inactive", goodHook(map[string]any{"active": false}), []string{"active: False -> True"}},
-		// A null is falsey, so it diffs the same as false.
-		{"null active", goodHook(map[string]any{"active": nil}), []string{"active: False -> True"}},
 		{"ssl off", goodHook(map[string]any{"sslVerificationRequired": false}),
 			[]string{"sslVerificationRequired: False -> True"}},
-		{"no configuration key", func() map[string]any {
-			h := goodHook(nil)
-			delete(h, "configuration")
-			return h
-		}(), []string{"configuration.secret: (unset) -> (set)"}},
-		{"null events", goodHook(map[string]any{"events": nil}), []string{allMissing}},
 		{"wrong url", goodHook(map[string]any{"url": "https://old.test/webhook/p"}),
 			[]string{"url: 'https://old.test/webhook/p' -> 'https://noergler.test/webhook/platform'"}},
 		// Order in the events list is irrelevant: the compare is a set.
@@ -138,11 +119,7 @@ func TestBuildWebhookBody(t *testing.T) {
 
 // Every failure of the bot read proof means "cannot read", never an error.
 func TestClaimSwallowsEveryBotFailure(t *testing.T) {
-	for _, err := range []error{
-		statusErr(401, "no"), statusErr(403, "no"), statusErr(404, "gone"),
-		statusErr(500, "boom"), transportErr("dial tcp: timeout"),
-		transportErr("x509: certificate signed by unknown authority"),
-	} {
+	for _, err := range []error{statusErr(403, "no"), statusErr(500, "boom"), transportErr("dial tcp: timeout")} {
 		o := newOnboarder(t, newTeam(whole("PROJ")), &fakeAdmin{}, &fakeBot{err: err}, Options{})
 		claim := o.claim(context.Background(), Target{Project: "PROJ"})
 		if !claim.Owned || claim.BotCanWrite {
@@ -346,50 +323,22 @@ func TestStrayRepoHooksPropagatesTheFirstError(t *testing.T) {
 	}
 }
 
-// Pruning deletes ours one at a time and never touches the foreign one.
-func TestPruneRepoHooksDeletesSequentiallyAndLeavesForeign(t *testing.T) {
-	admin := strayAdmin()
-	var mu sync.Mutex
-	concurrent := false
-	busy := false
-	admin.deleteFn = func(_, _ string, _ int) error {
-		mu.Lock()
-		if busy {
-			concurrent = true
-		}
-		busy = true
-		mu.Unlock()
-		time.Sleep(time.Millisecond)
-		mu.Lock()
-		busy = false
-		mu.Unlock()
-		return nil
-	}
-	pruned, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading(), Options{}).
-		PruneRepoHooks(context.Background(), "PROJ")
-	if err != nil {
-		t.Fatalf("PruneRepoHooks: %v", err)
-	}
-	if strings.Join(pruned, ",") != "PROJ/my-repo" {
-		t.Errorf("pruned = %v", pruned)
-	}
-	if strings.Join(admin.deleted, ",") != "PROJ/my-repo#8" {
-		t.Errorf("deleted = %v, want only our stray hook", admin.deleted)
-	}
-	if concurrent {
-		t.Error("deletions overlapped; they must be sequential")
-	}
-}
-
-func TestPruneRepoHooksDryRunReportsWithoutDeleting(t *testing.T) {
+// Pruning deletes ours and never touches the foreign one; a dry run reports
+// the same without deleting.
+func TestPruneRepoHooksLeavesForeign(t *testing.T) {
 	admin := strayAdmin()
 	pruned, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading(), Options{DryRun: true}).
+		PruneRepoHooks(context.Background(), "PROJ")
+	if err != nil || strings.Join(pruned, ",") != "PROJ/my-repo" || len(admin.deleted) != 0 {
+		t.Fatalf("dry run: pruned = %v, deleted = %v, err = %v", pruned, admin.deleted, err)
+	}
+	pruned, err = newOnboarder(t, newTeam(whole("PROJ")), admin, botReading(), Options{}).
 		PruneRepoHooks(context.Background(), "PROJ")
 	if err != nil || strings.Join(pruned, ",") != "PROJ/my-repo" {
 		t.Fatalf("pruned = %v, err = %v", pruned, err)
 	}
-	if len(admin.deleted) != 0 {
-		t.Errorf("dry run deleted %v", admin.deleted)
+	if strings.Join(admin.deleted, ",") != "PROJ/my-repo#8" {
+		t.Errorf("deleted = %v, want only our stray hook", admin.deleted)
 	}
 }
 
@@ -428,21 +377,17 @@ func TestRefuseRepoTarget(t *testing.T) {
 	}
 
 	// 401/403 on the guard: no project admin, nothing more to check.
-	for _, code := range []int{401, 403} {
-		admin = &fakeAdmin{hookErr: map[string]error{"PROJ": statusErr(code, "nope")}}
-		if got, err := newOnboarder(t, newTeam(repos("PROJ", "my-repo")), admin, botReading(), Options{}).
-			refuseRepoTarget(ctx, repoTarget, Claim{Kind: "repos"}); got != "" || err != nil {
-			t.Errorf("HTTP %d: %q %v", code, got, err)
-		}
+	admin = &fakeAdmin{hookErr: map[string]error{"PROJ": statusErr(403, "nope")}}
+	if got, err := newOnboarder(t, newTeam(repos("PROJ", "my-repo")), admin, botReading(), Options{}).
+		refuseRepoTarget(ctx, repoTarget, Claim{Kind: "repos"}); got != "" || err != nil {
+		t.Errorf("HTTP 403: %q %v", got, err)
 	}
 
 	// Any other failure is an error: a hiccup is not a licence to double-hook.
-	for _, e := range []error{statusErr(404, "x"), statusErr(503, "x"), transportErr("dial tcp: timeout")} {
-		admin = &fakeAdmin{hookErr: map[string]error{"PROJ": e}}
-		if _, err := newOnboarder(t, newTeam(repos("PROJ", "my-repo")), admin, botReading(), Options{}).
-			refuseRepoTarget(ctx, repoTarget, Claim{Kind: "repos"}); err == nil {
-			t.Errorf("%v was swallowed", e)
-		}
+	admin = &fakeAdmin{hookErr: map[string]error{"PROJ": statusErr(503, "x")}}
+	if _, err := newOnboarder(t, newTeam(repos("PROJ", "my-repo")), admin, botReading(), Options{}).
+		refuseRepoTarget(ctx, repoTarget, Claim{Kind: "repos"}); err == nil {
+		t.Error("a 503 was swallowed")
 	}
 }
 

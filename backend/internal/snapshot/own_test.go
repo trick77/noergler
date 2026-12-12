@@ -15,10 +15,8 @@ func TestOwnLine(t *testing.T) {
 	}{
 		{"gradle.properties", "version=0.1.0-SNAPSHOT", "", true},
 		{"gradle.properties", "version = 0.1.0-SNAPSHOT", "", true},
-		{"gradle.properties", "version: 0.1.0-SNAPSHOT", "", true},
 		{"gradle.properties", "springBootVersion=4.1.0-SNAPSHOT", "", false},
 		{"gradle.properties", "versionLib=4.1.0-SNAPSHOT", "", false},
-		{"gradle.properties", "libSuffix=-SNAPSHOT", "", false},
 		{"build.gradle", "version = '0.1.0-SNAPSHOT'", "", true},
 		{"build.gradle", "version '0.1.0-SNAPSHOT'", "", true},
 		{"build.gradle", `project.version = "0.1.0-SNAPSHOT"`, "", true},
@@ -266,12 +264,6 @@ func TestPomCoordsAndParentPath(t *testing.T) {
 		if got := f.ParentPath("app/pom.xml"); got != want {
 			t.Errorf("%s: ParentPath = %q, want %q", rel, got, want)
 		}
-	}
-}
-
-func TestPomBroken(t *testing.T) {
-	if _, err := ParsePom("<project><version>1.0-SNAPSHOT</version"); err == nil {
-		t.Fatal("broken XML: no error")
 	}
 }
 

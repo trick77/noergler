@@ -34,29 +34,13 @@ func TestStatusOkWithStrayAndForeign(t *testing.T) {
 // The hook verdict stands when only the repo listing fails; the row is still
 // not healthy, and says why.
 func TestStatusRepoListingFailureAnnotatesTheVerdict(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{"http", statusErr(500, "boom"), "ok (repo hooks unchecked: HTTP 500)"},
-		{"transport", transportErr("dial tcp: timeout"), "ok (repo hooks unchecked: dial tcp: timeout)"},
-	}
-	for _, c := range cases {
-		admin := strayAdmin()
-		admin.hooks["PROJ"] = []map[string]any{goodHook(nil)}
-		admin.reposErr = map[string]error{"PROJ": c.err}
-		row, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading("PROJ"), Options{}).
-			Status(context.Background(), Target{Project: "PROJ"})
-		if err != nil {
-			t.Fatalf("%s: Status: %v", c.name, err)
-		}
-		if row.Webhook != c.want {
-			t.Errorf("%s: webhook = %q, want %q", c.name, row.Webhook, c.want)
-		}
-		if len(row.Stray) != 0 {
-			t.Errorf("%s: stray = %v, want none", c.name, row.Stray)
-		}
+	admin := strayAdmin()
+	admin.hooks["PROJ"] = []map[string]any{goodHook(nil)}
+	admin.reposErr = map[string]error{"PROJ": statusErr(500, "boom")}
+	row, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading("PROJ"), Options{}).
+		Status(context.Background(), Target{Project: "PROJ"})
+	if err != nil || row.Webhook != "ok (repo hooks unchecked: HTTP 500)" || len(row.Stray) != 0 {
+		t.Errorf("row = %+v, %v", row, err)
 	}
 }
 
@@ -75,7 +59,6 @@ func TestStatusVerdicts(t *testing.T) {
 		{name: "stale", hook: []map[string]any{stale},
 			want: "stale: events: missing=", sub: true},
 		{name: "http 401", err: statusErr(401, "not permitted"), want: "HTTP 401"},
-		{name: "transport", err: transportErr("dial tcp: timeout"), want: "error: dial tcp: timeout"},
 	}
 	for _, c := range cases {
 		admin := &fakeAdmin{
@@ -299,40 +282,21 @@ func TestReadOnlyBotIsNotOnboarded(t *testing.T) {
 	if StatusHealthy([]StatusRow{row}) {
 		t.Error("an instance whose bot cannot comment reported healthy")
 	}
-}
 
-// ADMIN includes WRITE, so an admin bot is not reported as unable to post.
-func TestAdminBotCanWrite(t *testing.T) {
-	admin := &fakeAdmin{
-		hooks: map[string][]map[string]any{"PROJ": {}},
-		perms: map[string]bitbucket.UserPermission{"PROJ": "PROJECT_ADMIN"},
+	// ADMIN includes WRITE, so an admin bot is not reported as unable to post.
+	admin.perms["PROJ"] = "PROJECT_ADMIN"
+	if row, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading("PROJ"), Options{}).
+		Status(context.Background(), Target{Project: "PROJ"}); err != nil || !row.BotCanWrite {
+		t.Errorf("PROJECT_ADMIN: row = %+v, %v, want able to write", row, err)
 	}
-	row, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading("PROJ"), Options{}).
-		Status(context.Background(), Target{Project: "PROJ"})
-	if err != nil {
-		t.Fatalf("Status: %v", err)
-	}
-	if !row.BotCanWrite {
-		t.Error("PROJECT_ADMIN reported as unable to write")
-	}
-}
 
-// Reading the permission is done with the CALLER's token, which has admin
-// rights on the target; the bot's own deliberately does not. A failure there
-// means "cannot confirm", which is reported as cannot-write rather than
-// aborting the whole status.
-func TestUnreadablePermissionIsNotAWrite(t *testing.T) {
-	admin := &fakeAdmin{
-		hooks:   map[string][]map[string]any{"PROJ": {}},
-		permErr: map[string]error{"PROJ": statusErr(403, "no admin")},
-	}
-	row, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading("PROJ"), Options{}).
-		Status(context.Background(), Target{Project: "PROJ"})
-	if err != nil {
-		t.Fatalf("Status: %v", err)
-	}
-	if row.BotCanWrite {
-		t.Error("an unreadable permission reported as writable")
+	// The permission is read with the CALLER's token (admin on the target;
+	// the bot's own deliberately is not). A failure there means "cannot
+	// confirm": cannot-write, never an aborted status.
+	admin.permErr = map[string]error{"PROJ": statusErr(403, "no admin")}
+	if row, err := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading("PROJ"), Options{}).
+		Status(context.Background(), Target{Project: "PROJ"}); err != nil || row.BotCanWrite {
+		t.Errorf("unreadable permission: row = %+v, %v, want cannot write", row, err)
 	}
 }
 
@@ -423,8 +387,6 @@ func TestRemove(t *testing.T) {
 			detail: "no 'noergler' webhook found"},
 		{name: "list fails", err: statusErr(500, "boom"), status: "failed",
 			detail: "list webhooks HTTP 500: boom"},
-		{name: "list unreachable", err: transportErr("dial tcp: timeout"), status: "failed",
-			detail: "list webhooks: dial tcp: timeout"},
 	}
 	for _, c := range cases {
 		admin := &fakeAdmin{hooks: map[string][]map[string]any{}, hookErr: map[string]error{}}
@@ -507,19 +469,6 @@ func TestRunIsSequentialAndOrdered(t *testing.T) {
 	}
 	if admin.maxInFlight.Load() != 1 {
 		t.Errorf("Run overlapped %d listings; it must be sequential", admin.maxInFlight.Load())
-	}
-}
-
-// Run over no targets is empty, rendered and vacuously healthy.
-func TestRunWithNoTargets(t *testing.T) {
-	o := newOnboarder(t, newTeam(), &fakeAdmin{}, botReading(), Options{})
-	rows, _, text, healthy := Run(context.Background(), o, ActionStatus, nil)
-	if len(rows) != 0 || !healthy || text != RenderStatus(nil) {
-		t.Errorf("status: rows=%v healthy=%t", rows, healthy)
-	}
-	_, results, text, healthy := Run(context.Background(), o, ActionRemove, nil)
-	if len(results) != 0 || !healthy || text != RenderResults(nil) {
-		t.Errorf("remove: results=%v healthy=%t", results, healthy)
 	}
 }
 

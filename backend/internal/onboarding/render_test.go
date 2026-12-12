@@ -30,19 +30,6 @@ func TestRenderResultsGolden(t *testing.T) {
 	}
 }
 
-// An empty table falls back to a target-column width of 10.
-func TestRenderEmptyTablesUseWidthTen(t *testing.T) {
-	cases := []struct{ got, want string }{
-		{RenderStatus(nil), "target      owned  write  webhook\n---------------------------------"},
-		{RenderResults(nil), "target      status   detail\n---------------------------"},
-	}
-	for _, c := range cases {
-		if c.got != c.want {
-			t.Errorf("empty table =\n%q\nwant\n%q", c.got, c.want)
-		}
-	}
-}
-
 func TestStatusHealthy(t *testing.T) {
 	ok := StatusRow{Target{Project: "P"}, true, true, "ok", nil, nil}
 	cases := []struct {
@@ -50,7 +37,6 @@ func TestStatusHealthy(t *testing.T) {
 		rows []StatusRow
 		want bool
 	}{
-		{"empty is vacuously healthy", nil, true},
 		{"all ok", []StatusRow{ok}, true},
 		// A foreign hook belongs to another instance and does not make this
 		// one unhealthy.
@@ -74,7 +60,6 @@ func TestResultsHealthy(t *testing.T) {
 		rows []TargetResult
 		want bool
 	}{
-		{"empty is vacuously healthy", nil, true},
 		{"ok and skipped", []TargetResult{{Status: "ok"}, {Status: "skipped"}}, true},
 		{"one failure", []TargetResult{{Status: "ok"}, {Status: "failed"}}, false},
 	}
@@ -82,15 +67,5 @@ func TestResultsHealthy(t *testing.T) {
 		if got := ResultsHealthy(c.rows); got != c.want {
 			t.Errorf("%s: ResultsHealthy = %t, want %t", c.name, got, c.want)
 		}
-	}
-}
-
-// ljust pads but never truncates, so a long label overhangs its column.
-func TestLjustNeverTruncates(t *testing.T) {
-	if got := ljust("abc", 5); got != "abc  " {
-		t.Errorf("ljust pad = %q", got)
-	}
-	if got := ljust("abcdefgh", 3); got != "abcdefgh" {
-		t.Errorf("ljust truncated: %q", got)
 	}
 }

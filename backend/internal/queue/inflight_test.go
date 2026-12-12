@@ -106,21 +106,9 @@ func TestJobRunsWhileAnotherPRIsHeld(t *testing.T) {
 	waittest.Done(t, "the unheld PR's job", done)
 }
 
-// Depth counts held items: they are genuinely waiting. The in-flight item
-// the worker already holds is still excluded, which queue_test.go pins.
-func TestDepthCountsHeldItems(t *testing.T) {
-	q := New(syncReview(func(context.Context, string, *webhook.Payload) {}), 1, 1, quietLogger())
-	hold(q, key(1))
-	q.Submit(key(1), payload("one"), "t")
-
-	if d := q.Depth(); d != 1 {
-		t.Fatalf("held item must be counted, depth=%d", d)
-	}
-}
-
 // Supersede still reaches a held item: its pending payload is replaced and
 // no second slot is enqueued, so a burst during an outstanding inference
-// still collapses.
+// still collapses. Depth counts the held item: it is genuinely waiting.
 func TestSupersedeReplacesHeldPayload(t *testing.T) {
 	var mu sync.Mutex
 	var titles []string

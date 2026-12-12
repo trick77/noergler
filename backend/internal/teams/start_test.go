@@ -77,30 +77,22 @@ func TestBoot_OneTeamsFaultDisablesThatTeamOnly(t *testing.T) {
 }
 
 // A team whose config failed to resolve is disabled before startup is tried,
-// and carries the config layer's reason.
+// and carries the config layer's reason. It has no Runtime, so its display
+// name must come from the config; the dashboard otherwise shows its slug
+// beside other teams' names. An unknown team is no team, not a disabled one.
 func TestBoot_CarriesConfigDisabledTeams(t *testing.T) {
-	log, _ := bufLogger()
-	g, err := Boot(context.Background(), appWith(
-		map[string]*config.Team{}, nil,
-		map[string]string{"payments": "unknown key: base_url"},
-	), Deps{Claims: emptyStore(), Log: log})
-	if err != nil {
-		t.Fatalf("Boot: %v", err)
-	}
-	if _, reason, ok := g.Lookup("payments"); ok || reason != "unknown key: base_url" {
-		t.Errorf("Lookup = (%q, %v), want the config reason", reason, ok)
-	}
-}
-
-// A disabled team has no Runtime, so its display name must come from the
-// config; the dashboard otherwise shows its slug beside other teams' names.
-func TestBoot_DisabledTeamKeepsItsName(t *testing.T) {
 	log, _ := bufLogger()
 	app := appWith(map[string]*config.Team{}, nil, map[string]string{"payments": "unknown key: base_url"})
 	app.Names = map[string]string{"payments": "Payments"}
 	g, err := Boot(context.Background(), app, Deps{Claims: emptyStore(), Log: log})
 	if err != nil {
 		t.Fatalf("Boot: %v", err)
+	}
+	if rt, reason, ok := g.Lookup("payments"); ok || rt != nil || reason != "unknown key: base_url" {
+		t.Errorf("Lookup = (%q, %v), want the config reason", reason, ok)
+	}
+	if _, reason, ok := g.Lookup("nope"); ok || reason != "" {
+		t.Errorf("an unknown team must carry no reason: (%q, %v)", reason, ok)
 	}
 	if got := g.Name("payments"); got != "Payments" {
 		t.Errorf("Name(payments) = %q, want Payments", got)

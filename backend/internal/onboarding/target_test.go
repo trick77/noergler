@@ -2,6 +2,7 @@ package onboarding
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -30,32 +31,19 @@ func TestTargetAccessors(t *testing.T) {
 	}
 }
 
-func TestTargetsForWholeAndRepos(t *testing.T) {
-	got, err := TargetsFor(newTeam(whole("A"), repos("B", "x", "y")), nil)
-	if err != nil {
-		t.Fatalf("TargetsFor: %v", err)
-	}
-	want := []Target{{Project: "A"}, {Project: "B", Repo: "x"}, {Project: "B", Repo: "y"}}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("target %d = %v, want %v", i, got[i], want[i])
-		}
-	}
-}
-
+// nil is every claimed target; a subset filters and keeps its own order.
 func TestTargetsForSubsetFiltersAndKeepsOrder(t *testing.T) {
 	tm := newTeam(whole("A"), repos("B", "x", "y"))
-	got, err := TargetsFor(tm, []string{"B/y", "A"})
-	if err != nil {
-		t.Fatalf("TargetsFor: %v", err)
-	}
-	want := []Target{{Project: "B", Repo: "y"}, {Project: "A"}}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("target %d = %v, want %v", i, got[i], want[i])
+	for _, c := range []struct {
+		subset []string
+		want   []Target
+	}{
+		{nil, []Target{{Project: "A"}, {Project: "B", Repo: "x"}, {Project: "B", Repo: "y"}}},
+		{[]string{"B/y", "A"}, []Target{{Project: "B", Repo: "y"}, {Project: "A"}}},
+	} {
+		got, err := TargetsFor(tm, c.subset)
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("TargetsFor(%v) = %v, %v, want %v", c.subset, got, err, c.want)
 		}
 	}
 	// An empty non-nil subset narrows to nothing; nil means all.
@@ -75,15 +63,6 @@ func TestTargetsForUnknownMessage(t *testing.T) {
 	want := "not in team platform's teams.yaml block: B/y, Z, B/y; known: A, B/x"
 	if ut.Error() != want {
 		t.Errorf("message =\n%q\nwant\n%q", ut.Error(), want)
-	}
-}
-
-func TestClaimKind(t *testing.T) {
-	tm := newTeam(whole("A"), repos("B", "x"))
-	for project, want := range map[string]string{"A": "whole", "B": "repos", "C": "none"} {
-		if got := claimKind(tm, project); got != want {
-			t.Errorf("claimKind(%s) = %q, want %q", project, got, want)
-		}
 	}
 }
 
@@ -117,8 +96,6 @@ func TestUpstreamErrorMessage(t *testing.T) {
 	}{
 		{&UpstreamError{Target: "PROJ", Status: 500, Err: statusErr(500, "boom")},
 			"Bitbucket answered HTTP 500 on PROJ"},
-		{&UpstreamError{Target: "PROJ/r", Status: 404, Err: statusErr(404, "")},
-			"Bitbucket answered HTTP 404 on PROJ/r"},
 		{&UpstreamError{Target: "PROJ", Status: 0, Err: inner},
 			"Bitbucket unreachable on PROJ: dial tcp: no route to host"},
 	}

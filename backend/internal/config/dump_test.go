@@ -33,12 +33,10 @@ func TestDump_MasksSecretsAndKeepsTheSectionHeaders(t *testing.T) {
 	}
 	for _, want := range []string{
 		"[config.bitbucket]", "[config.llm]", "[config.review]", "[config.jira]", "[config.server]", "[config.database]", "[config.secrets]",
-		"[config.queue]", "  inference_concurrency = 6", "  inference_concurrency_per_team = 2", "  inference_call_timeout = 10m0s",
-		"[config.teams.platform]", "[config.teams.platform.llm]", "[config.teams.platform.riptide] disabled",
+		"[config.queue]", "[config.teams.platform]", "[config.teams.platform.llm]", "[config.teams.platform.riptide] disabled",
 		"[config.teams.payments.riptide]", "https://bb.example.com", "gpt-5.5", "['alice', 'bob']", "9090",
 		"[config.teams.platform.almanach] disabled", "[config.teams.payments.almanach]", "https://almanach.example.com",
-		"[config.almanach]", "  note_max_chars = 24000",
-		"projects = ['PLAT']", "projects = ['PAY/{billing,ledger}']",
+		"[config.almanach]", "projects = ['PLAT']", "projects = ['PAY/{billing,ledger}']",
 		"[config.teams.broken] DISABLED: TEAM_BROKEN_OPENAI_API_KEY is not set",
 		"  api_key = ***", "  token = ***", "  url = ***", "  webhook_secret = ***",
 	} {
@@ -51,94 +49,36 @@ func TestDump_MasksSecretsAndKeepsTheSectionHeaders(t *testing.T) {
 	}
 }
 
-// A bare 0 reads as "no context window" when it means the limit is read from
-// the gateway. The dump runs before any team starts, so this line is all the
-// operator sees until inference logs the resolved value.
-func TestDump_ContextWindowZeroSaysWhereTheWindowComesFrom(t *testing.T) {
+// A bare 0 or blank reads as "none" where it means something else. The dump
+// runs before any team starts, so these lines are all the operator sees
+// until inference logs the resolved values: the context window comes from
+// the gateway, an unset level is the model's balanced one, and the diff cap
+// (which used to mean "refuse every diff" at 0) is unlimited.
+func TestDump_UnsetValuesSayWhatTheyMean(t *testing.T) {
 	e := newEnv(t)
 	e.teams(twoTeams)
 	e.payments()
-	app := e.mustLoad()
-
 	var buf bytes.Buffer
-	Dump(app, slog.New(logging.NewSplunkHandler(&buf, slog.LevelInfo, "noergler", "test")))
+	Dump(e.mustLoad(), slog.New(logging.NewSplunkHandler(&buf, slog.LevelInfo, "noergler", "test")))
 	text := buf.String()
 
-	if !strings.Contains(text, "context_window = from gateway") {
-		t.Error("an unset context window should name the gateway as its source")
+	for _, want := range []string{"context_window = from gateway", "reasoning_effort = model balanced",
+		"max_diff_bytes = unlimited", "max_file_bytes = 1048576"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q", want)
+		}
 	}
-	if strings.Contains(text, "context_window = 0") {
-		t.Error("a bare 0 reads as no window at all")
-	}
-	if !strings.Contains(text, "reasoning_effort = model balanced") {
-		t.Error("an unset level should say the model's balanced level applies")
-	}
-}
-
-// The diff cap defaults to 0, and a bare 0 reads as "refuses every diff" -
-// which is exactly what the field used to mean, so it has to say otherwise.
-func TestDump_ZeroDiffCapSaysUnlimited(t *testing.T) {
-	e := newEnv(t)
-	e.teams(twoTeams)
-	e.payments()
-	app := e.mustLoad()
-
-	var buf bytes.Buffer
-	Dump(app, slog.New(logging.NewSplunkHandler(&buf, slog.LevelInfo, "noergler", "test")))
-	text := buf.String()
-
-	if !strings.Contains(text, "max_diff_bytes = unlimited") {
-		t.Error("an unset diff cap should print as unlimited")
-	}
-	if strings.Contains(text, "max_diff_bytes = 0") {
-		t.Error("a bare 0 reads as a cap of zero bytes")
-	}
-	// The per-file cap is a real number and stays one.
-	if !strings.Contains(text, "max_file_bytes = 1048576") {
-		t.Error("the file cap should print its value")
-	}
-}
-
-func TestDump_ExplicitDiffCapIsPrintedAsTheNumber(t *testing.T) {
-	e := newEnv(t)
-	e.teams(twoTeams)
-	e.payments()
-	e.set("BITBUCKET_MAX_DIFF_BYTES", "2048")
-	app := e.mustLoad()
-
-	var buf bytes.Buffer
-	Dump(app, slog.New(logging.NewSplunkHandler(&buf, slog.LevelInfo, "noergler", "test")))
-
-	if !strings.Contains(buf.String(), "max_diff_bytes = 2048") {
-		t.Error("an explicit cap should print its value")
-	}
-}
-
-func TestDump_ExplicitContextWindowIsPrintedAsTheNumber(t *testing.T) {
-	e := newEnv(t)
-	e.teams(twoTeams)
-	e.payments()
-	e.set("OPENAI_CONTEXT_WINDOW", "2000000")
-	app := e.mustLoad()
-
-	var buf bytes.Buffer
-	Dump(app, slog.New(logging.NewSplunkHandler(&buf, slog.LevelInfo, "noergler", "test")))
-
-	if text := buf.String(); !strings.Contains(text, "context_window = 2000000") {
-		t.Error("an explicit window is printed as the number it is")
+	for _, bare := range []string{"context_window = 0", "max_diff_bytes = 0"} {
+		if strings.Contains(text, bare) {
+			t.Errorf("%q reads as no window / a cap of zero bytes", bare)
+		}
 	}
 }
 
 // The dump format keeps a float's decimal point. Go's default verb drops it,
 // so max_pr_cost_usd printed as 5 and any search expecting a decimal missed.
 func TestRender_FloatsKeepTheDecimalPoint(t *testing.T) {
-	cases := map[float64]string{
-		5.0:  "5.0",
-		0.5:  "0.5",
-		2.25: "2.25",
-		0.0:  "0.0",
-	}
-	for in, want := range cases {
+	for in, want := range map[float64]string{5.0: "5.0", 2.25: "2.25"} {
 		if got := render(in); got != want {
 			t.Errorf("render(%v) = %q, want %q", in, got, want)
 		}

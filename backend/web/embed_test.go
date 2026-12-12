@@ -118,21 +118,11 @@ func TestMissingAssetIsA404NotTheShell(t *testing.T) {
 	h := handler(built())
 
 	w := req(t, h, "/assets/index-OLD.js")
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", w.Code)
+	if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "id=root") {
+		t.Fatalf("missing asset: status = %d, body = %q, want a 404 without the shell", w.Code, w.Body.String())
 	}
-	if strings.Contains(w.Body.String(), "id=root") {
-		t.Error("a missing asset must not receive the shell")
-	}
-}
-
-func TestExistingAssetIsServed(t *testing.T) {
-	w := req(t, handler(built()), "/assets/index-abc.js")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", w.Code)
-	}
-	if !strings.Contains(w.Body.String(), "console.log") {
-		t.Errorf("body = %q", w.Body.String())
+	if w := req(t, h, "/assets/index-abc.js"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "console.log") {
+		t.Errorf("existing asset: status = %d, body = %q", w.Code, w.Body.String())
 	}
 }
 
