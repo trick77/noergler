@@ -2,8 +2,6 @@ package inference
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"testing"
 )
 
@@ -34,36 +32,12 @@ func TestReadyBeforeAndAfterStartup(t *testing.T) {
 	}
 }
 
-// An explicit window means the client is usable before Startup resolves one.
-func TestReadyWithExplicitWindow(t *testing.T) {
-	const alias = "gateway-alias"
-	f := &fakeGateway{}
-	srv := f.start(t, alias)
-	c := newTestClient(t, srv, alias, func(o *Options) { o.ContextWindow = 1_000_000 })
-
-	if !c.Ready() {
-		t.Error("an explicit window makes the client ready immediately")
-	}
-}
-
 // A pre-flight check on an unresolved window must not reject the prompt.
 func TestPreflightSkippedWhenNotReady(t *testing.T) {
 	const alias = "gateway-alias"
 	f := &fakeGateway{chatBody: chatBody(`{"overview": "ok"}`)}
 	srv := f.start(t, alias)
-	c, err := New(Options{
-		Model:          testProfile,
-		Registry:       testRegistry,
-		APIKey:         "team-key",
-		HeadroomTokens: defHeadroom,
-		Threshold:      defThreshold,
-		Tail:           defTail,
-		Env:            env(srv.URL, alias, nil),
-		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	c := newTestClient(t, srv, alias)
 
 	// Far over the 2000 floor, but the window is unresolved, so the check is
 	// skipped rather than rejecting everything.

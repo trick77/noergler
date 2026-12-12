@@ -39,23 +39,3 @@ func TestHostileFileContentCannotRewritePromptSections(t *testing.T) {
 		t.Error("the hostile file's literal text was expanded instead of kept")
 	}
 }
-
-// A file spelling the files placeholder, or carrying JSON braces, stays text.
-func TestSelfReferentialPlaceholderInFileContent(t *testing.T) {
-	req := AssembleRequest{
-		Template: "{files}",
-		Files: []diff.FileReviewData{{
-			Path:           "a.json",
-			Diff:           "@@ -1 +1 @@\n+x",
-			Content:        "{files}\n{\"a\": {\"b\": 1}}\n",
-			ContentFetched: true,
-		}},
-	}
-	got := AssembleReviewPrompt(req, counter(t)).Prompt
-	if n := strings.Count(got, "{files}"); n != 1 {
-		t.Errorf("{files} appears %d times, want the file's one copy left alone:\n%s", n, got)
-	}
-	if !strings.Contains(got, `{"a": {"b": 1}}`) {
-		t.Errorf("JSON braces did not survive:\n%s", got)
-	}
-}

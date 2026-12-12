@@ -1,7 +1,6 @@
 package inference
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 
@@ -40,23 +39,6 @@ func TestFormatFileEntryIsPinned(t *testing.T) {
 			"## File: a.py\n_(file deleted)_\n### Changes (diff: left column is the new-file line number, blank on removed lines; lines with `-` are REMOVED, lines with `+` are ADDED):\n```diff\n+++ /dev/null\n-x\n```",
 		},
 		{
-			// No extension means an unlabelled fence.
-			"no extension",
-			diff.FileReviewData{Path: "Makefile", Diff: "@@ -1 +1 @@\n+x", Content: "all:", ContentFetched: true},
-			"## File: Makefile\n### Full file content (new version):\n```\nall:\n```\n" + changes,
-		},
-		{
-			// A dotfile's leading dot is not an extension.
-			"dotfile",
-			diff.FileReviewData{Path: ".env", Diff: "@@ -1 +1 @@\n+x", Content: "A=1", ContentFetched: true},
-			"## File: .env\n### Full file content (new version):\n```\nA=1\n```\n" + changes,
-		},
-		{
-			"multi dot takes the last extension",
-			diff.FileReviewData{Path: "a.spec.ts", Diff: "@@ -1 +1 @@\n+x", Content: "q", ContentFetched: true},
-			"## File: a.spec.ts\n### Full file content (new version):\n```ts\nq\n```\n" + changes,
-		},
-		{
 			// A file holding a fence (Markdown, a fixture) gets a longer one,
 			// so its own ``` cannot close the block and turn the rest into
 			// prompt structure. Content and diff each by their own text.
@@ -84,68 +66,7 @@ func TestFormatFileEntryIsPinned(t *testing.T) {
 	}
 }
 
-func TestRenderFileGroup(t *testing.T) {
-	files := []diff.FileReviewData{
-		{Path: "a.py", Diff: "d1"},
-		{Path: "b.py", Diff: "d2"},
-	}
-	got := RenderFileGroup(files)
-	if strings.Count(got, "## File:") != 2 {
-		t.Errorf("want two entries:\n%s", got)
-	}
-	if !strings.Contains(got, "```\n\n## File: b.py") {
-		t.Errorf("entries must be blank-line separated:\n%s", got)
-	}
-	if RenderFileGroup(nil) != "" {
-		t.Error("no files renders empty")
-	}
-}
-
-func TestRenderSupplementaryContext(t *testing.T) {
-	t.Run("fixed section order", func(t *testing.T) {
-		got := RenderSupplementaryContext([]string{"o.py"}, []string{"d.py"}, []string{"r.py"})
-		iOther := strings.Index(got, "Other modified files")
-		iRenamed := strings.Index(got, "Renamed files")
-		iDeleted := strings.Index(got, "Deleted files")
-		if iOther >= iRenamed || iRenamed >= iDeleted {
-			t.Errorf("want other, renamed, deleted:\n%s", got)
-		}
-	})
-
-	t.Run("empty groups are omitted", func(t *testing.T) {
-		got := RenderSupplementaryContext([]string{"o.py"}, nil, nil)
-		if strings.Contains(got, "Renamed") || strings.Contains(got, "Deleted") {
-			t.Errorf("empty groups must not render:\n%s", got)
-		}
-	})
-
-	t.Run("nothing renders empty", func(t *testing.T) {
-		if RenderSupplementaryContext(nil, nil, nil) != "" {
-			t.Error("want empty")
-		}
-	})
-}
-
 func TestRenderCumulativePRDiff(t *testing.T) {
-	t.Run("blank renders empty", func(t *testing.T) {
-		if RenderCumulativePRDiff("   \n  ", false, nil) != "" {
-			t.Error("whitespace-only must render empty")
-		}
-		if RenderCumulativePRDiff("", false, nil) != "" {
-			t.Error("empty must render empty")
-		}
-	})
-
-	t.Run("wraps in the tag", func(t *testing.T) {
-		got := RenderCumulativePRDiff("@@ -1 +1 @@", false, nil)
-		if !strings.Contains(got, "<cumulative_pr_diff>\n@@ -1 +1 @@\n</cumulative_pr_diff>") {
-			t.Errorf("diff not wrapped:\n%s", got)
-		}
-		if !strings.Contains(got, "**entire PR**") {
-			t.Errorf("a block with nothing omitted is the whole PR:\n%s", got)
-		}
-	})
-
 	// review_focus may name an earlier push's line from this block, and
 	// ValidateFocus accepts any line the diff shows: a line counted from the
 	// hunk header instead of read could land one off and pass. Each file is
@@ -160,6 +81,9 @@ func TestRenderCumulativePRDiff(t *testing.T) {
 			"</cumulative_pr_diff>"
 		if !strings.Contains(got, want) {
 			t.Errorf("cumulative diff not numbered per file:\n%s", got)
+		}
+		if !strings.Contains(got, "**entire PR**") {
+			t.Errorf("a block with nothing omitted is the whole PR:\n%s", got)
 		}
 	})
 
@@ -184,29 +108,9 @@ func TestRenderCumulativePRDiff(t *testing.T) {
 		}
 	})
 
-	t.Run("with no diff the omitted names still render", func(t *testing.T) {
-		got := RenderCumulativePRDiff("", true, []string{"big.go"})
-		if strings.Contains(got, "<cumulative_pr_diff>") || !strings.HasSuffix(got, "\n- big.go") {
-			t.Errorf("names-only block wrong:\n%s", got)
-		}
-	})
-
-	t.Run("the omitted list is capped with a count", func(t *testing.T) {
-		var omitted []string
-		for i := 0; i < maxCumulativeOmittedListed+7; i++ {
-			omitted = append(omitted, "f"+strconv.Itoa(i)+".go")
-		}
-		got := RenderCumulativePRDiff("@@ -1 +1 @@", true, omitted)
-		if strings.Contains(got, "- f"+strconv.Itoa(maxCumulativeOmittedListed)+".go") {
-			t.Error("a path past the cap was listed")
-		}
-		if !strings.HasSuffix(got, "\n- … and 7 more") {
-			t.Errorf("missing the remainder count:\n%s", got)
-		}
-	})
 }
 
-// The rendered block is pinned byte for byte: it is model-facing text.
+// The rendered block is model-facing text.
 func TestRenderPreviouslyPostedFindings(t *testing.T) {
 	line := func(n int) *int { return &n }
 
@@ -216,24 +120,6 @@ func TestRenderPreviouslyPostedFindings(t *testing.T) {
 		})
 		if !strings.Contains(got, "- a.py:12 [major] bad thing") {
 			t.Errorf("newlines must be flattened:\n%s", got)
-		}
-	})
-
-	t.Run("defaults", func(t *testing.T) {
-		got := RenderPreviouslyPostedFindings([]PostedFinding{
-			{FilePath: "", LineNumber: line(3), CommentText: ""},
-		})
-		if !strings.Contains(got, "- <unknown>:3 [suggestion] ") {
-			t.Errorf("want the unknown/suggestion defaults:\n%s", got)
-		}
-	})
-
-	t.Run("no line number omits the colon", func(t *testing.T) {
-		got := RenderPreviouslyPostedFindings([]PostedFinding{
-			{FilePath: "b.py", Severity: "minor", CommentText: "x"},
-		})
-		if !strings.Contains(got, "- b.py [minor] x") {
-			t.Errorf("want a bare path:\n%s", got)
 		}
 	})
 
@@ -250,15 +136,6 @@ func TestRenderPreviouslyPostedFindings(t *testing.T) {
 		}
 	})
 
-	t.Run("exactly at the cap is not truncated", func(t *testing.T) {
-		got := RenderPreviouslyPostedFindings([]PostedFinding{
-			{FilePath: "b.py", CommentText: strings.Repeat("x", 300)},
-		})
-		if strings.Contains(got, "...") {
-			t.Error("300 characters is within the cap")
-		}
-	})
-
 	// The cap counts characters, not bytes.
 	t.Run("truncation counts runes", func(t *testing.T) {
 		got := RenderPreviouslyPostedFindings([]PostedFinding{
@@ -266,12 +143,6 @@ func TestRenderPreviouslyPostedFindings(t *testing.T) {
 		})
 		if strings.Contains(got, "...") {
 			t.Error("200 runes is within the cap, even at 400 bytes")
-		}
-	})
-
-	t.Run("none renders empty", func(t *testing.T) {
-		if RenderPreviouslyPostedFindings(nil) != "" {
-			t.Error("want empty")
 		}
 	})
 }

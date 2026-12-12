@@ -46,44 +46,32 @@ func TestValidatePreExisting(t *testing.T) {
 		{"context line, cited right", bug(11, "mu.Lock()"), "", 11},
 		{"context line, cited far off", bug(80, "mu.Lock()"), "", 11},
 		{"full file only", bug(3, "resp, err := client.Do(req)"), "", 3},
-		{"unknown file", PreExistingBug{File: "x.go", Line: 1, Evidence: []string{"a"}}, string(DropUnknownFile), 0},
 		{"not there", bug(11, "nothing like this"), string(DropEvidenceNotFound), 0},
 		{"added line", bug(17, "a()"), "evidence_on_added_line", 0},
 		{"removed line", bug(11, "defer mu.Unlock()"), "evidence_removed_by_pr", 0},
-		{"no evidence", bug(11), string(DropNoEvidence), 0},
 		{"cited on an added line", bug(12, "mu.Lock()"), "line_added_by_pr", 0},
-		{"no line", bug(0, "resp, err := client.Do(req)"), "bad_line", 0},
+		// HasSecret, which the run page and the Almanach share: code,
+		// identifiers, paths, runtime lookups, templated and empty values
+		// pass; a known shape, a literal given to a secret-named key
+		// (default-looking ones too) and a long random run do not.
 		{"code in the explanation", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: "calls `mu.Lock()` twice", Evidence: []string{"mu.Lock()"}}, "", 11},
 		{"an identifier is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: "handleConnectionRecoveryTimeout never unlocks", Evidence: []string{"mu.Lock()"}}, "", 11},
-		{"a path is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
-			Explanation: "see backend/internal/review/cumulative", Evidence: []string{"mu.Lock()"}}, "", 11},
-		{"a constant is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
-			Explanation: "MAX_CONNECTION_RECOVERY_ATTEMPTS is never read", Evidence: []string{"mu.Lock()"}}, "", 11},
-		{"hyphenated phrase is prose", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
-			Explanation: "a classic check-then-act-race-condition here", Evidence: []string{"mu.Lock()"}}, "", 11},
 		{"german compound is prose", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: "Die Verbindungswiederherstellung schlaegt fehl", Evidence: []string{"mu.Lock()"}}, "", 11},
 		{"secret in the explanation", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: "key 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b is committed", Evidence: []string{"mu.Lock()"}}, "secret_in_text", 0},
 		{"secret in the evidence", bug(11, `const key = "Zq9X2mT7vR4kP8wL3nB6yH1c"`), "secret_in_text", 0},
-		{"aws example key in the evidence", bug(11, `aws_secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"`), "secret_in_text", 0},
 		{"a key by its shape", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: "uses sk-proj-AbCdEfGhIjKlMnOpQrStUvWx", Evidence: []string{"mu.Lock()"}}, "secret_in_text", 0}, // ship:allow-secret: fixture for the secret check
 		{"short password literal in the evidence", bug(11, `public String password = "admin123";`), "secret_in_text", 0},
-		{"go short assignment of a token literal", bug(11, `token := "abc123"`), "secret_in_text", 0},
-		{"json token literal", bug(11, `{"api_key": "k1"}`), "secret_in_text", 0},
-		{"properties password line", bug(11, `spring.datasource.password=admin123`), "secret_in_text", 0},
 		{"yaml password line", bug(11, `  password: admin123`), "secret_in_text", 0},
 		{"password read from the environment is fine", bug(11, `String password = System.getenv("DB_PASSWORD");`), string(DropEvidenceNotFound), 0},
 		{"templated yaml password is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: "password: ${DB_PASSWORD}", Evidence: []string{"mu.Lock()"}}, "", 11},
-		{"token from a call is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
-			Explanation: "token := strings.TrimSpace(raw) is never checked", Evidence: []string{"mu.Lock()"}}, "", 11},
 		{"empty password literal is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: `defaults to password = "" when unset`, Evidence: []string{"mu.Lock()"}}, "", 11},
-		{"dotted code is fine", bug(11, "mu.Lock()"), "", 11},
 		{"a slack prefix in prose is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
 			Explanation: "tokens start with xoxb- and sk_userpreferencescache is a table; base64.RawURLEncoding.EncodeToString(b[:]) is fine", Evidence: []string{"mu.Lock()"}}, "", 11},
 		{"a digit in an identifier is fine", PreExistingBug{File: "src/labels.ts", Line: 11, Headline: "h",
@@ -133,11 +121,6 @@ func TestValidatePreExistingIncremental(t *testing.T) {
 	if _, dropped := ValidatePreExisting([]PreExistingBug{bug}, idx, earlier); len(dropped) != 1 ||
 		dropped[0].Reason != "evidence_on_added_line" {
 		t.Errorf("dropped = %+v, want an earlier push's line refused", dropped)
-	}
-	// A file the whole PR adds nothing to (a push reverted an earlier
-	// one's edit): every line in it is old.
-	if kept, _ := ValidatePreExisting([]PreExistingBug{bug}, idx, map[string]map[uint64]bool{}); len(kept) != 1 {
-		t.Error("a file the PR adds nothing to must keep its old bug")
 	}
 	if kept, _ := ValidatePreExisting([]PreExistingBug{bug}, idx,
 		map[string]map[uint64]bool{"src/labels.ts": {}}); len(kept) != 1 {

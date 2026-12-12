@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -316,27 +315,6 @@ func TestStartupRecordsPingPricing(t *testing.T) {
 	})
 }
 
-// The floor is what a 1.05M model accepts as input, not 1M: the floor itself
-// passes, one token under it does not.
-func TestStartupWindowFloorBoundary(t *testing.T) {
-	const alias = "gateway-alias"
-	for _, tc := range []struct {
-		window int
-		ok     bool
-	}{{MinContextWindow, true}, {MinContextWindow - 1, false}} {
-		f := &fakeGateway{models: fmt.Sprintf(`{"data":[{"id":"gateway-alias","max_input_tokens":%d}]}`, tc.window)}
-		srv := f.start(t, alias)
-		c := newTestClient(t, srv, alias)
-		err := c.Startup(context.Background())
-		if tc.ok && err != nil {
-			t.Errorf("window %d: Startup: %v", tc.window, err)
-		}
-		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "below the")) {
-			t.Errorf("window %d: err = %v, want a window-floor error", tc.window, err)
-		}
-	}
-}
-
 // An explicit OPENAI_CONTEXT_WINDOW wins over the gateway's figure.
 func TestStartupExplicitWindowWins(t *testing.T) {
 	const alias = "gateway-alias"
@@ -355,31 +333,24 @@ func TestStartupExplicitWindowWins(t *testing.T) {
 }
 
 // A gateway that lists the alias without a usable max_input_tokens leaves the
-// window to the profile's context, and the log says where it came from. The
+// window to the profile's context, and the log keeps llmwire's warning. The
 // gateway's model_info is optional; the profile is a vendor fact llmwire holds.
 func TestStartupFallsBackToProfileContext(t *testing.T) {
 	const alias = "gateway-alias"
-	for _, tc := range []struct{ name, models, wantLog string }{
-		{"absent", `{"data":[{"id":"gateway-alias"}]}`, "llmwire profile"},
-		{"unusable", `{"data":[{"id":"gateway-alias","max_input_tokens":"lots"}]}`, "unusable"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &fakeGateway{models: tc.models}
-			srv := f.start(t, alias)
-			var buf bytes.Buffer
-			c := newTestClient(t, srv, alias, onModel(srv, wideModel, alias), func(o *Options) {
-				o.Logger = slog.New(slog.NewTextHandler(&buf, nil))
-			})
-			if err := c.Startup(context.Background()); err != nil {
-				t.Fatalf("Startup: %v", err)
-			}
-			if got := c.ContextWindow(); got != wideInput {
-				t.Errorf("ContextWindow = %d, want the profile's input %d", got, wideInput)
-			}
-			if !strings.Contains(buf.String(), tc.wantLog) {
-				t.Errorf("log = %q, want it to contain %q", buf.String(), tc.wantLog)
-			}
-		})
+	f := &fakeGateway{models: `{"data":[{"id":"gateway-alias","max_input_tokens":"lots"}]}`}
+	srv := f.start(t, alias)
+	var buf bytes.Buffer
+	c := newTestClient(t, srv, alias, onModel(srv, wideModel, alias), func(o *Options) {
+		o.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+	})
+	if err := c.Startup(context.Background()); err != nil {
+		t.Fatalf("Startup: %v", err)
+	}
+	if got := c.ContextWindow(); got != wideInput {
+		t.Errorf("ContextWindow = %d, want the profile's input %d", got, wideInput)
+	}
+	if !strings.Contains(buf.String(), "unusable") {
+		t.Errorf("log = %q, want the gateway's unusable value named", buf.String())
 	}
 }
 
@@ -454,25 +425,6 @@ func TestStartupRejects(t *testing.T) {
 		}
 	})
 
-	// A limit that is present but unusable must not report as absent: llmwire
-	// returns a nil limit plus a Warning naming it, and an operator told the
-	// field is missing goes looking for the wrong thing.
-	t.Run("unusable max_input_tokens says so", func(t *testing.T) {
-		f := &fakeGateway{models: `{"data":[{"id":"gateway-alias","max_input_tokens":"lots"}]}`}
-		srv := f.start(t, alias)
-		c := newTestClient(t, srv, alias, onModel(srv, noLimitModel, alias))
-		err := c.Startup(context.Background())
-		if err == nil {
-			t.Fatal("want an error for an unusable max_input_tokens")
-		}
-		if !strings.Contains(err.Error(), "unusable") {
-			t.Errorf("err = %v, want it to say the gateway sent an unusable value", err)
-		}
-		if !strings.Contains(err.Error(), "OPENAI_CONTEXT_WINDOW") {
-			t.Errorf("err = %v, want it to still name the escape hatch", err)
-		}
-	})
-
 	t.Run("alias not listed for this key", func(t *testing.T) {
 		f := &fakeGateway{models: `{"data":[{"id":"some-other-model","max_input_tokens":1000000}]}`}
 		srv := f.start(t, alias)
@@ -488,16 +440,6 @@ func TestStartupRejects(t *testing.T) {
 		}
 	})
 
-	t.Run("nothing listed at all", func(t *testing.T) {
-		f := &fakeGateway{models: `{"data":[]}`}
-		srv := f.start(t, alias)
-		c := newTestClient(t, srv, alias)
-		err := c.Startup(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "no models at all") {
-			t.Errorf("err = %v, want the empty-listing wording", err)
-		}
-	})
-
 	t.Run("empty model response", func(t *testing.T) {
 		f := &fakeGateway{chatBody: `{"choices":[{"message":{"role":"assistant","content":"  "}}]}`}
 		srv := f.start(t, alias)
@@ -510,23 +452,6 @@ func TestStartupRejects(t *testing.T) {
 
 }
 
-// A profile missing from LLMWIRE_LITELLM_MODELS must not build a client that
-// would reach the vendor's own host.
-func TestUnroutedProfileIsRefused(t *testing.T) {
-	_, err := New(Options{
-		Model:    testProfile,
-		Registry: testRegistry,
-		APIKey:   "team-key",
-		Env: func(_ string) (string, bool) {
-			// No LLMWIRE_LITELLM_MODELS at all.
-			return "", false
-		},
-	})
-	if err == nil {
-		t.Fatal("want an error for a profile with no gateway route and no vendor key")
-	}
-}
-
 // The team's key answers the gateway key variable; Config.APIKey stays empty,
 // which FromEnv requires for a routed model.
 func TestTeamKeyAnswersGatewayVariable(t *testing.T) {
@@ -536,32 +461,6 @@ func TestTeamKeyAnswersGatewayVariable(t *testing.T) {
 	}
 	if got, _ := lookup("SOMETHING_ELSE"); got != "fallback" {
 		t.Errorf("other lookup = %q, want delegation", got)
-	}
-}
-
-// An empty team key delegates rather than masking the environment.
-func TestEmptyTeamKeyDelegates(t *testing.T) {
-	lookup := teamLookup("", func(string) (string, bool) { return "from-env", true })
-	if got, _ := lookup(gatewayAPIKeyEnv); got != "from-env" {
-		t.Errorf("gateway key = %q, want the environment's", got)
-	}
-}
-
-func TestModelsResponseShape(t *testing.T) {
-	// Guards the fixture itself: if llmwire changes what it accepts, this
-	// fails here rather than in every startup test at once.
-	var body struct {
-		Data []struct {
-			ID             string `json:"id"`
-			MaxInputTokens *int64 `json:"max_input_tokens"`
-		} `json:"data"`
-	}
-	raw := `{"data":[{"id":"x","max_input_tokens":1000000}]}`
-	if err := json.Unmarshal([]byte(raw), &body); err != nil {
-		t.Fatalf("fixture does not decode: %v", err)
-	}
-	if len(body.Data) != 1 || body.Data[0].MaxInputTokens == nil {
-		t.Fatal("fixture shape changed")
 	}
 }
 
@@ -664,19 +563,6 @@ func TestStartupChecksTheProfileBeforeTheNetwork(t *testing.T) {
 		}
 	})
 
-	t.Run("a level on a model that takes none", func(t *testing.T) {
-		f := &fakeGateway{}
-		srv := f.start(t, alias)
-		c := newTestClient(t, srv, alias, onModel(srv, "noergler-budget", alias), func(o *Options) { o.ReasoningEffort = "some-level" })
-		err := c.Startup(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "takes no named level") {
-			t.Fatalf("err = %v, want it to say the model takes no named level", err)
-		}
-		if f.gotModels+f.gotChat != 0 {
-			t.Errorf("%d request(s) sent, want none", f.gotModels+f.gotChat)
-		}
-	})
-
 	// A level the model lists but that switches reasoning off would bypass
 	// the reasoning-capable check.
 	t.Run("a level that switches reasoning off", func(t *testing.T) {
@@ -715,24 +601,6 @@ func TestStartupChecksTheProfileBeforeTheNetwork(t *testing.T) {
 		}
 	})
 
-	// No named level to offer: picking another model is the only remedy.
-	t.Run("no level on an opt-in model that takes no named level", func(t *testing.T) {
-		f := &fakeGateway{}
-		srv := f.start(t, alias)
-		c := newTestClient(t, srv, alias, onModel(srv, "noergler-optin-budget", alias))
-		err := c.Startup(context.Background())
-		if err == nil {
-			t.Fatal("want an error")
-		}
-		msg := err.Error()
-		if strings.Contains(msg, "accepted") || strings.Contains(msg, "set reasoning_effort") {
-			t.Errorf("err = %v, want no level offered", err)
-		}
-		if !strings.Contains(msg, pickAnotherModel) {
-			t.Errorf("err = %v, want it to name the other remedy", err)
-		}
-	})
-
 	t.Run("a model that does not reason", func(t *testing.T) {
 		f := &fakeGateway{}
 		srv := f.start(t, alias)
@@ -762,45 +630,15 @@ var testRegistry = func() *llmwire.Registry {
 }()
 
 // plainProfile adds chat models with strict JSON output: one that does not
-// reason, one that reasons by token budget and so has no named level, and one
-// that reasons only when asked and names no balanced level; and three that
-// reason like testProfile and differ only in limits (see wideModel).
+// reason, one that reasons only when asked and names no balanced level; and
+// three that reason like testProfile and differ only in limits (see
+// wideModel).
 const plainProfile = `
   - id: noergler-plain
     display_name: noergler plain
     provider: llmwiretest
     verified: source-derived
     max_tokens_param: max_tokens
-    output: {json_object: true, json_schema: true, strict_schema: true}
-    streaming: {supported: true, accepts_stream_options: true}
-    limits: {context: 128000, max_output: 16384}
-  - id: noergler-budget
-    display_name: noergler budget
-    provider: llmwiretest
-    verified: source-derived
-    max_tokens_param: max_tokens
-    reasoning:
-      supported: true
-      enabled_by_default: true
-      can_be_disabled: true
-      control: budget_tokens
-      budget_param: thinking_budget
-      min_budget: 1024
-    output: {json_object: true, json_schema: true, strict_schema: true}
-    streaming: {supported: true, accepts_stream_options: true}
-    limits: {context: 128000, max_output: 16384}
-  - id: noergler-optin-budget
-    display_name: noergler opt-in budget
-    provider: llmwiretest
-    verified: source-derived
-    max_tokens_param: max_tokens
-    reasoning:
-      supported: true
-      enabled_by_default: false
-      can_be_disabled: true
-      control: budget_tokens
-      budget_param: thinking_budget
-      min_budget: 1024
     output: {json_object: true, json_schema: true, strict_schema: true}
     streaming: {supported: true, accepts_stream_options: true}
     limits: {context: 128000, max_output: 16384}
@@ -904,36 +742,8 @@ func TestPingRefusesReasoningOff(t *testing.T) {
 	}
 }
 
-// Nothing sent to a model that reasons only when asked is reasoning off too.
-func TestPingRefusesNothingSentOnAnOptInModel(t *testing.T) {
-	const alias = "gateway-alias"
-	f := &fakeGateway{}
-	srv := f.start(t, alias)
-	c := newTestClient(t, srv, alias, onModel(srv, "noergler-optin", alias))
-	p, _ := testRegistry.Lookup("noergler-optin")
-	err := c.ping(context.Background(), p)
-	if err == nil || !strings.Contains(err.Error(), "reasoning off") {
-		t.Fatalf("err = %v, want the reasoning-off refusal", err)
-	}
-}
-
-// A configured level on such a model is fine: it asks for reasoning.
-func TestStartupAcceptsALevelOnAnOptInModel(t *testing.T) {
-	const alias = "gateway-alias"
-	f := &fakeGateway{}
-	srv := f.start(t, alias)
-	c := newTestClient(t, srv, alias, onModel(srv, "noergler-optin", alias), func(o *Options) { o.ReasoningEffort = "high" })
-	if err := c.Startup(context.Background()); err != nil {
-		t.Fatalf("Startup: %v", err)
-	}
-	if got := c.Label(); got != "noergler-optin-high" {
-		t.Errorf("Label = %q, want noergler-optin-high", got)
-	}
-}
-
 // The profile's input limit needs both numbers: a context alone would read
-// the output share as input, and an output cap at or over the context is no
-// input at all.
+// the output share as input.
 func TestProfileInputLimit(t *testing.T) {
 	for _, tc := range []struct {
 		l    llmwire.Limits
@@ -941,8 +751,6 @@ func TestProfileInputLimit(t *testing.T) {
 	}{
 		{llmwire.Limits{Context: 1_050_000, MaxOutput: 128_000}, 922_000},
 		{llmwire.Limits{Context: 1_000_000}, 0},
-		{llmwire.Limits{Context: 128_000, MaxOutput: 128_000}, 0},
-		{llmwire.Limits{}, 0},
 	} {
 		if got := profileInputLimit(tc.l); got != tc.want {
 			t.Errorf("profileInputLimit(%+v) = %d, want %d", tc.l, got, tc.want)

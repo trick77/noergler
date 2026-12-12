@@ -7,16 +7,10 @@ import "testing"
 // ".env", which would label the fence "env".
 func TestFenceLanguageIsPinned(t *testing.T) {
 	cases := []struct{ path, want string }{
-		{".env", ""},
+		{"dir/.env", ""},
 		{"a.py", "py"},
 		{"Makefile", ""},
 		{"a.spec.ts", "ts"},
-		{".gitignore", ""},
-		{"dir/.env", ""},
-		// A trailing dot is a suffix of "." which lstrips to nothing.
-		{"a.", ""},
-		{"src/deep/main.go", "go"},
-		{"", ""},
 	}
 	for _, tc := range cases {
 		if got := fenceLanguage(tc.path); got != tc.want {

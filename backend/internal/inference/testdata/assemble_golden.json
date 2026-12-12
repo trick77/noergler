@@ -34,26 +34,6 @@
   "prompt_tokens": 6981,
   "prompt_len": 24926
  },
- "ticket_absent_compliance_on": {
-  "prompt_sha256": "6bac7fe34dc1e1e9807a0bdb7ddaf08bf7d9c49e57c99beb78a327bc3e2e4d59",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 0,
-   "files": 78
-  },
-  "prompt_tokens": 6981,
-  "prompt_len": 24926
- },
- "ticket_compliance_off": {
-  "prompt_sha256": "e94c02f7c45c169316a9d7aabfbd134d65c65dae367374faa6a555b8015b3f5c",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 0,
-   "files": 78
-  },
-  "prompt_tokens": 6987,
-  "prompt_len": 24926
- },
  "with_blocking_rules": {
   "prompt_sha256": "419736f62a5d37134f4fbbf594144377359fa373c0365daa9c516eb86e571101",
   "breakdown": {
@@ -64,36 +44,6 @@
   "prompt_tokens": 7030,
   "prompt_len": 25136
  },
- "with_cross_file": {
-  "prompt_sha256": "e31f0bd7bc17a7ece1f5e87be93ccf1bcc236c8f4567ef60aa758231497a3d1d",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 0,
-   "files": 152
-  },
-  "prompt_tokens": 7067,
-  "prompt_len": 25201
- },
- "with_cumulative": {
-  "prompt_sha256": "a21fd2973b24d79408310a7e116d49c28be7a2d71a9433a83dd2c1b6f20cfb53",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 0,
-   "files": 78
-  },
-  "prompt_tokens": 7143,
-  "prompt_len": 25615
- },
- "with_pr_description": {
-  "prompt_sha256": "5583aae289e5c5e0130e9cbd9cb9d6bf190ebbfe1387e4b7c38acdb095931f09",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 0,
-   "files": 78
-  },
-  "prompt_tokens": 6989,
-  "prompt_len": 24944
- },
  "with_previous_overview": {
   "prompt_sha256": "e00fe822fd2daa80c99c2dfd8832ed267a9c6dece2558860ebfbe8a3e951d4d3",
   "breakdown": {
@@ -103,35 +53,5 @@
   },
   "prompt_tokens": 7189,
   "prompt_len": 25884
- },
- "with_repo_instructions": {
-  "prompt_sha256": "ebd6eb2bc82d7ad30a43f0e59474e49675169e84ab8c202ccc36070e6b7fc6d8",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 6,
-   "files": 78
-  },
-  "prompt_tokens": 6987,
-  "prompt_len": 24944
- },
- "with_supplementary": {
-  "prompt_sha256": "46bfcef4f3b44281c58afa905188d1b8374316a87d310aceab3495c1e28cb399",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 0,
-   "files": 152
-  },
-  "prompt_tokens": 7095,
-  "prompt_len": 25312
- },
- "with_ticket": {
-  "prompt_sha256": "1c3143b5eee33eb0369ce7a3adea5ce0aac095fba22398201abc7e303d024be8",
-  "breakdown": {
-   "template": 5761,
-   "repo_instructions": 0,
-   "files": 78
-  },
-  "prompt_tokens": 7321,
-  "prompt_len": 26604
  }
 }

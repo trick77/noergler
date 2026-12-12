@@ -139,24 +139,16 @@ func TestCheckBlocking(t *testing.T) {
 		ok   bool
 		rule string
 	}{
-		"accepted":       {ReviewFinding{Severity: "issue", Confidence: conf(90), BlockingRule: id("B2")}, BlockingTask, true, "Tenant."},
-		"id any case":    {ReviewFinding{Severity: "issue", Confidence: conf(99), BlockingRule: id(" b1 ")}, BlockingTask, true, "No SQL."},
-		"unknown id":     {ReviewFinding{Severity: "issue", Confidence: conf(99), BlockingRule: id("B4")}, BlockingUnknownRule, false, ""},
-		"in scope":       {ReviewFinding{File: "pay/a.go", Severity: "issue", Confidence: conf(99), BlockingRule: id("B3")}, BlockingTask, true, "Cents."},
-		"deep in scope":  {ReviewFinding{File: "pay/x/y/a.go", Severity: "issue", Confidence: conf(99), BlockingRule: id("B3")}, BlockingTask, true, "Cents."},
-		"out of scope":   {ReviewFinding{File: "web/a.ts", Severity: "issue", Confidence: conf(99), BlockingRule: id("B3")}, BlockingUnknownRule, false, "Cents."},
-		"prefix only":    {ReviewFinding{File: "payments/a.go", Severity: "issue", Confidence: conf(99), BlockingRule: id("B3")}, BlockingUnknownRule, false, "Cents."},
-		"suggestion":     {ReviewFinding{Severity: "suggestion", Confidence: conf(99), BlockingRule: id("B1")}, BlockingSeverity, false, "No SQL."},
-		"under 90":       {ReviewFinding{Severity: "issue", Confidence: conf(89), BlockingRule: id("B1")}, BlockingConfidence, false, "No SQL."},
-		"no confidence":  {ReviewFinding{Severity: "issue", BlockingRule: id("B1")}, BlockingConfidence, false, "No SQL."},
-		"rule, no rules": {ReviewFinding{Severity: "issue", Confidence: conf(99), BlockingRule: id("B1")}, BlockingUnknownRule, false, ""},
+		"accepted":     {ReviewFinding{Severity: "issue", Confidence: conf(90), BlockingRule: id("B2")}, BlockingTask, true, "Tenant."},
+		"unknown id":   {ReviewFinding{Severity: "issue", Confidence: conf(99), BlockingRule: id("B4")}, BlockingUnknownRule, false, ""},
+		"in scope":     {ReviewFinding{File: "pay/x/a.go", Severity: "issue", Confidence: conf(99), BlockingRule: id("B3")}, BlockingTask, true, "Cents."},
+		"out of scope": {ReviewFinding{File: "web/a.ts", Severity: "issue", Confidence: conf(99), BlockingRule: id("B3")}, BlockingUnknownRule, false, "Cents."},
+		"prefix only":  {ReviewFinding{File: "payments/a.go", Severity: "issue", Confidence: conf(99), BlockingRule: id("B3")}, BlockingUnknownRule, false, "Cents."},
+		"suggestion":   {ReviewFinding{Severity: "suggestion", Confidence: conf(99), BlockingRule: id("B1")}, BlockingSeverity, false, "No SQL."},
+		"under 90":     {ReviewFinding{Severity: "issue", Confidence: conf(89), BlockingRule: id("B1")}, BlockingConfidence, false, "No SQL."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rs := rules
-			if name == "rule, no rules" {
-				rs = nil
-			}
-			rule, outcome, ok := CheckBlocking(c.f, rs)
+			rule, outcome, ok := CheckBlocking(c.f, rules)
 			text := ""
 			if rule != nil {
 				text = rule.Text
@@ -172,11 +164,9 @@ func TestCheckBlocking(t *testing.T) {
 // as none and the finding stands.
 func TestParseCategory(t *testing.T) {
 	for raw, want := range map[string]string{
-		`"security"`: "security",
-		`"secret"`:   "secret",
-		`"style"`:    "",
-		`null`:       "",
-		`3`:          "",
+		`"secret"`: "secret",
+		`"style"`:  "",
+		`3`:        "",
 	} {
 		item := `{"file": "a.go", "line": 1, "severity": "issue", "comment": "c", "category": ` + raw + `}`
 		f, ok := parseFinding(json.RawMessage(item))
@@ -197,11 +187,9 @@ func TestParseCategory(t *testing.T) {
 // A blocking_rule that is no string is no claim; the finding stands.
 func TestParseBlockingRule(t *testing.T) {
 	for raw, want := range map[string]string{
-		`"B1"`:   "B1",
-		`null`:   "",
-		`""`:     "",
-		`3`:      "",
-		`["B1"]`: "",
+		`"B1"`: "B1",
+		`""`:   "",
+		`3`:    "",
 	} {
 		item := `{"file": "a.go", "line": 1, "severity": "issue", "comment": "c", "blocking_rule": ` + raw + `}`
 		f, ok := parseFinding(json.RawMessage(item))

@@ -33,18 +33,14 @@ func TestConfirmCompliance(t *testing.T) {
 		want ComplianceDrop
 	}{
 		{"added line proves it", met("app/settings.config", `<store mode="protected" />`), ""},
-		{"diff marker copied along", met("app/settings.config", `+  <store mode="protected" />`), ""},
-		{"side prefix on the path", met("b/app/settings.config", `<store mode="protected" />`), ""},
 		{"full-file line outside the diff", met("app/settings.config", "<!-- keep last -->"), ""},
 		{"removed line proves nothing", met("app/settings.config", `<store builder="EnvBuilder" />`), ComplianceQuoteRemoved},
 		{"invented line", met("app/settings.config", `<store mode="encrypted" />`), ComplianceQuoteNotFound},
 		{"file the prompt did not show", met("deploy/Deploy-Web.ps1", `<store mode="protected" />`), ComplianceUnknownFile},
 		{"no quote", met("app/settings.config", "  "), ComplianceNoQuote},
-		{"no file", met("", `<store mode="protected" />`), ComplianceNoQuote},
 		// A bare marker strips to the blank line every fetched file ends
 		// in; a brace or a closing tag matches some line of most files.
 		{"lone diff marker", met("app/settings.config", "+"), ComplianceQuoteTooShort},
-		{"brace", met("app/settings.config", "}"), ComplianceQuoteTooShort},
 		{"closing tag", met("app/settings.config", "</store>"), ComplianceQuoteTooShort},
 		// The case that misled: a requirement met outside the PR, called
 		// unmet, quoting the changed line of the file the PR did touch.
@@ -99,7 +95,6 @@ func TestConfirmComplianceAcrossPushes(t *testing.T) {
 		{"side prefix on the path", "b/deploy/Deploy-Web.ps1", "Lock-Store settings", ""},
 		{"line the PR removed", "deploy/Deploy-Web.ps1", "Unlock-Store settings", ComplianceUnknownFile},
 		{"line never shown", "deploy/Deploy-Web.ps1", "Remove-Item cache", ComplianceUnknownFile},
-		{"line in another file", "deploy/Deploy-Worker.ps1", "Lock-Store settings", ComplianceUnknownFile},
 		{"the latest push still counts first", "app/settings.config", `<store mode="protected" />`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

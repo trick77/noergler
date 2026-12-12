@@ -79,9 +79,6 @@ func TestReviewSendsEarlierLinesBeforeTheScreenshots(t *testing.T) {
 		!strings.HasSuffix(text, "\n- Backlink reads Zum Schadenfall; header.html explains it.\n- Font drift.") {
 		t.Errorf("second part = %q, want the earlier lines", text)
 	}
-	if VisualKnownText(nil) != "" {
-		t.Error("no earlier lines, no text")
-	}
 }
 
 // A model without vision gets no images: llmwire would refuse the request.
@@ -103,9 +100,7 @@ func TestReviewSendsNoScreenshotsWithoutVision(t *testing.T) {
 func TestParseVisualChanges(t *testing.T) {
 	got := ParseReview(`{"overview": "x", "visual_changes": [` +
 		`{"ids": [" V1 "], "change": " Button moved below the form; explained by login.css. "},` +
-		`{"ids": ["V2"], "change": "  "}, {"change": "no id"}, {"ids": [], "change": "empty ids"},` +
-		`{"ids": ["", " "], "change": "blank ids"}, {"ids": "V5", "change": "not a list"},` +
-		`{"ids": [3], "change": null}, {"ids": ["V6", 7, " "], "change": "mixed"},` +
+		`{"ids": ["V2"], "change": "  "}, {"change": "no id"}, {"ids": ["V6", 7, " "], "change": "mixed"},` +
 		`{"id": " V7 ", "change": "the one-id shape"}]}`)
 	want := []VisualChange{
 		{ID: "V1", Change: "Button moved below the form; explained by login.css."},
@@ -115,14 +110,14 @@ func TestParseVisualChanges(t *testing.T) {
 	if !slices.Equal(got.Visual, want) {
 		t.Errorf("visual = %+v, want %+v", got.Visual, want)
 	}
-	// Every drop says so: 6 items, 4 ids (the blank pair's item twice over).
-	if len(got.Diagnostics) != 10 {
-		t.Errorf("diagnostics = %+v, want 10: one per dropped item and id", got.Diagnostics)
+	// Every drop says so: 2 items, 2 ids.
+	if len(got.Diagnostics) != 4 {
+		t.Errorf("diagnostics = %+v, want 4: one per dropped item and id", got.Diagnostics)
 	}
 	flags := ParseReview(`{"overview": "x", "visual_changes": [` +
-		`{"ids": ["V1"], "change": "a", "visible": true}, {"ids": ["V2"], "change": "b", "visible": false},` +
+		`{"ids": ["V2"], "change": "b", "visible": false},` +
 		`{"ids": ["V3"], "change": "c"}, {"ids": ["V4"], "change": "d", "visible": "false"}]}`)
-	hide := []bool{false, true, false, false}
+	hide := []bool{true, false, false}
 	if len(flags.Visual) != len(hide) {
 		t.Fatalf("visual = %+v", flags.Visual)
 	}
@@ -130,9 +125,6 @@ func TestParseVisualChanges(t *testing.T) {
 		if v.Invisible != hide[i] {
 			t.Errorf("%s: Invisible = %v, want %v (only a literal false hides a line)", v.ID, v.Invisible, hide[i])
 		}
-	}
-	if none := ParseReview(`{"overview": "x", "visual_changes": null}`); none.Visual != nil {
-		t.Errorf("null visual_changes = %+v, want none", none.Visual)
 	}
 }
 

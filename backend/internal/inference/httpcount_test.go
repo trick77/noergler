@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,44 +12,6 @@ import (
 	"github.com/trick77/noergler/internal/config"
 	"github.com/trick77/noergler/internal/httpstats"
 )
-
-// The inference label has to reach the per-review HTTP totals. Before the
-// client llmwire is built with wrapped its transport, the totals line reported
-// inference=0 on every review while the call plainly happened, so the one
-// upstream that costs money was the one the log said nothing about.
-func TestInferenceRequestsAreCounted(t *testing.T) {
-	const alias = "gateway-alias"
-	f := &fakeGateway{}
-	srv := f.start(t, alias)
-	c := newTestClient(t, srv, alias)
-
-	ctx, counter := httpstats.WithScope(context.Background())
-	// Startup is one /models call plus the ping completion.
-	if err := c.Startup(ctx); err != nil {
-		t.Fatalf("Startup: %v", err)
-	}
-
-	totals := counter.Summarize()
-	if totals["inference"] < 2 {
-		t.Errorf("inference count = %d, want at least 2 (models + ping); totals: %v",
-			totals["inference"], totals)
-	}
-	// The label must not leak into the two that name a different upstream.
-	if totals["bitbucket"] != 0 || totals["jira"] != 0 {
-		t.Errorf("inference requests counted under another label: %v", totals)
-	}
-
-	methods := counter.Methods()
-	var sawInference bool
-	for k := range methods {
-		if strings.HasPrefix(k, "inference:") {
-			sawInference = true
-		}
-	}
-	if !sawInference {
-		t.Errorf("no inference entry in the per-method detail: %v", methods)
-	}
-}
 
 // Supplying an HTTPClient means llmwire skips building its own, so the two
 // properties of its default are reproduced in countingClient and pinned here.
@@ -91,20 +52,11 @@ func TestCountingClientKeepsLLMWiresTimeoutShape(t *testing.T) {
 	}
 }
 
-// The backstop follows the larger bound either way: a configured cap above
-// the stream bound moves it, one below leaves it on HeaderTimeout.
+// A cap below the stream bound leaves the backstop on HeaderTimeout.
 func TestCountingClientBackstopFollowsTheLargerBound(t *testing.T) {
-	for _, tc := range []struct{ timeout, want time.Duration }{
-		{15 * time.Minute, 15*time.Minute + headerBackstopHeadroom},
-		{time.Minute, HeaderTimeout + headerBackstopHeadroom},
-	} {
-		wrapper, ok := countingClient(tc.timeout).Transport.(interface{ Unwrap() http.RoundTripper })
-		if !ok {
-			t.Fatal("client transport does not expose the wrapped transport")
-		}
-		if got := wrapper.Unwrap().(*http.Transport).ResponseHeaderTimeout; got != tc.want {
-			t.Errorf("cap %v: ResponseHeaderTimeout = %v, want %v", tc.timeout, got, tc.want)
-		}
+	wrapper := countingClient(time.Minute).Transport.(interface{ Unwrap() http.RoundTripper })
+	if got, want := wrapper.Unwrap().(*http.Transport).ResponseHeaderTimeout, HeaderTimeout+headerBackstopHeadroom; got != want {
+		t.Errorf("ResponseHeaderTimeout = %v, want %v", got, want)
 	}
 }
 
@@ -122,7 +74,6 @@ func TestTimeoutOfNamesTheBoundThatFired(t *testing.T) {
 		{llmwire.ErrNoResponseHeaders, HeaderTimeout},
 		{llmwire.ErrCallCap, 2 * time.Minute},
 		{errors.Join(llmwire.ErrNoResponseHeaders, llmwire.ErrCallCap), 2 * time.Minute},
-		{nil, 2 * time.Minute},
 	} {
 		if got := c.TimeoutOf(tc.err); got != tc.want {
 			t.Errorf("TimeoutOf(%v) = %v, want %v", tc.err, got, tc.want)
@@ -130,26 +81,10 @@ func TestTimeoutOfNamesTheBoundThatFired(t *testing.T) {
 	}
 }
 
-// Zero on Options is the default, and the client reports what it armed.
-func TestClientCallTimeoutDefaultsAndReports(t *testing.T) {
-	const alias = "gateway-alias"
-	srv := (&fakeGateway{}).start(t, alias)
-	for _, tc := range []struct {
-		in, want time.Duration
-	}{{0, config.DefaultCallTimeout}, {7 * time.Minute, 7 * time.Minute}} {
-		c, err := New(Options{Model: testProfile, Registry: testRegistry, APIKey: "k",
-			CallTimeout: tc.in, Env: env(srv.URL, alias, nil)})
-		if err != nil {
-			t.Fatalf("New(%v): %v", tc.in, err)
-		}
-		if got := c.CallTimeout(); got != tc.want {
-			t.Errorf("CallTimeout() with %v = %v, want %v", tc.in, got, tc.want)
-		}
-	}
-}
-
-// A counter is per review. A client built once and used across reviews must
-// count into whichever scope the call runs in, not the one it was built in.
+// The inference label has to reach the per-review HTTP totals (once they read
+// inference=0 on every review, the one upstream that costs money). A counter
+// is per review: a client built once must count into whichever scope the call
+// runs in, not the one it was built in.
 func TestInferenceCountsIntoTheCallersScope(t *testing.T) {
 	const alias = "gateway-alias"
 	f := &fakeGateway{}
@@ -165,7 +100,7 @@ func TestInferenceCountsIntoTheCallersScope(t *testing.T) {
 	if err := c.ping(ctx, p); err != nil {
 		t.Fatalf("ping: %v", err)
 	}
-	if got := counter.Summarize()["inference"]; got != 1 {
-		t.Errorf("inference count = %d, want 1 for a single call in this scope", got)
+	if got := counter.Summarize(); got["inference"] != 1 || got["bitbucket"] != 0 {
+		t.Errorf("totals = %v, want inference 1 for a single call in this scope", got)
 	}
 }

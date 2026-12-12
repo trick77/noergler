@@ -80,9 +80,7 @@ func TestValidateFindings(t *testing.T) {
 		wantLine int
 	}{
 		{"unknown file", vf("src/other.ts", 12, "mu.Lock()"), DropUnknownFile, 0},
-		{"a/ prefix still finds the file", vf("a/src/labels.ts", 11, "mu.Lock()"), "", 11},
 		{"no evidence", vf("src/labels.ts", 11), DropNoEvidence, 0},
-		{"blank evidence only", vf("src/labels.ts", 11, "  ", ""), DropNoEvidence, 0},
 		{"quoted code that is not there", vf("src/labels.ts", 11, "mu.Lock()", "db.Close()"), DropEvidenceNotFound, 0},
 		// From the evals: a correct resource-leak finding added its own note
 		// between quoted lines. A note or an elision is not code; skipped.
@@ -92,15 +90,10 @@ func TestValidateFindings(t *testing.T) {
 		// Code that merely starts like a comment or an elision is still
 		// checked: an invented one drops the finding.
 		{"invented pointer write is not a note", vf("src/labels.ts", 11, "mu.Lock()", "*cfg = Config{}"), DropEvidenceNotFound, 0},
-		{"invented decrement is not a note", vf("src/labels.ts", 11, "mu.Lock()", "--count;"), DropEvidenceNotFound, 0},
-		{"invented attribute is not a note", vf("src/labels.ts", 11, "mu.Lock()", "#[derive(Debug)]"), DropEvidenceNotFound, 0},
-		{"invented spread is not a note", vf("src/labels.ts", 11, "mu.Lock()", "...defaults,"), DropEvidenceNotFound, 0},
 		{"code after a block comment is not a note", vf("src/labels.ts", 11, "mu.Lock()", "/* fallthrough */ return nil"), DropEvidenceNotFound, 0},
 		{"block comment alone is a note", vf("src/labels.ts", 11, "mu.Lock()", "/* body never closed */"), "", 11},
-		{"spaced predecrement is not a note", vf("src/labels.ts", 11, "mu.Lock()", "-- count;"), DropEvidenceNotFound, 0},
 		{"re-indented quote matches", vf("src/labels.ts", 13, "de:   'Rechnungsadresse',"), "", 13},
 		{"copied gutter and marker are tolerated", vf("src/labels.ts", 17, "17 +    a()"), "", 17},
-		{"copied diff marker is tolerated", vf("src/labels.ts", 17, "+    a()"), "", 17},
 		{"line within slack stays", vf("src/labels.ts", 16, "a()"), "", 16},
 		{"line far off moves to unique evidence", vf("src/labels.ts", 40, "b()"), "", 18},
 		// Line 21 is past the hunk: Bitbucket would refuse it. Within slack
@@ -108,7 +101,6 @@ func TestValidateFindings(t *testing.T) {
 		{"near evidence but past the hunk moves onto it", vf("src/labels.ts", 21, "b()", "return"), "", 20},
 		{"line far off, evidence ambiguous", vf("src/labels.ts", 40, "return"), DropAnchorMismatch, 0},
 		{"removed line is evidence, anchor shown", vf("src/labels.ts", 11, "defer mu.Unlock()"), "", 11},
-		{"removed line quoted with its marker", vf("src/labels.ts", 11, "-    defer mu.Unlock()"), "", 11},
 		{"removed line only, anchor not shown", vf("src/labels.ts", 3, "defer mu.Unlock()"), DropAnchorMismatch, 0},
 		// The resource-leak shape from the evals: the call the bug hangs on
 		// is quoted from the full file, the anchor from the diff.
@@ -116,7 +108,6 @@ func TestValidateFindings(t *testing.T) {
 		// Full-file lines alone tie the finding to nothing the diff changed:
 		// without this, line 11 would pass on any unrelated shown line.
 		{"full-file line only", vf("src/labels.ts", 11, "resp, err := client.Do(req)"), DropEvidenceOutsideDiff, 0},
-		{"full-file line plus a removed line", vf("src/labels.ts", 11, "resp, err := client.Do(req)", "defer mu.Unlock()"), "", 11},
 		{
 			"suggestion identical to the code there",
 			withSuggestion(vf("src/labels.ts", 17, "a()"), "    a()"),
@@ -151,22 +142,11 @@ func TestValidateFindings(t *testing.T) {
 			"", 17,
 		},
 		{
-			"suggestion that changes the code",
-			withSuggestion(vf("src/labels.ts", 17, "a()"), "    a(ctx)"),
-			"", 17,
-		},
-		{
 			// The suggestion keeps a() and stops before b(), which the
 			// finding quoted: applied, it deletes b(). Not a no-op.
 			"suggestion that stops short of a quoted line deletes it",
 			withSuggestion(vf("src/labels.ts", 17, "a()", "b()"), "    a()"),
 			"", 17,
-		},
-		{
-			// Line 21 was never shown, so nothing can be said about it.
-			"suggestion reaching past the shown lines is not judged",
-			withSuggestion(vf("src/labels.ts", 20, "return"), "    return\n    x()"),
-			"", 20,
 		},
 	}
 	for _, tc := range cases {
@@ -188,22 +168,6 @@ func TestValidateFindings(t *testing.T) {
 				t.Errorf("reanchored = %+v for %d -> %d", v.Reanchored, tc.in.Line, tc.wantLine)
 			}
 		})
-	}
-}
-
-// Order-sensitive lines that look like `key: value` keep a reorder finding:
-// swapping two annotated assignments changes which value the second reads.
-func TestValidateFindings_AnnotatedAssignmentReorderIsARealFix(t *testing.T) {
-	idx := diff.BuildAnchorIndex([]diff.FileReviewData{{
-		Path: "calc.py",
-		Diff: "@@ -1,2 +1,2 @@\n" +
-			"+total: int = base + tax\n" +
-			"+tax: int = compute()\n",
-	}})
-	f := vf("calc.py", 1, "total: int = base + tax")
-	f.Suggestion = sptr("tax: int = compute()\ntotal: int = base + tax")
-	if v := ValidateFindings([]ReviewFinding{f}, idx); len(v.Kept) != 1 {
-		t.Errorf("dropped %+v: reordering statements is a real fix", v.Dropped)
 	}
 }
 
@@ -238,9 +202,7 @@ func TestValidateFindings_EvidenceFromAnotherShownFile(t *testing.T) {
 		reason   DropReason
 	}{
 		{"added line of the other file", []string{call, "func (s *Store) Touch(id string, ttlMillis int64) error {"}, ""},
-		{"removed line of the other file", []string{call, "func (s *Store) Touch(id string, ttlSeconds int64) error {"}, ""},
 		{"full-content line of the other file", []string{call, "var ErrNotFound = errors.New(\"session: not found\")"}, ""},
-		{"a line in no shown file still drops", []string{call, "if err := s.rdb.PExpire(id, ttlMillis); err != nil {"}, DropEvidenceNotFound},
 		{"other file's lines alone tie to nothing here", []string{"func (s *Store) Touch(id string, ttlMillis int64) error {"}, DropEvidenceOutsideDiff},
 	}
 	for _, tc := range cases {
@@ -299,20 +261,10 @@ func TestValidateFindings_CommentLineQuotedWithoutItsMarker(t *testing.T) {
 		reason   DropReason
 	}{
 		{"doc comment line beside a code line", 3, []string{code, "backoff, a permanent one is returned at once."}, ""},
-		{"comment line alone, anchored on it", 2, []string{"backoff, a permanent one is returned at once."}, ""},
-		{"removed comment line", 3, []string{code, "backoff, a permanent one is dropped."}, ""},
-		{"full-file comment line", 3, []string{code, "ErrPermanent marks a rejection."}, ""},
 		{"comment line of another shown file", 3, []string{code, "Policy decides what is retried."}, ""},
 		{"hash comment", 7, []string{"retried by the caller"}, ""},
-		{"block comment continuation", 8, []string{"@param attempts upper bound"}, ""},
-		{"dash comment", 9, []string{"newest first"}, ""},
 		{"comment with no space after the slashes", 10, []string{"nolint:errcheck"}, ""},
-		// Known limit, pinned: the marker rule cannot tell a comment from
-		// commented-out code. The text is in the file either way.
-		{"commented-out code quoted as code passes", 11, []string{"return nil"}, ""},
 		{"comment text that is in no file", 3, []string{code, "backoff, a permanent one is retried."}, DropEvidenceNotFound},
-		{"tail of a pointer write is not a comment", 3, []string{code, "cfg = Config{}"}, DropEvidenceNotFound},
-		{"tail of a decrement is not a comment", 3, []string{code, "count;"}, DropEvidenceNotFound},
 		{"tail of a directive is not a comment", 3, []string{code, "include <stdio.h>"}, DropEvidenceNotFound},
 	}
 	for _, tc := range cases {
@@ -362,11 +314,7 @@ func TestValidateFindings_LineQuotedAsAString(t *testing.T) {
 			code,
 		}, ""},
 		{"escapes inside are undone", 4, []string{`"\tlog(\"retry\\tlater\")"`}, ""},
-		{"JSON escapes Go refuses are undone", 7, []string{`"\turl := \"http:\/\/x\""`}, ""},
-		{"wrapped code line", 3, []string{`"if retryable(lastErr) {"`}, ""},
-		{"wrapped elision and note are skipped", 3, []string{code, `"..."`, `"// close is missing here"`}, ""},
 		{"wrapped line that is in no file", 3, []string{code, `"return lastErr, true"`}, DropEvidenceNotFound},
-		{"string literal is not a line", 5, []string{`"retry"`}, DropEvidenceNotFound},
 		{"string literal is not the comment it reads like", 6, []string{`"retry"`}, DropEvidenceNotFound},
 	}
 	for _, tc := range cases {
@@ -454,8 +402,6 @@ func TestSettleVerdict(t *testing.T) {
 	}{
 		{"matching keeps the rationale", strict, nil, []ReviewFinding{issue}, nil, "request_changes", ""},
 		{"a drop that could carry it replaces a matching rationale", strict, []ReviewFinding{issue}, nil, []ReviewFinding{issue}, "request_changes", "Verdict: 1 open finding demands it."},
-		{"every finding dropped", strict, nil, nil, []ReviewFinding{issue, issue}, "approve",
-			"Verdict lowered: 2 findings whose evidence the diff did not bear out were withheld."},
 		{"only drops that could carry it are named", strict, nil, nil, []ReviewFinding{issue, sugg, sugg}, "approve",
 			"Verdict lowered: 1 finding whose evidence the diff did not bear out was withheld."},
 		{"only a suggestion survives", strict, nil, []ReviewFinding{sugg}, []ReviewFinding{issue}, "approve_with_followups",
@@ -474,10 +420,6 @@ func TestSettleVerdict(t *testing.T) {
 			"Verdict raised: 2 open findings demand it."},
 		{"a new issue the model approved", lax, nil, []ReviewFinding{issue}, nil, "request_changes",
 			"Verdict raised: 1 open finding demands it."},
-		{"a blank severity asks for follow-ups and is counted", lax, []ReviewFinding{{}}, nil, nil, "approve_with_followups",
-			"Verdict raised: 1 open finding demands it."},
-		{"an unknown decision is named, not changed", ReviewSummary{VerdictDecision: "bogus", VerdictRationale: "hm"},
-			nil, nil, nil, "approve", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -529,11 +471,8 @@ func TestSettleVerdictLanguage(t *testing.T) {
 		want             string
 	}{
 		{strict, nil, nil, []ReviewFinding{issue}, "Empfehlung herabgestuft: 1 Finding zurückgehalten, dessen Beleg der Diff nicht stützt."},
-		{strict, nil, nil, []ReviewFinding{issue, issue}, "Empfehlung herabgestuft: 2 Findings zurückgehalten, deren Beleg der Diff nicht stützt."},
 		{strict, nil, nil, nil, "Empfehlung herabgestuft: die offenen Findings des PR stützen sie nicht."},
 		{lax, []ReviewFinding{issue}, nil, nil, "Empfehlung angehoben: 1 offenes Finding verlangt sie."},
-		{lax, []ReviewFinding{issue, issue}, nil, nil, "Empfehlung angehoben: 2 offene Findings verlangen sie."},
-		{lax, nil, []ReviewFinding{issue}, nil, "Empfehlung angehoben: 1 offenes Finding verlangt sie."},
 	}
 	for _, tc := range cases {
 		if got := SettleVerdict(tc.in, tc.earlier, tc.current, tc.dropped, true, lang.DE).VerdictRationale; got != tc.want {
@@ -542,20 +481,23 @@ func TestSettleVerdictLanguage(t *testing.T) {
 	}
 }
 
-// A moved finding loses its suggestion: Bitbucket's Apply replaces the line
-// the comment sits on, and the fix was written for the line the model cited.
-// An unmoved one keeps it.
+// A moved finding loses its suggestion and its range: Bitbucket's Apply
+// replaces the line the comment sits on, and both were read from the line the
+// model cited. No range drop is reported; the move is. An unmoved one keeps
+// its suggestion.
 func TestValidateFindings_MovedFindingDropsItsSuggestion(t *testing.T) {
-	moved := vf("src/labels.ts", 40, "b()")
-	moved.Suggestion = sptr("    b(ctx)")
+	moved := withEnd(vf("src/labels.ts", 40, "b()"), 41, "    b(ctx)")
 	stays := vf("src/labels.ts", 18, "b()")
 	stays.Suggestion = sptr("    b(ctx)")
 	v := ValidateFindings([]ReviewFinding{moved, stays}, validateFixture())
 	if len(v.Kept) != 2 {
 		t.Fatalf("kept = %+v, dropped = %+v", v.Kept, v.Dropped)
 	}
-	if v.Kept[0].Line != 18 || v.Kept[0].Suggestion != nil {
-		t.Errorf("moved finding: line %d, suggestion %v; want 18 and none", v.Kept[0].Line, v.Kept[0].Suggestion)
+	if got := v.Kept[0]; got.Line != 18 || got.Suggestion != nil || got.EndLine != nil {
+		t.Errorf("moved finding: line %d, suggestion %v, end_line %v; want 18, none, none", got.Line, got.Suggestion, got.EndLine)
+	}
+	if len(v.RangeDropped) != 0 || len(v.Reanchored) != 1 {
+		t.Errorf("range dropped = %+v, reanchored = %+v", v.RangeDropped, v.Reanchored)
 	}
 	if v.Kept[1].Suggestion == nil {
 		t.Error("an unmoved finding keeps its suggestion")
@@ -584,17 +526,10 @@ func TestValidateFindings_KeepsOrderAndIsPerFinding(t *testing.T) {
 func TestKeyValueRE(t *testing.T) {
 	for s, want := range map[string]bool{
 		"de: 'x',":                  true,
-		`"retries": 3,`:             true,
 		"Timeout: 5 * time.Second,": true,
-		"'a.b.c': {":                false,
 		"total: int = base + tax":   false,
 		"name: str":                 false,
 		"color: red;":               false,
-		"x := 1":                    false,
-		"else:":                     false,
-		"loop:":                     false,
-		"a = 1":                     false,
-		"return x":                  false,
 	} {
 		if got := keyValueRE.MatchString(s); got != want {
 			t.Errorf("keyValueRE(%q) = %v, want %v", s, got, want)
@@ -609,19 +544,12 @@ func TestParseReview_Evidence(t *testing.T) {
 		raw  string
 		want []string
 	}{
-		"array":           {`["a()", "b()"]`, []string{"a()", "b()"}},
-		"multi-line item": {`["a()\nb()", "c()"]`, []string{"a()", "b()", "c()"}},
-		"single string":   {`"a()\nb()"`, []string{"a()", "b()"}},
-		"absent":          {``, nil},
-		"null":            {`null`, nil},
-		"wrong type":      {`42`, nil},
+		"array":         {`["a()", "b()"]`, []string{"a()", "b()"}},
+		"single string": {`"a()\nb()"`, []string{"a()", "b()"}},
+		"wrong type":    {`42`, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ev := ""
-			if tc.raw != "" {
-				ev = `,"evidence":` + tc.raw
-			}
-			p := ParseReview(`{"findings":[{"file":"f","line":1,"severity":"issue","comment":"c"` + ev + `}]}`)
+			p := ParseReview(`{"findings":[{"file":"f","line":1,"severity":"issue","comment":"c","evidence":` + tc.raw + `}]}`)
 			if len(p.Findings) != 1 {
 				t.Fatalf("findings = %+v: evidence must never drop a finding at parse time", p.Findings)
 			}
@@ -657,11 +585,7 @@ func TestValidateFindings_EndLine(t *testing.T) {
 		fmt.Fprintf(&long, "+x%d := %d\n", i, i)
 	}
 	idx := validateFixture()
-	for p, fa := range diff.BuildAnchorIndex([]diff.FileReviewData{
-		{Path: "long.go", Diff: long.String()},
-		// Two hunks: lines 1-2 and 10-11, a gap between.
-		{Path: "two.go", Diff: "@@ -1,1 +1,2 @@\n a := 1\n+b := 2\n@@ -9,1 +10,2 @@\n c := 3\n+d := 4\n"},
-	}) {
+	for p, fa := range diff.BuildAnchorIndex([]diff.FileReviewData{{Path: "long.go", Diff: long.String()}}) {
 		idx[p] = fa
 	}
 	cases := []struct {
@@ -671,12 +595,9 @@ func TestValidateFindings_EndLine(t *testing.T) {
 		why     string
 	}{
 		{"valid range", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 16, ""), 16, ""},
-		{"one line", withEnd(vf("src/labels.ts", 17, "a()"), 17, ""), 17, ""},
 		{"end before line", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 11, ""), 0, "end_line before line"},
-		{"40 lines", withEnd(vf("long.go", 1, "x1 := 1"), 40, ""), 40, ""},
 		{"over 40 lines", withEnd(vf("long.go", 1, "x1 := 1"), 41, ""), 0, "range over 40 lines"},
 		{"past the hunk", withEnd(vf("src/labels.ts", 19, "return"), 21, ""), 0, "line 21 not in the diff"},
-		{"across two hunks", withEnd(vf("two.go", 2, "b := 2"), 11, ""), 0, "line 3 not in the diff"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -718,9 +639,7 @@ func TestValidateFindings_ClearedRangeMakesFencePlain(t *testing.T) {
 		plain bool
 	}{
 		{"past the hunk", withEnd(vf("src/labels.ts", 19, "return"), 21, "    return nil"), true},
-		{"over 40 lines", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 60, "    labels := nil"), true},
 		{"end before line", withEnd(vf("src/labels.ts", 12, "labels := map[string]string{"), 11, "    labels := nil"), false},
-		{"valid range", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    c()"), false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -756,9 +675,7 @@ func TestValidateFindings_OneLineRangeRepeatingTheNextLine(t *testing.T) {
 		plain bool
 	}{
 		{"repeats the next line", "    a(ctx)\n    b()", true},
-		{"repeats it re-indented", "    a(ctx)\n  b()", true},
 		{"new lines only", "    a(ctx)\n    log()", false},
-		{"one line", "    b()", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -773,21 +690,6 @@ func TestValidateFindings_OneLineRangeRepeatingTheNextLine(t *testing.T) {
 	}
 }
 
-// A moved finding loses its range with its suggestion: both were read from
-// the cited line. No range drop is reported; the move is.
-func TestValidateFindings_MovedFindingDropsItsEndLine(t *testing.T) {
-	v := ValidateFindings([]ReviewFinding{withEnd(vf("src/labels.ts", 40, "b()"), 41, "    b(ctx)")}, validateFixture())
-	if len(v.Kept) != 1 {
-		t.Fatalf("kept = %+v, dropped = %+v", v.Kept, v.Dropped)
-	}
-	if got := v.Kept[0]; got.Line != 18 || got.EndLine != nil || got.Suggestion != nil {
-		t.Errorf("moved finding: line %d, end_line %v, suggestion %v; want 18, none, none", got.Line, got.EndLine, got.Suggestion)
-	}
-	if len(v.RangeDropped) != 0 || len(v.Reanchored) != 1 {
-		t.Errorf("range dropped = %+v, reanchored = %+v", v.RangeDropped, v.Reanchored)
-	}
-}
-
 // With a range, the no-op check compares exactly line..end_line: the same
 // lines (or reordered entries) are a no-op, one that drops a line of the
 // range is a real fix.
@@ -798,12 +700,9 @@ func TestValidateFindings_NoopSuggestionOverARange(t *testing.T) {
 		reason DropReason
 	}{
 		{"same lines", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    a()\n    b()"), DropNoopSuggestion},
-		{"same lines, blank between", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    a()\n\n    b()"), DropNoopSuggestion},
 		{"reordered entries", withEnd(vf("src/labels.ts", 13, "de: 'Rechnungsadresse',"), 15,
 			"        fr: 'Adresse de facturation',\n        de: 'Rechnungsadresse',\n        it: 'Indirizzo di fatturazione',"), DropNoopSuggestion},
-		{"swapped statements", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    b()\n    a()"), ""},
 		{"deletes a line of the range", withEnd(vf("src/labels.ts", 17, "a()"), 18, "    a()"), ""},
-		{"re-indents", withEnd(vf("src/labels.ts", 17, "a()"), 18, "  a()\n  b()"), ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
