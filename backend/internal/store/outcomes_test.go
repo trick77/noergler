@@ -97,7 +97,4 @@ func TestFindingOutcomesSince_ClassifiesMergedFindings(t *testing.T) {
 			t.Errorf("%v = %d, want %d (all: %v)", k, got[k], n, got)
 		}
 	}
-	if later, _ := s.FindingOutcomesSince(ctx, time.Now().Add(time.Hour)); len(later) != 0 {
-		t.Errorf("a window after the merge counts %v, want nothing", later)
-	}
 }

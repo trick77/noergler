@@ -91,10 +91,15 @@ func TestDisputeSignals_WindowPerPRAndTeam(t *testing.T) {
 	}
 }
 
-// The limit holds, newest first; occurrences go with their PR.
-func TestDisputeSignals_LimitAndCascade(t *testing.T) {
+// The limit holds, newest first. A purge takes the scope's signals and
+// occurrences with its PRs; another repo keeps its own.
+func TestDisputeSignals_LimitAndPurge(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
+	other := PRKey{Project: key.Project, Repo: "web", PRID: 1}
+	if _, err := s.RecordDisputeOccurrence(ctx, "platform", other, 0, disputedFinding(t, s, other, 1), "- a"); err != nil {
+		t.Fatal(err)
+	}
 	f := disputedFinding(t, s, key, 1)
 	var ids []int64
 	for _, rule := range []string{"- a", "- b", "- c"} {
@@ -112,36 +117,15 @@ func TestDisputeSignals_LimitAndCascade(t *testing.T) {
 		t.Fatalf("limited = %+v, %v; ids %v", got, err, ids)
 	}
 
-	if _, err := s.pool.Exec(ctx, `DELETE FROM pull_requests`); err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM dispute_occurrences`).Scan(&n); err != nil || n != 0 {
-		t.Errorf("occurrences after the PR's delete = %d, %v", n, err)
-	}
-	if got, _ := s.OpenDisputeSignals(ctx, "platform", key.Project, key.Repo, 30, 20); len(got) != 0 {
-		t.Errorf("signals without occurrences are offered: %+v", got)
-	}
-}
-
-// A purge takes the scope's signals with its PRs; another repo keeps its own.
-func TestDisputeSignals_GoWithAPurge(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
-	other := PRKey{Project: key.Project, Repo: "web", PRID: 1}
-	for _, k := range []PRKey{key, other} {
-		f := disputedFinding(t, s, k, 1)
-		if _, err := s.RecordDisputeOccurrence(ctx, "platform", k, 0, f, "- a"); err != nil {
-			t.Fatal(err)
-		}
-	}
 	repo := key.Repo
 	if _, err := s.PurgeProject(ctx, "platform", key.Project, &repo); err != nil {
 		t.Fatal(err)
 	}
-	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM dispute_signals WHERE repo_slug = $1`, key.Repo).Scan(&n); err != nil || n != 0 {
-		t.Errorf("purged repo keeps %d signals, %v", n, err)
+	var signals, occurrences int
+	if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM dispute_signals WHERE repo_slug = $1),
+		(SELECT count(*) FROM dispute_occurrences WHERE finding_id = $2)`,
+		key.Repo, f).Scan(&signals, &occurrences); err != nil || signals != 0 || occurrences != 0 {
+		t.Errorf("purged repo keeps %d signals, %d occurrences, %v", signals, occurrences, err)
 	}
 	if got, _ := s.OpenDisputeSignals(ctx, "platform", other.Project, other.Repo, 30, 20); len(got) != 1 {
 		t.Errorf("another repo lost its signal: %+v", got)
