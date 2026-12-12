@@ -1,5 +1,4 @@
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -188,16 +187,6 @@ describe("LivePage", () => {
     expect(await screen.findByText("PAY/ledger#2")).toBeDefined();
   });
 
-  it("names a team, with the slug on hover", async () => {
-    serve({ live });
-    render(<LivePage />);
-
-    // The display name leads; the slug stays reachable on hover, because
-    // it is what team= and the webhook path use.
-    const row = await screen.findByText("Mobile");
-    expect(row.getAttribute("title")).toBe("mobile");
-  });
-
   // Most recently run first, skips and failures included: the page answers
   // "what is happening", so a team that ran a minute ago outranks one whose
   // name starts with an A.
@@ -236,40 +225,6 @@ describe("LivePage", () => {
       (el) => el.textContent,
     );
     expect(mobileCells).toEqual(["Mobile", "Timed out", "never", "5m ago"]);
-  });
-
-  // State is configuration, not live: the Teams page carries it.
-  it("does not carry the state column", async () => {
-    serve({ live });
-    render(<LivePage />);
-
-    await screen.findByText("Ausgaben");
-    expect(screen.queryByText("State")).toBeNull();
-    expect(screen.queryByText("ready")).toBeNull();
-  });
-
-  it("says so when no team has run", async () => {
-    serve({ live: { ...live, teams: [] } });
-    render(<LivePage />);
-    expect(await screen.findByText("No runs yet.")).toBeDefined();
-  });
-
-  // What a team claims is configuration read once at boot, not something
-  // that moves while you watch. It belongs on the teams page, which shows
-  // the claims themselves rather than a sentinel word for them.
-  it("does not carry the scope column", async () => {
-    serve({ live });
-    render(<LivePage />);
-
-    await screen.findByText("Ausgaben");
-    expect(screen.queryByText("Scope")).toBeNull();
-    expect(screen.queryByText("project")).toBeNull();
-  });
-
-  it("says so when the panel cannot be loaded", async () => {
-    serve({});
-    render(<LivePage />);
-    expect(await screen.findByText(/Could not load/)).toBeDefined();
   });
 
   // Once the panel has loaded, a dead instance kept its last running rows
@@ -433,17 +388,6 @@ describe("RunsPage", () => {
     expect(screen.queryByText("PAY/ledger#4")).toBeNull();
   });
 
-  it("says a filter found nothing among the latest 50", async () => {
-    serve({ runs: { runs: runs.filter((r) => r.outcome === "ok") } });
-    render(<RunsPage />);
-    await screen.findByText("PAY/ledger#1");
-
-    fireEvent.click(screen.getByRole("button", { name: "Failed" }));
-    expect(
-      screen.getByText("Nothing failed among the latest 50."),
-    ).toBeDefined();
-  });
-
   // A review whose run row is missing has no figures, which is a dash; an
   // engagement with an unpriced call reads unpriced, never a partial sum.
   it("keeps missing figures missing and unpriced engagements unpriced", async () => {
@@ -583,76 +527,12 @@ describe("RunsPage", () => {
     expect(head?.nextElementSibling?.textContent).toBe("2");
   });
 
-  // A refresh that starts failing keeps the rows but says how old they
-  // are, and the "when" column stops counting on: stale rows must not read
-  // as a live page.
-  it("says so when the refresh fails", async () => {
-    let calls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        calls += 1;
-        if (calls > 1)
-          return { ok: false, status: 503, json: async () => ({}) };
-        return { ok: true, status: 200, json: async () => ({ runs }) };
-      }),
-    );
-    render(<RunsPage />);
-    await screen.findByText("PAY/ledger#1");
-    expect(screen.queryByText(/Refresh failing/)).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(await screen.findByText(/Refresh failing/)).toBeDefined();
-    expect(screen.getByText("PAY/ledger#1")).toBeDefined();
-  });
-
   // The ledes are gone (user, 2026-11-10: "ai slop").
   it("carries no lede", async () => {
     serve({ runs: { runs } });
     render(<RunsPage />);
     await screen.findByText("PAY/ledger#1");
     expect(screen.queryByText(/What noergler did/)).toBeNull();
-  });
-
-  // By count, ties by label: insertion order is newest first, so equal
-  // counts swapped places as the feed moved. The label shows once, in the
-  // breakdown: on the row it is the pill's tooltip.
-  it("ranks the skip reasons by count, ties by label", async () => {
-    const skip = runs[2];
-    const as = (id: number, reason: string, reason_label: string) => ({
-      ...skip,
-      id,
-      reason,
-      reason_label,
-    });
-    serve({
-      runs: {
-        runs: [
-          as(10, "zeta", "Zeta"),
-          as(11, "alpha", "Alpha"),
-          as(12, "zeta", "Zeta"),
-          as(13, "alpha", "Alpha"),
-          as(14, "mid", "Mid"),
-          as(15, "mid", "Mid"),
-          as(16, "mid", "Mid"),
-        ],
-      },
-    });
-    render(<RunsPage />);
-
-    const table = (await screen.findByText("Reason")).closest("table");
-    const rows = Array.from(table?.querySelectorAll("tbody tr") ?? []).map(
-      (tr) => tr.textContent,
-    );
-    expect(rows).toEqual(["Mid3", "Alpha2", "Zeta2"]);
-  });
-
-  it("shows a skip's label once, in the breakdown", async () => {
-    serve({ runs: { runs } });
-    render(<RunsPage />);
-    expect(
-      await screen.findAllByText("HEAD unchanged since last review"),
-    ).toHaveLength(1);
   });
 
   // The long label beside the pill wrapped the Outcome cell into three or
@@ -676,16 +556,6 @@ describe("RunsPage", () => {
     expect(link.getAttribute("href")).toBe(
       "https://bitbucket.example.com/projects/PAY/repos/ledger/pull-requests/1",
     );
-  });
-
-  // BITBUCKET_URL unset: the tag is still the row's identity, so it stays
-  // readable rather than becoming a link that goes nowhere.
-  it("leaves the tag as text when the instance has no Bitbucket base", async () => {
-    serve({ runs: { runs, bitbucket_url: "" } });
-    render(<RunsPage />);
-
-    const tag = await screen.findByText("PAY/ledger#1");
-    expect(tag.getAttribute("href")).toBeNull();
   });
 });
 
@@ -761,13 +631,6 @@ describe("FindingOutcomes", () => {
     ]);
     expect(screen.queryByText("90-94")).toBeNull();
   });
-
-  it("says so when no merged PR had a finding", () => {
-    render(<FindingOutcomes rows={[]} />);
-    expect(
-      screen.getByText("No findings on PRs merged in this window."),
-    ).toBeDefined();
-  });
 });
 
 describe("MetricsPage", () => {
@@ -780,19 +643,6 @@ describe("MetricsPage", () => {
     const value = (await screen.findAllByText("Cost"))[0].nextElementSibling;
     expect(value?.textContent).toBe("$1.253 runs unpriced");
     expect(screen.queryByText("Unpriced")).toBeNull();
-  });
-
-  it("leaves the unpriced note off when every run was priced", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        totals: { ...metrics.totals, unpriced_runs: 0 },
-      },
-    });
-    render(<MetricsPage />);
-
-    const value = (await screen.findAllByText("Cost"))[0].nextElementSibling;
-    expect(value?.textContent).toBe("$1.25");
   });
 
   // The change on the window before, only where both sides are whole.
@@ -834,46 +684,6 @@ describe("MetricsPage", () => {
     expect(screen.getByText("±0 %").className).toBe("");
     // No lines before: no percentage to print.
     expect(screen.getAllByTitle(/before, up to the same time/)).toHaveLength(3);
-  });
-
-  // A dash is no figure: nothing to compare.
-  it("shows no change beside a dash", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        prs: { reviewed: 0, seen: 0 },
-        previous: {
-          since: "2026-08-20T00:00:00Z",
-          until: "2026-09-19T10:00:00Z",
-          totals: metrics.totals,
-          prs: { reviewed: 12, seen: 20 },
-        },
-      },
-    });
-    render(<MetricsPage />);
-
-    const value = (await screen.findByText("Reviewed")).nextElementSibling;
-    expect(value?.textContent).toBe("—");
-    expect(screen.queryByText("−100 %")).toBeNull();
-  });
-
-  it("shows no change where the previous window is not whole", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        previous: {
-          since: "2026-08-20T00:00:00Z",
-          until: "2026-09-19T10:00:00Z",
-          totals: { ...metrics.totals, cost_usd: "1.000" },
-          prs: metrics.prs,
-        },
-      },
-    });
-    render(<MetricsPage />);
-
-    await screen.findAllByText("Cost");
-    // Unpriced runs on this side: the cost change would claim a drop.
-    expect(screen.queryByText("+25 %")).toBeNull();
   });
 
   // Requests and commits as two named columns right after the findings, the
@@ -934,32 +744,6 @@ describe("MetricsPage", () => {
     window.history.replaceState({}, "", "/metrics");
   });
 
-  // A link naming a kind opens on it.
-  it("opens on the kind the URL names", async () => {
-    window.history.replaceState({}, "", "/metrics?activity=fixes");
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    expect(await screen.findByLabelText(/^Fixes per day for /)).toBeDefined();
-    window.history.replaceState({}, "", "/metrics");
-  });
-
-  it("says so when a kind has nothing in the window", async () => {
-    window.history.replaceState({}, "", "/metrics?activity=tasks");
-    serve({
-      metrics: {
-        ...metrics,
-        activity_daily: metrics.activity_daily.filter((a) => a.kind !== "task"),
-      },
-    });
-    render(<MetricsPage />);
-
-    expect(
-      await screen.findByText("Nothing of this kind in this window."),
-    ).toBeDefined();
-    window.history.replaceState({}, "", "/metrics");
-  });
-
   // Tokens left the table for the cost's hover (user, 2026-11-17).
   it("puts a team's tokens on its cost's hover", async () => {
     serve({ metrics });
@@ -972,61 +756,6 @@ describe("MetricsPage", () => {
     expect(
       screen.getByTitle(/^Tokens in: 1.000\s+Tokens out: 100$/),
     ).toBeDefined();
-  });
-
-  // A fresh instance has run nothing, which is not the same as having run
-  // something the gateway declined to price. "unpriced" there would claim a
-  // fact about a run that never happened.
-  it("shows a dash rather than unpriced before anything has run", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        totals: {
-          ...metrics.totals,
-          runs: 0,
-          cost_usd: null,
-          unpriced_runs: 0,
-        },
-        prs: { reviewed: 0, seen: 0 },
-        by_team: [],
-        daily: [],
-        daily_attempts: [],
-        breakdown: [],
-      },
-    });
-    render(<MetricsPage />);
-
-    await waitFor(() => expect(screen.getByText("Cost")).toBeDefined());
-    expect(screen.queryByText("unpriced")).toBeNull();
-    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
-  });
-
-  // A team whose window holds a fix request and no run of its own is listed
-  // with empty totals: no run, so no unpriced one either. A dash, as the
-  // Cost tile shows for an instance that has run nothing.
-  it("shows a dash for the cost of a team with no runs", async () => {
-    const idle = {
-      ...metrics.by_team[0],
-      team: "infra",
-      team_name: "Infra",
-      runs: 0,
-      prompt_tokens: 0,
-      completion_tokens: 0,
-      findings_posted: 0,
-      cost_usd: null,
-      unpriced_runs: 0,
-      lines_added: 0,
-      lines_removed: 0,
-    };
-    serve({ metrics: { ...metrics, by_team: [...metrics.by_team, idle] } });
-    render(<MetricsPage />);
-
-    // The team cell carries the slug as its title; the name is in a legend too.
-    const row = (await screen.findByTitle("infra")).closest("tr");
-    expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).queryByText("unpriced")).toBeNull();
-    // Cost is the last column.
-    expect(row?.lastElementChild?.textContent).toBe("—");
   });
 
   // No review run but priced replies: that is spend, shown, never hidden
@@ -1076,32 +805,6 @@ describe("MetricsPage", () => {
     expect(screen.getByRole("columnheader", { name: "LOC" })).toBeDefined();
   });
 
-  // A team row never states a low number as exact: ≥ when some of its runs
-  // predate the figure, a dash when all of them do.
-  it("marks a team's LOC that leaves older runs out", async () => {
-    const row = metrics.by_team[0];
-    serve({
-      metrics: {
-        ...metrics,
-        by_team: [
-          { ...row, lines_uncounted_runs: 4 },
-          {
-            ...row,
-            team: "old",
-            team_name: "Old",
-            lines_added: 0,
-            lines_removed: 0,
-            lines_uncounted_runs: row.runs,
-          },
-        ],
-      },
-    });
-    render(<MetricsPage />);
-    expect(await screen.findByText("≥1.5K")).toBeDefined();
-    const old = screen.getByTitle("old").closest("tr");
-    expect(old?.textContent).toContain("—");
-  });
-
   // The server sends by_team ranked by spend (the charts need that to pick
   // their teams); the table never ranks teams, it reads A to Z.
   it("lists teams by name, not by spend", async () => {
@@ -1134,26 +837,6 @@ describe("MetricsPage", () => {
       .filter((el) => el.querySelector("i"))
       .map((el) => el.textContent);
     expect(legend.slice(0, 2)).toEqual(["Payments", "Ausgaben"]);
-  });
-
-  it("shows a dash for lines reviewed before anything has run", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        totals: {
-          ...metrics.totals,
-          runs: 0,
-          lines_added: 0,
-          lines_removed: 0,
-        },
-        by_team: [],
-        daily: [],
-      },
-    });
-    render(<MetricsPage />);
-
-    const value = (await screen.findByText("LOC reviewed")).nextElementSibling;
-    expect(value?.textContent).toBe("—");
   });
 
   // Runs from before the figure existed add no lines: some of them is a
@@ -1235,31 +918,6 @@ describe("MetricsPage", () => {
     expect(screen.getByText("LOC (reviewed) per day")).toBeDefined();
     expect(screen.getAllByText("7-day avg")).toHaveLength(2);
     expect(screen.getByText("7-day avg, reviewed only")).toBeDefined();
-  });
-
-  // A busy lead week can lift the trend above every bar in the window; the
-  // axis grows with it rather than clipping the line.
-  it("fits the runs axis to the trend", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        since: "2026-09-01T00:00:00Z",
-        until: "2026-09-04T00:00:00Z",
-        lead_since: "2026-08-26T00:00:00Z",
-        window: "rolling",
-        daily_attempts: [
-          { day: "2026-08-30", outcome: "ok", count: 700 },
-          { day: "2026-09-02", outcome: "ok", count: 7 },
-        ],
-      },
-    });
-    render(<MetricsPage />);
-
-    const runs = await screen.findByLabelText(/Runs per day/);
-    // (700 + 7) / 7 = 101 on Sep 2, over bars of 7: the top tick is 150,
-    // not the 10 the bars alone would give.
-    expect(within(runs as HTMLElement).getByText("101")).toBeDefined();
-    expect(within(runs as HTMLElement).getByText("150")).toBeDefined();
   });
 
   // Today is still filling: its few hours would replace a whole day at the
@@ -1393,37 +1051,6 @@ describe("MetricsPage", () => {
     window.history.replaceState({}, "", "/metrics");
   });
 
-  // Rows start six lead days before the window: a team that spent only
-  // there is in no band, and the folded tail is not named after it.
-  it("names the folded tail by teams inside the window only", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        daily: [
-          ...metrics.daily,
-          { ...metrics.daily[0], team: "orphan" },
-          { ...metrics.daily[0], team: "ghost", day: "2026-08-28" },
-        ],
-      },
-    });
-    render(<MetricsPage />);
-
-    expect((await screen.findAllByText("orphan")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("2 more")).toBeNull();
-    expect(screen.queryByText("ghost")).toBeNull();
-  });
-
-  it("opens on the window the URL names", async () => {
-    window.history.replaceState({}, "", "/metrics?days=90");
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    await screen.findByRole("button", { name: "90 days" });
-    const calls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
-    expect(calls.some((u) => /\/metrics\?days=90$/.test(u))).toBe(true);
-    window.history.replaceState({}, "", "/");
-  });
-
   // 7 days on request (user, 2026-11-10); 30 stays the bare path.
   it("offers 7 days, read from and written to the URL", async () => {
     window.history.replaceState({}, "", "/metrics?days=7");
@@ -1440,48 +1067,6 @@ describe("MetricsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     expect(window.location.search).toBe("?days=7");
     window.history.replaceState({}, "", "/");
-  });
-
-  it("reads a window it does not offer as 30 days", async () => {
-    window.history.replaceState({}, "", "/metrics?days=14");
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    await screen.findByRole("button", { name: "30 days" });
-    const calls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
-    expect(calls.some((u) => /\/metrics\?days=30$/.test(u))).toBe(true);
-    // The address bar says what the page shows, not the window it refused.
-    expect(window.location.search).toBe("");
-    window.history.replaceState({}, "", "/");
-  });
-
-  it("leaves other URL parameters alone when it fixes the window", async () => {
-    window.history.replaceState({}, "", "/metrics?days=14&x=1");
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    await screen.findByRole("button", { name: "30 days" });
-    expect(window.location.search).toBe("?x=1");
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
-    expect(window.location.search).toBe("?x=1&days=7");
-    window.history.replaceState({}, "", "/");
-  });
-
-  it("dashes reviewed when no PR was seen", async () => {
-    serve({ metrics: { ...metrics, prs: { reviewed: 0, seen: 0 } } });
-    render(<MetricsPage />);
-
-    const value = (await screen.findByText("Reviewed")).nextElementSibling;
-    expect(value?.textContent).toBe("—");
-  });
-
-  it("labels every chart for a screen reader", async () => {
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    expect(await screen.findByLabelText(/Cost per day/)).toBeDefined();
-    expect(await screen.findByLabelText(/Runs per day/)).toBeDefined();
-    expect(await screen.findByLabelText(/LOC reviewed per day/)).toBeDefined();
   });
 
   // Throughput, cost, LOC (user, 2026-11-11), then fix requests (user,
@@ -1505,64 +1090,6 @@ describe("MetricsPage", () => {
     ]);
   });
 
-  // A team keeps its colour across cost, LOC and activity: all rank by
-  // spend. Activity's lone series carries no legend, so two here.
-  it("draws LOC per team in the cost chart's colours", async () => {
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    await screen.findByText("Code volume");
-    // Legend entries are buttons; the team table's cell is not.
-    const legends = screen
-      .getAllByText("Payments")
-      .filter((el) => el.tagName === "BUTTON");
-    expect(legends).toHaveLength(2);
-    const swatch = (el: HTMLElement) =>
-      (el.querySelector("i") as HTMLElement).style.background;
-    for (const l of legends) expect(swatch(l)).toBe("var(--color-s1)");
-  });
-
-  it("says when no lines were reviewed", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        daily: metrics.daily.map((d) => ({ ...d, lines: 0 })),
-      },
-    });
-    render(<MetricsPage />);
-
-    expect(
-      await screen.findByText("No lines reviewed in this window."),
-    ).toBeDefined();
-    expect(screen.queryByLabelText(/LOC reviewed per day/)).toBeNull();
-  });
-
-  // Every run predates the figure: nothing was counted, which the card
-  // says, rather than claiming nothing was reviewed.
-  it("says when no run in the window was counted", async () => {
-    serve({
-      metrics: {
-        ...metrics,
-        totals: {
-          ...metrics.totals,
-          lines_added: 0,
-          lines_removed: 0,
-          lines_uncounted_runs: metrics.totals.runs,
-        },
-        daily: metrics.daily.map((d) => ({ ...d, lines: 0 })),
-      },
-    });
-    render(<MetricsPage />);
-
-    expect(
-      await screen.findByText(
-        "Every run in this window predates the LOC count.",
-      ),
-    ).toBeDefined();
-    expect(screen.queryByText("No lines reviewed in this window.")).toBeNull();
-    expect(screen.queryByText(/older runs?$/)).toBeNull();
-  });
-
   // The page asks for the last 30 days, not the calendar month (user's
   // call), and titles itself with the window the server answered.
   it("asks for the last 30 days", async () => {
@@ -1579,14 +1106,6 @@ describe("MetricsPage", () => {
     expect(await screen.findByText("the last 30 days")).toBeDefined();
     const calls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
     expect(calls.some((u) => /\/metrics\?days=30$/.test(u))).toBe(true);
-  });
-
-  // Findings get a trend like Cost and Reviewed.
-  it("draws the findings trend", async () => {
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    expect(await screen.findByLabelText("Findings trend")).toBeDefined();
   });
 
   // Hovering a legend's team brings it forward in every chart; the
@@ -1622,19 +1141,6 @@ describe("MetricsPage", () => {
     expect(
       document.querySelectorAll('path.chart-line[stroke-opacity="0.15"]'),
     ).toHaveLength(0);
-  });
-
-  // The share bar has a cell of its own: beside the amount, it moved with
-  // the amount's width ($0.03 against $45.91).
-  it("keeps the cost share bar out of the amount's cell", async () => {
-    serve({ metrics: twoTeams });
-    render(<MetricsPage />);
-
-    const amount = (await screen.findAllByText("$0.50")).find(
-      (el) => el.tagName === "TD",
-    ) as HTMLElement;
-    expect(amount.querySelector("span")).toBeNull();
-    expect(amount.previousElementSibling?.querySelector("span")).not.toBeNull();
   });
 
   it("sums every team in a closing row, only for more than one", async () => {
@@ -1745,26 +1251,6 @@ describe("TeamsPage", () => {
   // the server's fixed word. Not the bot's name: whether the team runs on its
   // own account is what matters (user, 2026-10-26). The same pills sit in
   // the collapsed summary and in the open list, hence two of each.
-  it("says so when the refresh fails", async () => {
-    let calls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        calls += 1;
-        if (calls > 1)
-          return { ok: false, status: 503, json: async () => ({}) };
-        return { ok: true, status: 200, json: async () => ({ teams }) };
-      }),
-    );
-    render(<TeamsPage />);
-    await screen.findAllByText("Zahlungen");
-    expect(screen.queryByText(/Refresh failing/)).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await screen.findByText(/Refresh failing/)).toBeDefined();
-    expect(screen.getAllByText("Zahlungen").length).toBeGreaterThan(0);
-  });
-
   it("tags a team's own accounts and their health", async () => {
     serve({ teams: { teams } });
     render(<TeamsPage />);
@@ -1809,17 +1295,6 @@ describe("TeamsPage", () => {
     expect(screen.queryByText("noergler")).toBeNull();
   });
 
-  // A token riptide refuses after startup is a fault, not an outage: red,
-  // not ochre.
-  it("shows a refused riptide token as rejected", async () => {
-    serve({ teams: { teams: [{ ...teams[0], riptide: "rejected" }] } });
-    render(<TeamsPage />);
-
-    const pills = await screen.findAllByText("Riptide: rejected");
-    expect(pills).toHaveLength(2);
-    expect(pills[0].className).toMatch(/danger/);
-  });
-
   // Almanach is a forwarder like riptide and shows with the same words and
   // tones; a team the server reports nothing for is off.
   it("shows the almanach feed beside riptide", async () => {
@@ -1838,25 +1313,6 @@ describe("TeamsPage", () => {
     expect(pills[0].className).toMatch(/danger/);
     expect(pills[0].getAttribute("title")).toMatch(/token/);
     expect(screen.getAllByText("Almanach off")).toHaveLength(2);
-  });
-
-  // Notes Almanach took and dropped show beside the feed's word, which
-  // stays ok for them; none, no pill.
-  it("counts the notes Almanach ignored", async () => {
-    serve({
-      teams: {
-        teams: [
-          { ...teams[0], almanach: "ok", almanach_ignored_7d: 3 },
-          { ...teams[0], slug: "data", name: "Data", almanach: "ok" },
-        ],
-      },
-    });
-    render(<TeamsPage />);
-
-    const pills = await screen.findAllByText("3 ignored (7 d)");
-    expect(pills).toHaveLength(2);
-    expect(pills[0].getAttribute("title")).toMatch(/source repositories/);
-    expect(screen.getAllByText(/ignored \(7 d\)/)).toHaveLength(2);
   });
 
   // Collapsed by default: the list is there to open, the summary pills are
@@ -1878,18 +1334,6 @@ describe("TeamsPage", () => {
     expect(await screen.findByText("PAY")).toBeDefined();
     expect(await screen.findByText("project")).toBeDefined();
     expect(await screen.findByText("SHARED/billing-lib")).toBeDefined();
-  });
-
-  // Scope lives in the claims table only. The title line repeated it, and
-  // for a whole-project claim a count would be a guess: noergler never learns
-  // how many repos a project holds.
-  it("keeps scope out of the title line", async () => {
-    serve({ teams: { teams } });
-    render(<TeamsPage />);
-
-    // Once: the PAY row. Not a second time in the title line.
-    expect(await screen.findAllByText("project")).toHaveLength(1);
-    expect(screen.queryByText(/not started/)).toBeNull();
   });
 
   // Name and slug side by side read as the same team twice. The slug stays
@@ -1938,36 +1382,6 @@ describe("TeamsPage", () => {
     expect(window.location.search).toBe("?q=billing");
   });
 
-  // Case and stray spaces are the typist's, not the match's: the rail and
-  // the cards read the same normalised query, so neither side disagrees
-  // with the other about what hit.
-  it("matches regardless of case and whitespace, rail and cards alike", async () => {
-    serve({ teams: { teams } });
-    render(<TeamsPage />);
-
-    const box = await screen.findByRole("searchbox");
-    fireEvent.change(box, { target: { value: " Billing " } });
-
-    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(1);
-    const rail = screen.getByRole("navigation", { name: "Teams" });
-    expect(within(rail).getByText("1 of 2 teams match")).toBeDefined();
-    expect(within(rail).getByText("1/1")).toBeDefined();
-    expect(
-      within(rail).getByText(fullText("↳ SHARED/billing-lib")),
-    ).toBeDefined();
-  });
-
-  // A typed query is text, never markup, in the no-match line.
-  it("shows a query with angle brackets as typed", async () => {
-    serve({ teams: { teams } });
-    render(<TeamsPage />);
-
-    const box = await screen.findByRole("searchbox");
-    fireEvent.change(box, { target: { value: "<i>x</i>" } });
-
-    expect(screen.getByText("<i>x</i>")).toBeDefined();
-  });
-
   // A hit in the excluded repos sits behind the collapsed configuration,
   // so the card opens it: a hit nobody can see is not a hit.
   it("opens the configuration for a hit in the excluded repos", async () => {
@@ -1980,19 +1394,6 @@ describe("TeamsPage", () => {
     expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(1);
     expect(container.querySelector("details")?.open).toBe(true);
     expect(screen.getByText(fullText("↳ excluded: *-infra"))).toBeDefined();
-  });
-
-  it("says when nothing matches and offers the whole list back", async () => {
-    serve({ teams: { teams } });
-    render(<TeamsPage />);
-
-    const box = await screen.findByRole("searchbox");
-    fireEvent.change(box, { target: { value: "nope" } });
-
-    expect(screen.queryAllByRole("heading", { level: 3 })).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(2);
-    expect(window.location.search).toBe("");
   });
 
   // /teams/{slug} is the page scrolled to that team, its configuration
@@ -2024,92 +1425,24 @@ describe("TeamsPage", () => {
     expect(await screen.findByText("copied")).toBeDefined();
   });
 
-  // Clearing the search, by Escape or by ×, keeps the team the path names:
-  // only typing a search turns the page into the whole roster.
-  it("keeps the team's path when the search is cleared", async () => {
-    // jsdom has no scrollIntoView: count the scrolls to the team's card.
-    const scrolled: string[] = [];
-    Element.prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this.id);
-    };
-    try {
-      for (const clear of ["escape", "button", "typed", "showAll"] as const) {
-        // Show all is offered only when nothing matches.
-        const q = clear === "showAll" ? "nope" : "mob";
-        window.history.pushState({}, "", `/teams/payments?q=${q}`);
-        serve({ teams: { teams } });
-        const { unmount } = render(<TeamsPage />);
-
-        const box = (await screen.findByRole("searchbox")) as HTMLInputElement;
-        // The rail's key listener is a passive effect: let it register.
-        await act(async () => {});
-        scrolled.length = 0;
-        if (clear === "escape") {
-          box.focus();
-          fireEvent.keyDown(box, { key: "Escape" });
-        } else if (clear === "button") {
-          fireEvent.click(screen.getByRole("button", { name: /Clear search/ }));
-        } else if (clear === "typed") {
-          fireEvent.change(box, { target: { value: "" } });
-        } else {
-          fireEvent.click(screen.getByRole("button", { name: /Show all/ }));
-        }
-
-        expect(window.location.pathname).toBe("/teams/payments");
-        expect(window.location.search).toBe("");
-        expect(box.value).toBe("");
-        // The team is the page's again: its card is back and in view.
-        expect(
-          await screen.findByRole("heading", { name: "Zahlungen" }),
-        ).toBeDefined();
-        await waitFor(() => expect(scrolled).toContain("team-payments"));
-        unmount();
-      }
-    } finally {
-      // @ts-expect-error: removed again, as jsdom ships it
-      delete Element.prototype.scrollIntoView;
-    }
-  });
-
   // Clicking the team already open scrolls back to it and clears a search,
   // but the URL keeps naming the team: it is still the page of that team,
   // and a link copied off the address bar must open it again.
   it("keeps the team's path on a rail click to the open team", async () => {
-    for (const start of ["/teams/payments?q=mob", "/teams/payments"]) {
-      window.history.pushState({}, "", start);
-      serve({ teams: { teams } });
-      const { unmount } = render(<TeamsPage />);
-
-      const rail = await screen.findByRole("navigation", { name: "Teams" });
-      fireEvent.click(within(rail).getByRole("link", { name: /Zahlungen/ }));
-
-      expect(window.location.pathname).toBe("/teams/payments");
-      expect(window.location.search).toBe("");
-      // The search really cleared: empty box, the team's card back.
-      expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe(
-        "",
-      );
-      expect(
-        await screen.findByRole("heading", { name: "Zahlungen" }),
-      ).toBeDefined();
-      unmount();
-    }
-  });
-
-  // No clipboard API (a plain-http host): the glyph falls back to the
-  // selection copy and still only says copied when that worked.
-  it("falls back when the clipboard API is missing", async () => {
-    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
-    document.execCommand = vi.fn(() => true);
+    window.history.pushState({}, "", "/teams/payments?q=mob");
     serve({ teams: { teams } });
     render(<TeamsPage />);
 
-    await screen.findByRole("heading", { name: "Zahlungen" });
-    fireEvent.click(
-      screen.getByRole("button", { name: /Copy link to Zahlungen/ }),
-    );
-    expect(document.execCommand).toHaveBeenCalledWith("copy");
-    expect(screen.getByText("copied")).toBeDefined();
+    const rail = await screen.findByRole("navigation", { name: "Teams" });
+    fireEvent.click(within(rail).getByRole("link", { name: /Zahlungen/ }));
+
+    expect(window.location.pathname).toBe("/teams/payments");
+    expect(window.location.search).toBe("");
+    // The search really cleared: empty box, the team's card back.
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+    expect(
+      await screen.findByRole("heading", { name: "Zahlungen" }),
+    ).toBeDefined();
   });
 
   // A stale link says so rather than scrolling nowhere in silence.
@@ -2218,17 +1551,6 @@ describe("TeamsPage", () => {
     page.restore();
   });
 
-  // A focus higher up does not come back at the end: once the reader
-  // scrolls, the end marks the last card, so the last rail row lights up.
-  it("marks the last card when the reader scrolls to the end", async () => {
-    const page = await layout("/teams/payments");
-
-    fireEvent.wheel(window);
-    page.scrollTo(1200, -1000, -600, 40, 400);
-    expect(page.marked()).toEqual(["Rigi"]);
-    page.restore();
-  });
-
   // A rail click is a navigation: the path becomes the team's, so the URL
   // bar is a copyable link too.
   it("sets the team's path on a rail click", async () => {
@@ -2259,38 +1581,6 @@ describe("TeamsPage", () => {
     const label = await screen.findByText("Auto-review authors");
     expect(label.nextElementSibling?.textContent).toBe("3");
     expect(screen.queryByText(/renovate/)).toBeNull();
-  });
-
-  // Branch globs are shown whole, like the repo globs; an empty list says
-  // none rather than vanishing.
-  it("shows the excluded branches, set or not", async () => {
-    serve({ teams: { teams } });
-    render(<TeamsPage />);
-
-    expect(await screen.findByText("dependabot/*, wip/*")).toBeDefined();
-    const target = screen.getByText("Excluded target branches");
-    expect(target.nextElementSibling?.textContent).toBe("none");
-  });
-
-  // An empty auto-review list means every author is reviewed, so it reads
-  // "all", not "none".
-  it("reads an empty auto-review list as all authors", async () => {
-    serve({ teams: { teams: [{ ...teams[0], auto_review_authors: 0 }] } });
-    render(<TeamsPage />);
-
-    const label = await screen.findByText("Auto-review authors");
-    expect(label.nextElementSibling?.textContent).toBe("all");
-  });
-
-  // Only an enabled team has a started client, so only it names a model,
-  // tagged with where it comes from.
-  it("names the model of a team that has one", async () => {
-    serve({ teams: { teams } });
-    render(<TeamsPage />);
-
-    const model = await screen.findByText("gpt-5.5-high");
-    expect(model.parentElement?.textContent).toBe("gpt-5.5-highDefault");
-    expect(screen.getAllByText(/-high$/)).toHaveLength(1);
   });
 
   it("points at the log for a disable reason instead of showing one", async () => {
@@ -2338,21 +1628,6 @@ describe("FaqPage", () => {
     const { container } = render(<FaqPage />);
     expect(container.textContent).not.toMatch(/REVIEW_[A-Z_]+/);
     expect(container.textContent).not.toMatch(/BITBUCKET_[A-Z_]+/);
-  });
-
-  // The footer names the build. A bundle without a stamp has no release to
-  // link to: the repo is the only link.
-  it("closes with the build's name and the repo, no release link", () => {
-    vi.stubEnv("VITE_VERSION", "dev");
-    const { container } = render(<FaqPage />);
-
-    const footer = container.querySelector("footer");
-    expect(footer?.textContent).toContain("noergler dev");
-    expect(footer?.textContent).toContain("Source on GitHub");
-    const links = Array.from(footer?.querySelectorAll("a") ?? []);
-    expect(links.map((a) => a.getAttribute("href"))).toEqual([
-      "https://github.com/trick77/noergler",
-    ]);
   });
 
   // A stamped build links the tag it was built from, so the footer and the

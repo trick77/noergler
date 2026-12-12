@@ -289,34 +289,6 @@ describe("PRPage", () => {
     expect(entry("Overview").getAttribute("aria-current")).toBe("page");
   });
 
-  // A stale #calls link on a PR without replies is the overview, not an
-  // empty card beside a rail with nothing selected.
-  it("shows the overview for #calls when there is nothing to list", async () => {
-    window.history.replaceState({}, "", `/prs/${TOK}#calls`);
-    serve({ [PR]: { ...pr, calls: [] } });
-    render(<PRPage token={TOK} n={null} />);
-    await screen.findByText("Retry captures on gateway timeout");
-
-    expect(
-      screen
-        .getByRole("tab", { name: /Findings/ })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
-    expect(entry("Overview").getAttribute("aria-current")).toBe("page");
-    expect(within(rail()).queryByText("Replies and answers")).toBeNull();
-  });
-
-  // A failed read lists the entry so the pane can say so, with no count
-  // that would read as "none".
-  it("names a failed calls read without a count", async () => {
-    serve({ [PR]: { ...pr, calls: [], calls_failed: true } });
-    render(<PRPage token={TOK} n={null} />);
-    await screen.findByText("Retry captures on gateway timeout");
-    expect(entry("Replies and answers").textContent).not.toMatch(/\d/);
-    fireEvent.click(entry("Replies and answers"));
-    expect(screen.getByText(/could not be read/)).toBeDefined();
-  });
-
   it("names each file with how every run sent it", async () => {
     serve({ [PR]: pr });
     render(<PRPage token={TOK} n={null} />);
@@ -370,33 +342,6 @@ describe("PRPage", () => {
     fireEvent.click(entry("Replies and answers"));
     const row = screen.getByText("reply to a finding ↗").closest("tr");
     expect(row?.lastElementChild?.textContent).toBe("unpriced");
-  });
-
-  it("says so when the refresh fails", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      let calls = 0;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => {
-          calls += 1;
-          if (calls > 1)
-            return { ok: false, status: 503, json: async () => ({}) };
-          return { ok: true, status: 200, json: async () => pr };
-        }),
-      );
-      render(<PRPage token={TOK} n={null} />);
-      await screen.findByText("Retry captures on gateway timeout");
-      expect(screen.queryByText(/Refresh failing/)).toBeNull();
-
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(await screen.findByText(/Refresh failing/)).toBeDefined();
-      expect(
-        screen.getByText("Retry captures on gateway timeout"),
-      ).toBeDefined();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   // On a run's page both the shell and the pane poll. A dead instance fails

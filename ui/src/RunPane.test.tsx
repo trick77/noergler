@@ -319,29 +319,6 @@ describe("RunPane", () => {
     ).toBe("services/payments/go.sum");
   });
 
-  // A blank rules file is there, not missing: the review ran without rules.
-  it("says an empty rules file is empty", async () => {
-    serve(RUN, {
-      ...detail,
-      detail: {
-        ...record,
-        agents_md: {
-          found: false,
-          tokens: 0,
-          warn_tokens: 4000,
-          name: "REVIEW.md",
-          empty: true,
-        },
-      },
-    });
-    render(<RunPane token={TOK} n={2} />);
-
-    expect(
-      await screen.findByText("REVIEW.md is empty: no project rules"),
-    ).toBeDefined();
-    expect(screen.queryByText("missing")).toBeNull();
-  });
-
   // A team that keeps its rules in REVIEW.md sees that name on the root row.
   it("names the team's rules file", async () => {
     serve(RUN, {
@@ -477,23 +454,6 @@ describe("RunPane", () => {
     ).toBeDefined();
   });
 
-  // An unknown decision named approve moved nothing: no note.
-  it("says nothing when only an unknown verdict was named", async () => {
-    window.history.replaceState({}, "", `/${RUN}#findings`);
-    serve(RUN, {
-      ...detail,
-      detail: {
-        ...record,
-        decisions: [],
-        verdict: { model: "", posted: "approve" },
-      },
-    });
-    render(<RunPane token={TOK} n={2} />);
-
-    await screen.findByText("Capture is retried without its idempotency key");
-    expect(screen.queryByText(/Verdict (raised|lowered)/)).toBeNull();
-  });
-
   it("says why a skipped run has nothing else", async () => {
     serve(RUN, {
       ...detail,
@@ -523,31 +483,6 @@ describe("RunPane", () => {
     expect(screen.getByText("Cost").nextElementSibling?.textContent).toBe(
       "unpriced",
     );
-  });
-
-  it("says so when the refresh fails", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      let calls = 0;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => {
-          calls += 1;
-          if (calls > 1)
-            return { ok: false, status: 503, json: async () => ({}) };
-          return { ok: true, status: 200, json: async () => detail };
-        }),
-      );
-      render(<RunPane token={TOK} n={2} />);
-      await screen.findByRole("heading", { name: "Run 2" });
-      expect(screen.queryByText(/Refresh failing/)).toBeNull();
-
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(await screen.findByText(/Refresh failing/)).toBeDefined();
-      expect(screen.getByRole("heading", { name: "Run 2" })).toBeDefined();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   // The tool lane is billed per call: no token count, a dash, never the

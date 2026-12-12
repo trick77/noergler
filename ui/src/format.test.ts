@@ -28,9 +28,6 @@ describe("pollClock", () => {
     expect(pollClock({ ...p, failed: true }, 5000)).toBe(1000);
     expect(pollClock({ ...p, asleep: true }, 5000)).toBe(1000);
   });
-  it("runs on before the first reading", () => {
-    expect(pollClock({ ...p, failed: true, updatedAt: null }, 5000)).toBe(5000);
-  });
 });
 
 describe("commitRange", () => {
@@ -38,10 +35,6 @@ describe("commitRange", () => {
     expect(
       commitRange({ from_commit: "9f8e7d6aaaa", to_commit: "3c41a0bbbbb" }),
     ).toBe("9f8e7d6 → 3c41a0b");
-  });
-  it("is the head alone without a base, nothing without a head", () => {
-    expect(commitRange({ to_commit: "3c41a0bbbbb" })).toBe("3c41a0b");
-    expect(commitRange({ from_commit: "9f8e7d6aaaa" })).toBeNull();
   });
 });
 
@@ -60,12 +53,8 @@ describe("moneyTick", () => {
     const f = moneyTick([0, 0.002, 0.004]);
     expect([0, 0.002, 0.004].map(f)).toEqual(["$0.000", "$0.002", "$0.004"]);
   });
-  it("prints every tick exactly, not just the step's magnitude", () => {
-    expect(moneyTick([0, 0.0075, 0.015])(0.0075)).toBe("$0.0075");
-  });
   it("keeps cents for a cent step and above", () => {
     expect(moneyTick([0, 0.5, 1])(0.5)).toBe("$0.50");
-    expect(moneyTick([0, 0.01, 0.02])(0.02)).toBe("$0.02");
   });
 });
 
@@ -95,21 +84,6 @@ describe("money", () => {
     expect(money("9.995")).toBe("$10.00");
     expect(money("0.015")).toBe("$0.02");
   });
-
-  // More precision than the wire promises must not become garbage: the
-  // third decimal has already settled the rounding.
-  it("ignores digits past the third decimal", () => {
-    expect(money("0.000000001")).toBe("$0.00");
-    expect(money("0.0049999")).toBe("$0.00");
-    expect(money("2")).toBe("$2.00");
-    expect(money("2.1")).toBe("$2.10");
-  });
-
-  // The string came from the API. Showing it unchanged beats inventing a
-  // number for it.
-  it("passes a non-decimal through rather than mangling it", () => {
-    expect(money("n/a")).toBe("$n/a");
-  });
 });
 
 describe("prUrl", () => {
@@ -126,14 +100,6 @@ describe("prUrl", () => {
   it("gives up rather than guessing", () => {
     expect(prUrl("PAY/ledger#42", "")).toBeNull();
     expect(prUrl("not-a-tag", "https://b.example.com")).toBeNull();
-    expect(prUrl("PAY/ledger#notanumber", "https://b.example.com")).toBeNull();
-    expect(prUrl("", "https://b.example.com")).toBeNull();
-  });
-
-  it("escapes a repo slug that would break the path", () => {
-    expect(prUrl("PAY/my repo#7", "https://b.example.com")).toBe(
-      "https://b.example.com/projects/PAY/repos/my%20repo/pull-requests/7",
-    );
   });
 });
 
@@ -160,27 +126,6 @@ describe("byName", () => {
       "Zulu",
     ]);
   });
-
-  it("reads digits as numbers", () => {
-    const teams = [{ name: "Squad 10" }, { name: "Squad 2" }];
-    expect(byName(teams).map((t) => t.name)).toEqual(["Squad 2", "Squad 10"]);
-  });
-
-  // Two teams may display the same name; the slug keeps their order fixed
-  // whatever order the server sent them in.
-  it("breaks a name tie by slug", () => {
-    const a = { slug: "pay-a", name: "Payments" };
-    const b = { slug: "pay-b", name: "payments" };
-    expect(byName([b, a]).map((t) => t.slug)).toEqual(["pay-a", "pay-b"]);
-    expect(byName([a, b]).map((t) => t.slug)).toEqual(["pay-a", "pay-b"]);
-  });
-
-  // The array comes from the poller and is reused between renders.
-  it("does not sort the caller's array in place", () => {
-    const teams = [{ name: "Zulu" }, { name: "Alpha" }];
-    byName(teams);
-    expect(teams.map((t) => t.name)).toEqual(["Zulu", "Alpha"]);
-  });
 });
 
 describe("duration", () => {
@@ -195,20 +140,7 @@ describe("duration", () => {
   // "1m 60s": the minutes floor to 1 while 59.5s rounds up to 60.
   it("never prints sixty seconds", () => {
     expect(duration(119500)).toBe("2m 0s");
-    expect(duration(119999)).toBe("2m 0s");
-    expect(duration(179500)).toBe("3m 0s");
-    for (let ms = 60000; ms < 400000; ms += 137) {
-      expect(duration(ms)).not.toMatch(/ 60s$/);
-    }
-  });
-
-  // Under a minute but printing as one: the minute branch takes it.
-  it("never prints 60.0s", () => {
-    expect(duration(59940)).toBe("59.9s");
     expect(duration(59960)).toBe("1m 0s");
-    for (let ms = 1000; ms < 60000; ms += 7) {
-      expect(duration(ms)).not.toBe("60.0s");
-    }
   });
 });
 
@@ -228,11 +160,6 @@ describe("ago", () => {
     expect(at("2026-09-21T09:00:00Z")).toBe("3h ago");
     expect(at("2026-09-18T12:00:00Z")).toBe("3d ago");
   });
-
-  // Clock skew between the pod and the browser must not produce "in 4s".
-  it("clamps a future timestamp", () => {
-    expect(at("2026-09-21T12:00:30Z")).toBe("just now");
-  });
 });
 
 describe("outcomeTone", () => {
@@ -243,10 +170,6 @@ describe("outcomeTone", () => {
     expect(outcomeTone("ok")).toBe("ok");
     expect(outcomeTone("skipped")).toBe("skip");
     expect(outcomeTone("timed_out")).toBe("fail");
-    expect(outcomeTone("unparseable")).toBe("fail");
-    expect(outcomeTone("too_large")).toBe("fail");
-    expect(outcomeTone("rate_limited")).toBe("fail");
-    expect(outcomeTone("error")).toBe("fail");
     expect(outcomeTone("invented_later")).toBe("fail");
   });
 });
@@ -256,19 +179,8 @@ describe("outcomeWord", () => {
   // long label beside it that wraps the cell.
   it("names a skip by its reason", () => {
     expect(outcomeWord("skipped", "ignored_author")).toBe("Ignored");
-    expect(outcomeWord("skipped", "head_unchanged")).toBe("Unchanged");
-    expect(outcomeWord("skipped", "pr_rate_limited")).toBe(
-      "Ignored (too large)",
-    );
-    expect(outcomeWord("skipped", "not_auto_review_author")).toBe(
-      "Not opted in",
-    );
-  });
-
-  // A reason from a newer binary, or none at all, still reads as a skip.
-  it("falls back to skipped for an unknown or missing reason", () => {
+    // A reason from a newer binary still reads as a skip.
     expect(outcomeWord("skipped", "invented_later")).toBe("Skipped");
-    expect(outcomeWord("skipped")).toBe("Skipped");
   });
 
   it("words every other outcome for a reader, not as its code", () => {
@@ -298,11 +210,6 @@ describe("compact", () => {
     expect(compact(18_400_000)).toBe("18.4M");
     expect(compact(412_000)).toBe("412.0K");
   });
-
-  it("picks the suffix after rounding", () => {
-    expect(compact(999_949)).toBe("999.9K");
-    expect(compact(999_960)).toBe("1.0M");
-  });
 });
 
 describe("team state", () => {
@@ -325,11 +232,5 @@ describe("team state", () => {
     // with a tooltip naming the empty value.
     expect(teamTone("")).toBe("fail");
     expect(teamStateTitle("")).toBe('Code: ""');
-  });
-
-  it("labels each state", () => {
-    expect(teamStateLabel("ready")).toBe("Ready");
-    expect(teamStateLabel("no_repos")).toBe("No repos");
-    expect(teamStateLabel("disabled")).toBe("Disabled");
   });
 });

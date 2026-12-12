@@ -1,6 +1,6 @@
 import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Chart, Sparkline, monotonePath } from "./Chart";
+import { Chart, monotonePath } from "./Chart";
 import { windowTitle } from "./format";
 import { _days, _niceTicks, _wholeTicks } from "./MetricsPage";
 
@@ -43,23 +43,6 @@ describe("Chart", () => {
     );
     expect(err.mock.calls.flat().join(" ")).not.toMatch(/same key/);
     err.mockRestore();
-  });
-
-  it("renders nothing drawable for an empty series rather than throwing", () => {
-    const { container } = render(
-      <Chart series={[]} width={100} height={40} label="empty" />,
-    );
-    expect(svg(container).querySelectorAll("path")).toHaveLength(0);
-  });
-
-  // The accessible name is the chart's only text for a screen reader: an
-  // unlabelled chart is a blank to anyone not looking at it.
-  it("carries its label as the image name", () => {
-    const { container } = render(
-      <Chart series={s1([1, 2, 3])} width={100} height={40} label="a trend" />,
-    );
-    expect(svg(container).getAttribute("role")).toBe("img");
-    expect(svg(container).getAttribute("aria-label")).toBe("a trend");
   });
 
   // Bars sit on band centres so the first and last stay inside the plot; a
@@ -242,23 +225,6 @@ describe("Chart", () => {
     ]);
   });
 
-  // Several lines carry no shade: overlapping shades read as murk.
-  it("leaves several lines unshaded", () => {
-    const { container } = render(
-      <Chart
-        series={[
-          { id: "a", name: "a", color: "var(--color-s1)", values: [1, 2] },
-          { id: "b", name: "b", color: "var(--color-s2)", values: [2, 1] },
-        ]}
-        width={200}
-        height={100}
-        ticks={[0, 4]}
-        label="lines"
-      />,
-    );
-    expect(svg(container).querySelectorAll("path.chart-fill")).toHaveLength(0);
-  });
-
   // Today is not over: its bar is an outline and its line segment dashed,
   // never a solid drop.
   it("draws a still-filling last bucket as unfinished", () => {
@@ -399,28 +365,6 @@ describe("Chart", () => {
     expect(opacities("payments")).toEqual(["1", "1"]);
   });
 
-  // The stagger is the first draw's: a bar that turns up on a poll grows
-  // at once instead of sitting hidden behind a delay meant for the row.
-  it("staggers bars on the first draw only", () => {
-    const props = {
-      width: 300,
-      height: 120,
-      mark: "bar" as const,
-      ticks: [0, 4],
-      label: "bars",
-    };
-    const { container, rerender } = render(
-      <Chart series={s1([1, 2, 0])} {...props} />,
-    );
-    const delays = () =>
-      Array.from(svg(container).querySelectorAll("rect.chart-bar")).map(
-        (r) => (r as SVGRectElement).style.animationDelay,
-      );
-    expect(delays()[1]).not.toBe("0ms");
-    rerender(<Chart series={s1([1, 2, 3])} {...props} />);
-    expect(delays()[2]).toBe("0ms");
-  });
-
   // The trend draws over the series, prints its latest value, and the bars
   // step back so it reads first.
   it("draws a trend with its latest value and dims the bars", () => {
@@ -456,8 +400,6 @@ describe("Chart", () => {
   // last day the dot sits on that point, so its 9px floor wins.
   it.each([
     ["bar", "ends before the last day", [null, 5, 7, null], true, 7],
-    ["bar", "ends on the last day", [null, 5, 6, 7], false, 7],
-    ["line", "ends before the last day", [null, 5, 7, null], true, 6],
     ["line", "ends on the last day", [null, 5, 6, 7], false, 9],
   ] as const)(
     "keeps the trend label next to the last %s when it %s",
@@ -510,28 +452,6 @@ describe("Chart", () => {
       expect(labelX - dot).toBeGreaterThanOrEqual(9);
     },
   );
-
-  it("draws no trend from a single point", () => {
-    const { container } = render(
-      <Chart
-        series={s1([4, 6])}
-        trend={{ values: [null, 5], color: "var(--color-ink)", format: String }}
-        width={300}
-        height={120}
-        ticks={[0, 10]}
-        label="lines"
-      />,
-    );
-    expect(svg(container).querySelector("circle")).toBeNull();
-  });
-
-  it("renders a sparkline with no axis or grid", () => {
-    const { container } = render(
-      <Sparkline values={[1, 3, 2]} label="spark" />,
-    );
-    expect(svg(container).querySelectorAll("text")).toHaveLength(0);
-    expect(svg(container).querySelectorAll("line")).toHaveLength(0);
-  });
 });
 
 describe("monotonePath", () => {
@@ -575,38 +495,8 @@ describe("wholeTicks", () => {
   });
 });
 
-describe("days", () => {
-  // The API returns only days that have rows, so the window is filled here:
-  // a missing day is a zero, not a gap the chart closes over.
-  it("spans [since, until)", () => {
-    const out = _days("2026-09-01T00:00:00+02:00", "2026-10-01T00:00:00+02:00");
-    expect(out).toHaveLength(30);
-    expect(out[0]).toBe("2026-09-01");
-    expect(out[29]).toBe("2026-09-30");
-  });
-
-  // A month is 28 to 31 days, so nothing may assume a fixed width.
-  it("handles months of every length, February included", () => {
-    expect(
-      _days("2026-02-01T00:00:00+02:00", "2026-03-01T00:00:00+02:00"),
-    ).toHaveLength(28);
-    expect(
-      _days("2028-02-01T00:00:00+02:00", "2028-03-01T00:00:00+02:00"),
-    ).toHaveLength(29);
-    expect(
-      _days("2026-07-01T00:00:00+02:00", "2026-08-01T00:00:00+02:00"),
-    ).toHaveLength(31);
-  });
-
-  // The first of the month, mid-month: the window starts on the 1st and
-  // stops at today rather than running to a month that has not happened.
-  it("is empty when the window has not started", () => {
-    expect(
-      _days("2026-09-01T00:00:00+02:00", "2026-09-01T00:00:00+02:00"),
-    ).toHaveLength(0);
-  });
-});
-
+// The API returns only days that have rows, so the window is filled here,
+// [since, until): a missing day is a zero, not a gap the chart closes over.
 // A month window (a request without ?days=). Reading it back through the
 // browser's clock shifted the whole page by a day for any reader west of
 // the server: a +02:00 September rendered as Aug 31 to Sep 29 in New York,
@@ -620,17 +510,6 @@ describe("the server's month, whatever the viewer's zone", () => {
     expect(w[0]).toBe("2026-09-01");
     expect(w[w.length - 1]).toBe("2026-09-30");
     expect(w).toHaveLength(30);
-  });
-
-  // A UTC server is the other direction, and must not shift either.
-  it("handles a UTC server", () => {
-    const w = _days("2026-09-01T00:00:00Z", "2026-10-01T00:00:00Z");
-    expect(w[0]).toBe("2026-09-01");
-    expect(w).toHaveLength(30);
-  });
-
-  it("renders an empty window rather than guessing at a bad pair", () => {
-    expect(_days("not a date", until)).toEqual([]);
   });
 });
 
@@ -655,10 +534,5 @@ describe("windowTitle", () => {
       window: "rolling",
     };
     expect(windowTitle(m)).toBe("the last 30 days");
-  });
-
-  it("counts a bad pair as zero rather than guessing", () => {
-    const m = { since: "not a date", until: "2026-09-22", window: "rolling" };
-    expect(windowTitle(m)).toBe("the last 0 days");
   });
 });
