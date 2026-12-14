@@ -36,6 +36,9 @@ func Dump(app *App, log *slog.Logger) {
 		kv{"inference_concurrency_per_team", app.Queue.InferenceConcurrencyPerTeam},
 		kv{"inference_call_timeout", app.Queue.InferenceCallTimeout})
 	section(log, "config.almanach", kv{"note_max_chars", app.AlmanachLimits.NoteMaxChars})
+	section(log, "config.security_scan",
+		kv{"start", fmt.Sprintf("%02d:%02d", app.SecurityScan.StartHour, app.SecurityScan.StartMinute)},
+		kv{"max_calls_per_day", app.SecurityScan.MaxCallsPerDay}, kv{"chunk_tokens", app.SecurityScan.ChunkTokens})
 	log.Info(fmt.Sprintf("[config.teams] path = %s", app.TeamsConfigPath))
 	for _, slug := range app.Order {
 		team := app.Teams[slug]

@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -127,6 +128,10 @@ type Review struct {
 	// chose another, e.g. REVIEW.md (user, 2026-11-23). Team API only, like
 	// UsePRDescription. Never a path: no "/".
 	AgentsMDName string
+	// SecurityScan is the team's daily security scan switch; from
+	// team_settings (PUT /teams/{team}/settings), never a teams.yaml key.
+	// Off unless the team switches it on.
+	SecurityScan bool
 	// DisputeSignalWindowDays is how long one dispute of a finding counts
 	// toward its dispute signal; DisputeSignalThreshold the distinct PRs
 	// inside that window at which the finding-thread answer proposes the
@@ -197,6 +202,20 @@ type AlmanachLimits struct {
 	// paths, not the JSON) over which the whole note is dropped, never
 	// truncated.
 	NoteMaxChars int
+}
+
+// SecurityScan is the instance's daily per-team security scan budget
+// (SECURITY_SCAN_*). Whether a team scans at all is Review.SecurityScan.
+type SecurityScan struct {
+	// StartHour and StartMinute are when the scan day begins, in the
+	// process's local time (SECURITY_SCAN_START, HH:MM).
+	StartHour, StartMinute int
+	// MaxCallsPerDay is the scan calls per team and scan day; each chunk
+	// may add at most one judge call on top.
+	MaxCallsPerDay int
+	// ChunkTokens is the repository content per scan call, capped at run
+	// time to what the team's model takes.
+	ChunkTokens int
 }
 
 // Trust is the context-window trust curve (instance only).
@@ -376,6 +395,9 @@ type App struct {
 	// AlmanachLimits is the instance's note cap; a team's Almanach endpoint
 	// is Team.Almanach.
 	AlmanachLimits AlmanachLimits
+	// SecurityScan is the instance's daily scan budget; a team's switch is
+	// Review.SecurityScan.
+	SecurityScan SecurityScan
 	// IgnoreAuthorGlobs (REVIEW_IGNORE_AUTHOR_GLOBS, default `*renovate*`)
 	// are author-name globs no team auto-reviews, on top of its own
 	// ignore_authors. Instance-only on purpose, outside Review: a team list
@@ -441,6 +463,31 @@ func callTimeout(r *kitenv.Reader, name string) time.Duration {
 		r.Fail("%s: must be at least 1m, got %s", name, v)
 	}
 	return v
+}
+
+// securityScanStartRE is a strict 24h HH:MM: two digits each side.
+var securityScanStartRE = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])$`)
+
+// securityScan reads SECURITY_SCAN_*. Blank set explicitly fails: a scan
+// day with no start is a typo, not the default.
+func securityScan(r *kitenv.Reader, lookup func(string) (string, bool)) SecurityScan {
+	const name = "SECURITY_SCAN_START"
+	s := SecurityScan{
+		MaxCallsPerDay: positive(r, "SECURITY_SCAN_MAX_CALLS_PER_DAY", 3),
+		ChunkTokens:    positive(r, "SECURITY_SCAN_CHUNK_TOKENS", 150000),
+	}
+	v := r.String(name, "02:00")
+	if setEmpty(lookup, name) {
+		v = ""
+	}
+	m := securityScanStartRE.FindStringSubmatch(v)
+	if m == nil {
+		r.Fail("%s: must be HH:MM (24h), got %q", name, v)
+		return s
+	}
+	s.StartHour, _ = strconv.Atoi(m[1])
+	s.StartMinute, _ = strconv.Atoi(m[2])
+	return s
 }
 
 // setEmpty reports a variable set to blank. kit's reader takes blank as unset
@@ -561,6 +608,7 @@ func LoadInstance(lookup func(string) (string, bool)) (*App, error) {
 			InferenceCallTimeout:        callTimeout(r, "REVIEW_INFERENCE_CALL_TIMEOUT"),
 		},
 		AlmanachLimits:    AlmanachLimits{NoteMaxChars: positive(r, "ALMANACH_NOTE_MAX_CHARS", 24000)},
+		SecurityScan:      securityScan(r, lookup),
 		IgnoreAuthorGlobs: blankNone(r, lookup, "REVIEW_IGNORE_AUTHOR_GLOBS", []string{"*renovate*"}),
 		CreateTasks:       r.Bool("REVIEW_CREATE_TASKS", true),
 		TeamsConfigPath:   r.String("TEAMS_CONFIG", "teams.yaml"),
