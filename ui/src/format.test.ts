@@ -101,6 +101,16 @@ describe("prUrl", () => {
     expect(prUrl("PAY/ledger#42", "")).toBeNull();
     expect(prUrl("not-a-tag", "https://b.example.com")).toBeNull();
   });
+
+  // A running security scan is a live item too; its tag names no PR.
+  it("links no scan tag and no id that is not a positive integer", () => {
+    const base = "https://b.example.com";
+    expect(prUrl("PLAT/svc#scan", base)).toBeNull();
+    expect(prUrl("platform#scan", base)).toBeNull();
+    expect(prUrl("PLAT/svc#0", base)).toBeNull();
+    expect(prUrl("PLAT/svc#-3", base)).toBeNull();
+    expect(prUrl("PLAT/svc#1.5", base)).toBeNull();
+  });
 });
 
 describe("byName", () => {

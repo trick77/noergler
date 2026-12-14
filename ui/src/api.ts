@@ -231,6 +231,38 @@ export interface Team {
    *  reason. Null for a disabled team. */
   bitbucket_account: BitbucketAccount | null;
   jira_account: JiraAccount | null;
+  /** The daily security scan. Absent from an older server: read as off. */
+  security_scan?: SecurityScan;
+}
+
+/** SecurityScanStatus: off, on, or on without the write permission the bot
+ *  needs to open its branch and pull request. */
+export type SecurityScanStatus = "off" | "on" | "no_permission";
+
+/** SecurityScan is a team's daily scan as counts and days: never a
+ *  finding's text, this route is unauthenticated. */
+export interface SecurityScan {
+  status: SecurityScanStatus;
+  /** YYYY-MM-DD of the last scan; null before the first. */
+  last_day: string | null;
+  /** Last 30 days. */
+  counts: { critical: number; not_critical: number; dropped: number };
+  /** 3-decimal USD string over 30 days; null = unpriced. */
+  cost_30d_usd: string | null;
+  unpriced_calls: number;
+  /** Newest first, at most 10. */
+  recent: SecurityScanDay[];
+}
+
+export interface SecurityScanDay {
+  day: string;
+  project: string;
+  repo: string;
+  files_scanned: number;
+  files_total: number;
+  critical: number;
+  /** The pull request that reports the critical findings; null without. */
+  pr_url: string | null;
 }
 
 /** ForwardStatus is a forwarder's state (riptide, Almanach), the server's

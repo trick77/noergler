@@ -414,7 +414,9 @@ function repoUrl(
   base: string,
 ): { repo: string; id: string } | null {
   if (base === "") return null;
-  const m = /^([^/]+)\/([^#]+)#(\d+)$/.exec(tag);
+  // A positive id only: a scan's tag (PROJ/repo#scan, team#scan) names no
+  // pull request.
+  const m = /^([^/]+)\/([^#]+)#([1-9]\d*)$/.exec(tag);
   if (m === null) return null;
   const [, project, repo, id] = m;
   return {

@@ -8,10 +8,19 @@ import {
   type ReactNode,
 } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import type { AccountStatus, ForwardStatus, Team } from "./api";
+import type {
+  AccountStatus,
+  ForwardStatus,
+  SecurityScan,
+  SecurityScanDay,
+  SecurityScanStatus,
+  Team,
+} from "./api";
 import {
   ago,
   byName,
+  dayMonth,
+  money,
   num,
   teamStateLabel,
   teamStateTitle,
@@ -31,10 +40,12 @@ import {
   Note,
   Pill,
   Sep,
+  TableScroll,
   column,
   h2,
   page,
   table,
+  td,
   tdNum,
   tdTag,
   th,
@@ -59,8 +70,8 @@ function accountTone(status: AccountStatus | null): Tone {
   return "fail";
 }
 
-/** integrationPills is the team's Bitbucket bot, Jira token, riptide and
- *  Almanach, always all four: not set up (shared, off) is a state too, in the quiet
+/** integrationPills is the team's Bitbucket bot, Jira token, riptide,
+ *  Almanach and security scan, always all five: not set up (shared, off) is a state too, in the quiet
  *  tone, so a missing one never has to be inferred. Not the bot's name:
  *  what matters is whether the team runs on its own account and whether
  *  that works (user, 2026-10-26). The status is the server's fixed word,
@@ -148,7 +159,121 @@ function integrationPills(team: Team, now: number, t: TFunction) {
     </span>
   );
 
-  return { bitbucket, jira, riptide, almanach };
+  const ss = team.security_scan?.status ?? "off";
+  const securityScan = (
+    <Pill
+      tone={securityScanTone[ss]}
+      title={t(`teams.securityScanHint.${ss}`, { slug: team.slug })}
+    >
+      {t(`teams.securityScan.${ss}`)}
+    </Pill>
+  );
+
+  return { bitbucket, jira, riptide, almanach, securityScan };
+}
+
+/** securityScanTone: a scan without write permission keeps its findings
+ *  waiting, a warning rather than a fault. */
+const securityScanTone: Record<SecurityScanStatus, Tone> = {
+  on: "ok",
+  off: "quiet",
+  no_permission: "skip",
+};
+
+/** SecurityScanMeta is the config row's text after the pill: the last scan
+ *  day, then the last 30 days' counters and cost. Counts only, never a
+ *  finding: this page is unauthenticated. Nothing before the first scan. */
+function SecurityScanMeta({ scan }: { scan: SecurityScan }) {
+  const { t } = useTranslation();
+  if (scan.last_day === null) return null;
+  const { critical, not_critical, dropped } = scan.counts;
+  return (
+    <span className="mt-1 block text-[12px] text-muted">
+      <span className="block">
+        {t("teams.securityScanLastDay", { day: dayMonth(scan.last_day) })}
+      </span>
+      {t("teams.securityScan30d")}{" "}
+      <span className="tabular-nums">
+        {t("teams.securityScanCritical", { count: critical })} ·{" "}
+        {t("teams.securityScanNotCritical", { count: not_critical })} ·{" "}
+        {t("teams.securityScanDropped", { count: dropped })} ·{" "}
+        <span className={scan.cost_30d_usd === null ? "italic" : undefined}>
+          {money(scan.cost_30d_usd)}
+        </span>
+        {scan.cost_30d_usd !== null && scan.unpriced_calls > 0 && (
+          <>
+            {" · "}
+            {t("teams.securityScanUnpricedCalls", {
+              count: scan.unpriced_calls,
+            })}
+          </>
+        )}
+      </span>
+    </span>
+  );
+}
+
+/** RecentScans is the team's last scans, newest first: the day, the repo,
+ *  how much of it was read, the critical count and the pull request that
+ *  reports them. Never a finding's text. */
+function RecentScans({ recent }: { recent: SecurityScanDay[] }) {
+  const { t } = useTranslation();
+  // Every column but the repo as narrow as its content: with one short
+  // row the numbers otherwise spread across the card.
+  const narrow = " w-px whitespace-nowrap pl-5";
+  return (
+    <div className="mt-3.5">
+      <h4 className="mb-1 text-[11px] font-medium tracking-[.1em] text-faint uppercase">
+        {t("teams.recentScans")}
+      </h4>
+      <TableScroll>
+        <table className={table}>
+          <thead>
+            <tr>
+              <th className={th + " w-px whitespace-nowrap pr-5"}>
+                {t("teams.scanDay")}
+              </th>
+              <th className={th}>{t("teams.scanRepo")}</th>
+              <th className={thNum + narrow}>{t("teams.scanFiles")}</th>
+              <th className={thNum + narrow}>{t("teams.scanCritical")}</th>
+              <th className={thNum + narrow}>{t("teams.scanPullRequest")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recent.map((s) => (
+              <tr key={`${s.day}:${s.project}/${s.repo}`}>
+                <td
+                  className={td + " w-px pr-5 whitespace-nowrap tabular-nums"}
+                >
+                  {dayMonth(s.day)}
+                </td>
+                <td className={tdTag}>
+                  {s.project}/{s.repo}
+                </td>
+                <td className={tdNum + narrow}>
+                  {num(s.files_scanned)} / {num(s.files_total)}
+                </td>
+                <td className={tdNum + narrow}>{num(s.critical)}</td>
+                <td className={tdNum + narrow}>
+                  {s.pr_url ? (
+                    <a
+                      href={s.pr_url}
+                      rel="noopener"
+                      className="text-ink-dim hover:text-ink hover:underline"
+                    >
+                      {t("teams.scanOpen")}
+                    </a>
+                  ) : (
+                    <span className="text-faint">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
+    </div>
+  );
 }
 
 // The search. Client-side: /teams is the whole roster in one response, so
@@ -244,9 +369,9 @@ function ConfigRow({
   );
 }
 
-/** Configuration is collapsed by default; its summary keeps the four
+/** Configuration is collapsed by default; its summary keeps the five
  *  integration pills, so a closed card still answers "own bot? riptide?
- *  Almanach?". Open for the team a link names and for a search hit in the
+ *  Almanach? security scan?". Open for the team a link names and for a search hit in the
  *  excluded repos, which is otherwise behind the fold.
  *  Every row shows, set or not: an empty filter says so rather than
  *  vanishing. The author lists are COUNTS, never names: a roster of who
@@ -292,6 +417,7 @@ function Configuration({
           {pills.jira}
           {pills.riptide}
           {pills.almanach}
+          {pills.securityScan}
         </span>
       </summary>
       <div className="mt-2.5 grid gap-x-8 gap-y-4 md:grid-cols-2">
@@ -322,6 +448,12 @@ function Configuration({
           <ConfigRow label={t("teams.riptideLabel")}>{pills.riptide}</ConfigRow>
           <ConfigRow label={t("teams.almanachLabel")}>
             {pills.almanach}
+          </ConfigRow>
+          <ConfigRow label={t("teams.securityScanLabel")}>
+            {pills.securityScan}
+            {team.security_scan && (
+              <SecurityScanMeta scan={team.security_scan} />
+            )}
           </ConfigRow>
         </ConfigGroup>
         <ConfigGroup title={t("teams.filters")}>
@@ -882,6 +1014,7 @@ function TeamCard({
   focus: boolean;
 }) {
   const { t } = useTranslation();
+  const recent = team.security_scan?.recent ?? [];
   return (
     <Card
       id={cardId(team.slug)}
@@ -944,6 +1077,7 @@ function TeamCard({
           </tbody>
         </table>
       )}
+      {recent.length > 0 && <RecentScans recent={recent} />}
       {team.enabled ? (
         <Configuration
           team={team}

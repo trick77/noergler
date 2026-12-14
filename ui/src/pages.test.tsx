@@ -11,7 +11,8 @@ import { LivePage } from "./LivePage";
 import { FindingOutcomes, MetricsPage } from "./MetricsPage";
 import { RunsPage } from "./RunsPage";
 import { TeamsPage } from "./TeamsPage";
-import type { Live, Metrics, Run, Team } from "./api";
+import type { Live, Metrics, Run, SecurityScan, Team } from "./api";
+import i18n from "./i18n";
 
 /** serve answers each dashboard path from a table, so a page under test
  *  fetches exactly what it would in the browser. */
@@ -185,6 +186,22 @@ describe("LivePage", () => {
     expect(slots.children).toHaveLength(6);
     expect(await screen.findByText("PAY/ledger#1")).toBeDefined();
     expect(await screen.findByText("PAY/ledger#2")).toBeDefined();
+  });
+
+  // A security scan is a live item with no pull request behind it.
+  it("shows a running scan as plain text, no link", async () => {
+    serve({
+      live: {
+        ...live,
+        running: [{ ...live.running[0], tag: "PLAT/svc#scan" }],
+        waiting: [{ ...live.waiting[0], tag: "platform#scan" }],
+      },
+    });
+    render(<LivePage />);
+
+    const scan = await screen.findByText("PLAT/svc#scan");
+    expect(scan.closest("a")).toBeNull();
+    expect(screen.getByText("platform#scan").closest("a")).toBeNull();
   });
 
   // Most recently run first, skips and failures included: the page answers
@@ -1313,6 +1330,187 @@ describe("TeamsPage", () => {
     expect(pills[0].className).toMatch(/danger/);
     expect(pills[0].getAttribute("title")).toMatch(/token/);
     expect(screen.getAllByText("Almanach off")).toHaveLength(2);
+  });
+
+  const scan: SecurityScan = {
+    status: "on",
+    last_day: "2026-12-13",
+    counts: { critical: 2, not_critical: 5, dropped: 1 },
+    cost_30d_usd: "1.234",
+    unpriced_calls: 0,
+    recent: [
+      {
+        day: "2026-12-13",
+        project: "PAY",
+        repo: "ledger",
+        files_scanned: 40,
+        files_total: 120,
+        critical: 2,
+        pr_url:
+          "https://bitbucket.example.com/projects/PAY/repos/ledger/pull-requests/7",
+      },
+      {
+        day: "2026-12-12",
+        project: "PAY",
+        repo: "gateway",
+        files_scanned: 12,
+        files_total: 12,
+        critical: 0,
+        pr_url: null,
+      },
+    ],
+  };
+
+  // Off, on and no permission, in the summary and the open list alike; a
+  // server that sends no scan block reads as off.
+  it("shows the security scan pill in every state", async () => {
+    serve({
+      teams: {
+        teams: [
+          { ...teams[0], security_scan: scan },
+          {
+            ...teams[0],
+            slug: "data",
+            name: "Data",
+            security_scan: { ...scan, status: "no_permission", recent: [] },
+          },
+          {
+            ...teams[0],
+            slug: "web",
+            name: "Web",
+            security_scan: { ...scan, status: "off", recent: [] },
+          },
+          { ...teams[0], slug: "ops", name: "Ops" },
+        ],
+      },
+    });
+    render(<TeamsPage />);
+
+    const on = await screen.findAllByText("Security scan", {
+      selector: "span",
+    });
+    // The pill twice, plus the config row's label (a dt).
+    expect(on).toHaveLength(2);
+    expect(on[0].className).toMatch(/online/);
+    expect(on[0].getAttribute("title")).toMatch(/default reviewers/);
+    const denied = screen.getAllByText("Security scan: no permission");
+    expect(denied).toHaveLength(2);
+    expect(denied[0].className).toMatch(/ochre/);
+    expect(denied[0].getAttribute("title")).toMatch(/write permission/);
+    const off = screen.getAllByText("Security scan off");
+    expect(off).toHaveLength(4);
+    expect(off[0].getAttribute("title")).toMatch(
+      /PUT \/teams\/(web|ops)\/settings/,
+    );
+    expect(
+      screen.getAllByText("Security scan", { selector: "dt" }),
+    ).toHaveLength(4);
+  });
+
+  // Counts and cost, never a finding: unpriced is a word, never $0.00.
+  it("shows the last scan day, counters and cost", async () => {
+    serve({
+      teams: {
+        teams: [
+          { ...teams[0], security_scan: scan },
+          {
+            ...teams[0],
+            slug: "data",
+            name: "Data",
+            security_scan: {
+              ...scan,
+              counts: { critical: 1, not_critical: 0, dropped: 0 },
+              cost_30d_usd: null,
+              unpriced_calls: 3,
+            },
+          },
+          {
+            ...teams[0],
+            slug: "web",
+            name: "Web",
+            security_scan: { ...scan, last_day: null, recent: [] },
+          },
+        ],
+      },
+    });
+    render(<TeamsPage />);
+
+    const last = await screen.findAllByText("last scan 13 Dec");
+    // Web has not scanned yet: no line for it.
+    expect(last).toHaveLength(2);
+    // Cards by name: Data before Zahlungen.
+    const [data, pay] = last.map((el) => el.parentElement?.textContent ?? "");
+    expect(pay).toContain("2 critical · 5 not critical · 1 dropped · $1.23");
+    expect(data).toContain(
+      "1 critical · 0 not critical · 0 dropped · unpriced",
+    );
+    expect(data).not.toContain("$0.00");
+    // A null cost says unpriced already; no call count after it.
+    expect(data).not.toContain("calls unpriced");
+  });
+
+  it("lists recent scans, with and without a pull request", async () => {
+    serve({
+      teams: {
+        teams: [
+          { ...teams[0], security_scan: scan },
+          {
+            ...teams[0],
+            slug: "data",
+            name: "Data",
+            security_scan: { ...scan, recent: [] },
+          },
+        ],
+      },
+    });
+    render(<TeamsPage />);
+
+    // Only the team with scans gets the table.
+    const headings = await screen.findAllByText("Recent scans");
+    expect(headings).toHaveLength(1);
+    const rows = Array.from(
+      headings[0].parentElement?.querySelectorAll("tbody tr") ?? [],
+    ).map((r) =>
+      Array.from(r.querySelectorAll("td")).map((c) => c.textContent),
+    );
+    expect(rows).toEqual([
+      ["13 Dec", "PAY/ledger", "40 / 120", "2", "Open"],
+      ["12 Dec", "PAY/gateway", "12 / 12", "0", "—"],
+    ]);
+    const link = screen.getByRole("link", { name: "Open" });
+    expect(link.getAttribute("href")).toBe(scan.recent[0].pr_url);
+    expect(link.getAttribute("rel")).toBe("noopener");
+  });
+
+  it("words the security scan in German", async () => {
+    await i18n.changeLanguage("de");
+    try {
+      serve({
+        teams: {
+          teams: [
+            { ...teams[0], security_scan: scan },
+            {
+              ...teams[0],
+              slug: "data",
+              name: "Data",
+              security_scan: { ...scan, status: "no_permission" },
+            },
+          ],
+        },
+      });
+      render(<TeamsPage />);
+
+      expect(
+        await screen.findAllByText("Security-Scan: keine Berechtigung"),
+      ).toHaveLength(2);
+      expect(screen.getAllByText("Letzte Scans")).toHaveLength(2);
+      const last = screen.getAllByText(/^letzter Scan /);
+      expect(last[0].parentElement?.textContent).toContain(
+        "2 kritisch · 5 nicht kritisch · 1 verworfen",
+      );
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   // Collapsed by default: the list is there to open, the summary pills are
