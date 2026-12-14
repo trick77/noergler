@@ -382,6 +382,12 @@ type App struct {
 	// seeds new teams only, so a per-team default never reached the existing
 	// ones, and no team can lift these.
 	IgnoreAuthorGlobs []string
+	// IgnoreSourceBranchPrefixes (REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES,
+	// default `maloney/security-scan-`) are source-branch name prefixes,
+	// case-sensitive, whose PRs the webhook drops on every event: another
+	// service's PRs, possibly under noergler's own account, are no one's to
+	// review or answer. Instance-only: the other service is the instance's.
+	IgnoreSourceBranchPrefixes []string
 	// CreateTasks (REVIEW_CREATE_TASKS, default true) lets noergler touch
 	// Bitbucket tasks at all; a team's switch (Review.CreateTasks) only
 	// narrows it. Off is off (user, 2026-11-15: "off means off"): no task
@@ -562,10 +568,12 @@ func LoadInstance(lookup func(string) (string, bool)) (*App, error) {
 		},
 		AlmanachLimits:    AlmanachLimits{NoteMaxChars: positive(r, "ALMANACH_NOTE_MAX_CHARS", 24000)},
 		IgnoreAuthorGlobs: blankNone(r, lookup, "REVIEW_IGNORE_AUTHOR_GLOBS", []string{"*renovate*"}),
-		CreateTasks:       r.Bool("REVIEW_CREATE_TASKS", true),
-		TeamsConfigPath:   r.String("TEAMS_CONFIG", "teams.yaml"),
-		Teams:             map[string]*Team{},
-		Disabled:          map[string]string{},
+		IgnoreSourceBranchPrefixes: blankNone(r, lookup, "REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES",
+			[]string{"maloney/security-scan-"}),
+		CreateTasks:     r.Bool("REVIEW_CREATE_TASKS", true),
+		TeamsConfigPath: r.String("TEAMS_CONFIG", "teams.yaml"),
+		Teams:           map[string]*Team{},
+		Disabled:        map[string]string{},
 	}
 	app.Bitbucket.DisplayNamePattern = displayNamePattern(r, lookup)
 	if raw := r.Required("NOERGLER_SECRETS_KEY"); raw != "" {

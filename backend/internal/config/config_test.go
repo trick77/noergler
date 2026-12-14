@@ -140,6 +140,9 @@ func TestInstance_RequiredVarsAndDefaults(t *testing.T) {
 	if !reflect.DeepEqual(app.IgnoreAuthorGlobs, []string{"*renovate*"}) {
 		t.Errorf("ignore author globs default: %v", app.IgnoreAuthorGlobs)
 	}
+	if !reflect.DeepEqual(app.IgnoreSourceBranchPrefixes, []string{"maloney/security-scan-"}) {
+		t.Errorf("ignore source branch prefixes default: %v", app.IgnoreSourceBranchPrefixes)
+	}
 	if app.Server.Host != "0.0.0.0" || app.Server.Port != 8080 || app.Trust.Threshold != 256000 {
 		t.Errorf("server/trust defaults: %+v %+v", app.Server, app.Trust)
 	}

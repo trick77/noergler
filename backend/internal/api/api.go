@@ -88,6 +88,9 @@ type Deps struct {
 	BotUsername string
 	// IgnoreAuthorGlobs is config.App's, shown read-only in every team view.
 	IgnoreAuthorGlobs []string
+	// IgnoreSourceBranchPrefixes is config.App's: the webhook drops every
+	// event of a PR whose source branch starts with one. nil = none.
+	IgnoreSourceBranchPrefixes []string
 	// Dashboard is the review queue's read side, for the live panel.
 	Dashboard DashboardQueue
 	// DashboardStore is the read-only half of the store the dashboard uses.

@@ -44,11 +44,16 @@ review. The trigger is the shared bot's name, or, for a team that pushed its
 own Bitbucket bot (`PUT /teams/{team}/credentials`), that bot's: such a team
 posts as its bot and answers only to its `@`.
 
-Last before dispatch: a team whose own Bitbucket token cannot be worked with
+Then a team whose own Bitbucket token cannot be worked with
 (rejected, unreadable, another account's) gets no new work: a review, a
 comment or a draft handoff is acknowledged with `ignored` and nothing queued,
 until it pushes a working token. Merge, decline and delete events still pass,
 since Bitbucket never sends them again. No other team changes.
+
+Last before dispatch: a PR whose source branch starts with one of
+`REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES` (default `maloney/security-scan-`, the
+security scanner's PRs) is acknowledged with `ignored` on every event, merge,
+decline, delete and comments included: no review, no rollup, no answer.
 
 Events handled: `pr:opened`, `pr:from_ref_updated`, `pr:modified`, `pr:merged`,
 `pr:declined`, `pr:deleted`, `pr:comment:added`, `pr:comment:deleted`.

@@ -26,6 +26,7 @@ func Dump(app *App, log *slog.Logger) {
 	llmSection(log, "config.llm", app.LLM)
 	reviewSection(log, "config.review", app.Review)
 	section(log, "config.review.instance_only", kv{"ignore_author_globs", app.IgnoreAuthorGlobs},
+		kv{"ignore_source_branch_prefixes", app.IgnoreSourceBranchPrefixes},
 		kv{"create_tasks", app.CreateTasks})
 	jiraSection(log, "config.jira", app.Jira)
 	section(log, "config.server", kv{"host", app.Server.Host}, kv{"port", app.Server.Port}, kv{"public_url", app.Server.PublicURL})

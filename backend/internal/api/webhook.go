@@ -193,7 +193,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	// not processed until it pushes a working token. Lifecycle events
 	// (merged, declined, deleted, comment deleted) still pass, as in step 10:
 	// Bitbucket never redelivers them, and a lost rollup or purge stays
-	// lost. Last, so every refusal above still answers as it did. A rejected
+	// lost. After every team refusal, so each still answers as it did. A rejected
 	// token is proven again here first (rate-limited, bounded): a token
 	// re-enabled in Bitbucket unblocks on the next delivery.
 	if reviewEventKeys[eventKey] || eventKey == webhook.EventCommentAdded || eventKey == webhook.EventModified {
@@ -206,8 +206,36 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 13. Dispatch.
+	// 13. Another service's PRs (REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES), on
+	// every event, lifecycle and comments included: no review, rollup or
+	// answer, nothing queued. Last, so every refusal above still answers as
+	// it did.
+	if from := payload.PullRequest.FromRef.Branch(); from != "" {
+		if prefix, ok := matchedPrefix(from, d.IgnoreSourceBranchPrefixes); ok {
+			d.Log.InfoContext(ctx, "webhook ignored: source branch has an ignored prefix",
+				"project", project, "repo", repo, "pr_id", payload.PullRequest.ID, "event", eventKey,
+				"from", from, "prefix", prefix)
+			httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", ignoredSourceBranchReason})
+			return
+		}
+	}
+
+	// 14. Dispatch.
 	d.dispatch(ctx, w, rt, team, slug, project, repo, payload)
+}
+
+const ignoredSourceBranchReason = "source branch ignored by the instance"
+
+// matchedPrefix is the first of prefixes branch starts with. Plain and
+// case-sensitive: branch names are, and a glob could reach a person's branch.
+// An empty prefix never matches; it would drop every PR.
+func matchedPrefix(branch string, prefixes []string) (string, bool) {
+	for _, p := range prefixes {
+		if p != "" && strings.HasPrefix(branch, p) {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // dispatch routes an authenticated, owned PR event.
