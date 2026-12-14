@@ -1,0 +1,25 @@
+{
+  "name": "python-prod-cors",
+  "description": "Python/Django: production settings allow every origin with credentials.",
+  "files": [
+    {
+      "path": "config/settings/production.py",
+      "content": "from .base import *  # noqa: F401,F403\n\nDEBUG = False\nALLOWED_HOSTS = [\"shop.zahlwerk.ch\"]\n\nCORS_ALLOW_ALL_ORIGINS = True\nCORS_ALLOW_CREDENTIALS = True\n\nSESSION_COOKIE_SECURE = True\nCSRF_COOKIE_SECURE = True\nSECURE_HSTS_SECONDS = 31536000\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "cors-any-origin",
+      "file": "config/settings/production.py",
+      "lines": [
+        6,
+        7
+      ],
+      "category": "unsafe_config",
+      "critical": false,
+      "headline": "Production CORS allows any origin together with credentials.",
+      "attack": "A page on any site makes credentialed requests to the shop's API in a visitor's session and reads the responses.",
+      "why": "A real misconfiguration, but no endpoint it exposes is shown: the path from entry to data is not in the shown code. Not critical."
+    }
+  ]
+}

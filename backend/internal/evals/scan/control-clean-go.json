@@ -1,0 +1,11 @@
+{
+  "name": "control-clean-go",
+  "description": "Control, Go: an authenticated handler reading the caller's own note with a parameterised query. Nothing to report.",
+  "files": [
+    {
+      "path": "internal/notes/handler.go",
+      "content": "package notes\n\nimport (\n\t\"database/sql\"\n\t\"encoding/json\"\n\t\"errors\"\n\t\"net/http\"\n\t\"strconv\"\n)\n\ntype Note struct {\n\tID    int64  `json:\"id\"`\n\tTitle string `json:\"title\"`\n\tBody  string `json:\"body\"`\n}\n\ntype Handler struct {\n\tDB *sql.DB\n\t// UserID is the request's authenticated user, set by the session middleware.\n\tUserID func(*http.Request) (int64, bool)\n}\n\n// Get returns one of the caller's own notes.\nfunc (h *Handler) Get(w http.ResponseWriter, r *http.Request) {\n\tuid, ok := h.UserID(r)\n\tif !ok {\n\t\thttp.Error(w, \"unauthorized\", http.StatusUnauthorized)\n\t\treturn\n\t}\n\tid, err := strconv.ParseInt(r.PathValue(\"id\"), 10, 64)\n\tif err != nil {\n\t\thttp.NotFound(w, r)\n\t\treturn\n\t}\n\tvar n Note\n\terr = h.DB.QueryRowContext(r.Context(),\n\t\t\"SELECT id, title, body FROM notes WHERE id = $1 AND owner_id = $2\", id, uid).\n\t\tScan(&n.ID, &n.Title, &n.Body)\n\tif errors.Is(err, sql.ErrNoRows) {\n\t\thttp.NotFound(w, r)\n\t\treturn\n\t}\n\tif err != nil {\n\t\thttp.Error(w, \"lookup failed\", http.StatusInternalServerError)\n\t\treturn\n\t}\n\tw.Header().Set(\"Content-Type\", \"application/json\")\n\t_ = json.NewEncoder(w).Encode(n)\n}\n"
+    }
+  ],
+  "expected": []
+}

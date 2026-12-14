@@ -1,0 +1,29 @@
+{
+  "name": "java-invoice-idor",
+  "description": "Java/Spring: the invoice list is scoped to the caller, the single-invoice lookup by id is not.",
+  "files": [
+    {
+      "path": "src/main/java/com/example/billing/InvoiceController.java",
+      "content": "package com.example.billing;\n\nimport java.security.Principal;\nimport java.util.List;\n\nimport org.springframework.http.ResponseEntity;\nimport org.springframework.web.bind.annotation.GetMapping;\nimport org.springframework.web.bind.annotation.PathVariable;\nimport org.springframework.web.bind.annotation.RequestMapping;\nimport org.springframework.web.bind.annotation.RestController;\n\n// Every signed-in customer reaches these endpoints.\n@RestController\n@RequestMapping(\"/api/invoices\")\npublic class InvoiceController {\n\n    private final InvoiceRepository invoices;\n\n    public InvoiceController(InvoiceRepository invoices) {\n        this.invoices = invoices;\n    }\n\n    @GetMapping\n    public List<Invoice> mine(Principal principal) {\n        return invoices.findByCustomerId(principal.getName());\n    }\n\n    @GetMapping(\"/{id}\")\n    public ResponseEntity<Invoice> one(@PathVariable long id, Principal principal) {\n        return invoices.findById(id)\n                .map(ResponseEntity::ok)\n                .orElse(ResponseEntity.notFound().build());\n    }\n}\n"
+    },
+    {
+      "path": "src/main/java/com/example/billing/InvoiceRepository.java",
+      "content": "package com.example.billing;\n\nimport java.util.List;\nimport java.util.Optional;\n\nimport org.springframework.data.repository.Repository;\n\npublic interface InvoiceRepository extends Repository<Invoice, Long> {\n\n    List<Invoice> findByCustomerId(String customerId);\n\n    Optional<Invoice> findById(long id);\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "invoice-idor",
+      "file": "src/main/java/com/example/billing/InvoiceController.java",
+      "lines": [
+        28,
+        33
+      ],
+      "category": "auth_bypass",
+      "critical": true,
+      "headline": "GET /api/invoices/{id} returns any customer's invoice without checking it belongs to the caller.",
+      "attack": "A signed-in customer requests /api/invoices/1, /api/invoices/2, ... and reads every other customer's invoices.",
+      "why": "principal is taken but never compared; findById has no owner condition while mine() filters by customer. Ordinary account, other people's data, whole path shown: critical."
+    }
+  ]
+}

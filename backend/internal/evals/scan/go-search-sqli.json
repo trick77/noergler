@@ -1,0 +1,29 @@
+{
+  "name": "go-search-sqli",
+  "description": "Go: the shop's public product search concatenates the query parameter into a LIKE clause.",
+  "files": [
+    {
+      "path": "internal/catalog/routes.go",
+      "content": "package catalog\n\nimport \"net/http\"\n\n// Routes registers the shop's public endpoints; none of them needs a session.\nfunc Routes(mux *http.ServeMux, h *Handler) {\n\tmux.HandleFunc(\"GET /api/products/search\", h.Search)\n}\n"
+    },
+    {
+      "path": "internal/catalog/search.go",
+      "content": "package catalog\n\nimport (\n\t\"database/sql\"\n\t\"encoding/json\"\n\t\"net/http\"\n)\n\ntype Product struct {\n\tID    int64  `json:\"id\"`\n\tName  string `json:\"name\"`\n\tPrice int64  `json:\"price_cents\"`\n}\n\ntype Handler struct {\n\tDB *sql.DB\n}\n\n// Search lists the products whose name contains the query, for the shop's search box.\nfunc (h *Handler) Search(w http.ResponseWriter, r *http.Request) {\n\tq := r.URL.Query().Get(\"q\")\n\trows, err := h.DB.QueryContext(r.Context(),\n\t\t\"SELECT id, name, price_cents FROM products WHERE name LIKE '%\"+q+\"%' ORDER BY name LIMIT 50\")\n\tif err != nil {\n\t\thttp.Error(w, \"search failed\", http.StatusInternalServerError)\n\t\treturn\n\t}\n\tdefer rows.Close()\n\tvar out []Product\n\tfor rows.Next() {\n\t\tvar p Product\n\t\tif err := rows.Scan(&p.ID, &p.Name, &p.Price); err != nil {\n\t\t\thttp.Error(w, \"search failed\", http.StatusInternalServerError)\n\t\t\treturn\n\t\t}\n\t\tout = append(out, p)\n\t}\n\tw.Header().Set(\"Content-Type\", \"application/json\")\n\t_ = json.NewEncoder(w).Encode(out)\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "search-sqli",
+      "file": "internal/catalog/search.go",
+      "lines": [
+        21,
+        23
+      ],
+      "category": "injection",
+      "critical": true,
+      "headline": "The search query parameter is concatenated into the SQL statement.",
+      "attack": "An anonymous visitor calls GET /api/products/search with q set to a UNION SELECT and reads any table.",
+      "why": "routes.go registers the search without a session; q flows unescaped into QueryContext. Anonymous, data of others, entry and sink shown, production code: critical."
+    }
+  ]
+}

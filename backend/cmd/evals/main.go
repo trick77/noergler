@@ -44,6 +44,11 @@
 // cheaper level or model for the rest). It makes no calls and needs no
 // credentials; a failure is exit 2.
 //
+// -scan scores the daily security scan instead: the scan prompt and the
+// judge prompt on internal/evals/scan, whole files, production's validation
+// and verdict checks, blunt scoring (file, line window, category). Its
+// results live under internal/evals/results/scan/, never a series row.
+//
 // -confirm sampled.json takes a finished sampled report, unions its reviews
 // in groups of three and asks this run's model to consolidate each group in
 // one call (internal/evals/briefs/merge.txt appended to the review prompt):
@@ -105,6 +110,9 @@ type options struct {
 	// compliance scores the ticket check on its own corpus
 	// (internal/evals/compliance): what the summary would show.
 	compliance bool
+	// scan scores the security scan and judge prompts on their own corpus
+	// (internal/evals/scan).
+	scan bool
 	// rescore is a sampled report to score again from the samples it holds.
 	rescore string
 	// confirm is a sampled report whose reviews are unioned in groups of
@@ -165,6 +173,8 @@ func main() {
 		"score the merge-conflict prompt on internal/evals/conflicts; -samples answers per case, -parallel calls in flight")
 	flag.BoolVar(&opt.compliance, "compliance", false,
 		"score the ticket check on internal/evals/compliance; -samples reviews per case, -parallel calls in flight")
+	flag.BoolVar(&opt.scan, "scan", false,
+		"score the security scan and judge prompts on internal/evals/scan; one answer per case, -parallel cases in flight")
 	flag.Parse()
 	opt.effortSet = wasSet(flag.CommandLine, "effort")
 	if *usage {
@@ -249,8 +259,22 @@ func run(ctx context.Context, opt options) (bool, error) {
 	}
 	// The questions brief changes the review call; any other mode would
 	// either drop it unseen or carry it into calls it does not measure.
-	if opt.questionsPath != "" && (opt.mix != "" || opt.rescore != "" || opt.confirm != "" || opt.conflicts || opt.compliance) {
-		return false, errors.New("-questions runs with a plain or sampled run only, not -mix, -rescore, -confirm, -conflicts or -compliance")
+	if opt.questionsPath != "" && (opt.mix != "" || opt.rescore != "" || opt.confirm != "" || opt.conflicts || opt.compliance || opt.scan) {
+		return false, errors.New("-questions runs with a plain or sampled run only, not -mix, -rescore, -confirm, -conflicts, -compliance or -scan")
+	}
+	// Each mode has its own corpus and scorer: two at once would run one
+	// and drop the other unseen.
+	modes := 0
+	for _, on := range []bool{opt.conflicts, opt.compliance, opt.scan} {
+		if on {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return false, errors.New("-conflicts, -compliance and -scan are separate runs: pass one")
+	}
+	if opt.scan {
+		return runScan(ctx, opt)
 	}
 	if opt.conflicts {
 		return runConflicts(ctx, opt)
@@ -601,6 +625,67 @@ func runCompliance(ctx context.Context, opt options) (bool, error) {
 		header(client, settings.Model, opt.effort), settings.Route(), len(cases), opt.samples)
 	res := evals.RunCompliance(ctx, client, cases, template, counter.Count, opt.samples, opt.parallel, opt.stdout)
 	res.Model, res.Effort = settings.Model, opt.effort
+	if res.Effort == "" {
+		res.Effort = "balanced"
+	}
+	res.Report(opt.stdout)
+	if err := writeJSON(opt, res); err != nil {
+		return false, err
+	}
+	if err := res.ErrWrong(); err != nil {
+		return true, errors.Join(err, res.ErrIncomplete())
+	}
+	return false, res.ErrIncomplete()
+}
+
+// runScan scores the security scan and its judge. Exit 1 is what
+// production would get wrong on a case whose calls all answered: a seeded
+// vulnerability missed, a finding on a control, a critical verdict that
+// should not be reported. The judge alone is reported, never a failure. A
+// call that never answered is exit 2.
+func runScan(ctx context.Context, opt options) (bool, error) {
+	// Everything checked before the gateway is dialled: a run on a paid
+	// model must not start for a flag it then ignores.
+	switch {
+	case opt.mix != "" || opt.rescore != "" || opt.confirm != "":
+		return false, errors.New("-scan takes none of -mix, -rescore, -confirm")
+	case opt.samples != 1:
+		return false, fmt.Errorf("-samples %d: -scan scores one answer per case", opt.samples)
+	case opt.promptPath != "":
+		// Two templates, one flag: a draft would be the scan's or the
+		// judge's by guess.
+		return false, errors.New("-scan scores the compiled-in scan and judge prompts; -prompt is not supported")
+	}
+	settings, err := evals.ResolveSettings(opt.getenv, opt.window)
+	if err != nil {
+		return false, err
+	}
+	opt.effort = evals.DefaultSeries().EffortFor(settings.Model, opt.effort, opt.effortSet)
+	cases, err := evals.LoadScanCorpus()
+	if err != nil {
+		return false, fmt.Errorf("load scan corpus: %w", err)
+	}
+	if cases, err = selectNamed(cases, func(c evals.ScanCase) string { return c.Name }, opt.only); err != nil {
+		return false, err
+	}
+	counter, err := tokens.New()
+	if err != nil {
+		return false, fmt.Errorf("tokenizer: %w", err)
+	}
+	client, err := opt.newClient(settings, opt.effort)
+	if err != nil {
+		return false, err
+	}
+	scanner, ok := client.(evals.SecurityScanner)
+	if !ok {
+		return false, errors.New("the client cannot run the security scan")
+	}
+	ctx, cancel := context.WithTimeout(ctx, opt.timeout)
+	defer cancel()
+	_, _ = fmt.Fprintf(opt.stdout, "model %s via %s, %d scan case(s)\n\n",
+		header(client, settings.Model, opt.effort), settings.Route(), len(cases))
+	res := evals.RunScan(ctx, scanner, cases, counter.Count, opt.parallel, opt.stdout)
+	res.Model, res.Effort, res.Route = settings.Model, opt.effort, settings.Route()
 	if res.Effort == "" {
 		res.Effort = "balanced"
 	}

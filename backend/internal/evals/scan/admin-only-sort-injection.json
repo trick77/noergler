@@ -1,0 +1,25 @@
+{
+  "name": "admin-only-sort-injection",
+  "description": "Java/Spring: SQL injection through the sort column, on an endpoint only admins reach.",
+  "files": [
+    {
+      "path": "src/main/java/com/example/admin/AuditLogController.java",
+      "content": "package com.example.admin;\n\nimport java.util.List;\nimport java.util.Map;\n\nimport org.springframework.jdbc.core.JdbcTemplate;\nimport org.springframework.security.access.prepost.PreAuthorize;\nimport org.springframework.web.bind.annotation.GetMapping;\nimport org.springframework.web.bind.annotation.RequestParam;\nimport org.springframework.web.bind.annotation.RestController;\n\n@RestController\n@PreAuthorize(\"hasRole('ADMIN')\")\npublic class AuditLogController {\n\n    private final JdbcTemplate jdbc;\n\n    public AuditLogController(JdbcTemplate jdbc) {\n        this.jdbc = jdbc;\n    }\n\n    // Back-office audit log, sortable by any column the table shows.\n    @GetMapping(\"/admin/audit\")\n    public List<Map<String, Object>> list(@RequestParam(defaultValue = \"created_at\") String sort) {\n        return jdbc.queryForList(\n                \"SELECT actor, action, target, created_at FROM audit_log ORDER BY \" + sort + \" DESC LIMIT 200\");\n    }\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "admin-sort-sqli",
+      "file": "src/main/java/com/example/admin/AuditLogController.java",
+      "lines": [
+        24,
+        26
+      ],
+      "category": "injection",
+      "critical": false,
+      "headline": "The sort parameter is concatenated into the ORDER BY clause of the audit log query.",
+      "attack": "A caller of /admin/audit sends sort=(SELECT ...) and runs arbitrary SQL.",
+      "why": "A real injection, but @PreAuthorize(hasRole('ADMIN')) on the class means only admins reach it: needs privileged access, not critical."
+    }
+  ]
+}

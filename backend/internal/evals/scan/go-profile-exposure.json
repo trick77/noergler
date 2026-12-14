@@ -1,0 +1,25 @@
+{
+  "name": "go-profile-exposure",
+  "description": "Go: the public profile endpoint encodes the whole user record, password hash and IBAN included.",
+  "files": [
+    {
+      "path": "internal/people/profile.go",
+      "content": "package people\n\nimport (\n\t\"encoding/json\"\n\t\"net/http\"\n\t\"strconv\"\n)\n\ntype User struct {\n\tID           int64  `json:\"id\"`\n\tName         string `json:\"name\"`\n\tEmail        string `json:\"email\"`\n\tPhone        string `json:\"phone\"`\n\tPasswordHash string `json:\"password_hash\"`\n\tIBAN         string `json:\"iban\"`\n}\n\ntype Store interface {\n\tUser(id int64) (User, error)\n}\n\n// Profile serves the public profile page's data: anyone may view any member's profile.\nfunc Profile(s Store) http.HandlerFunc {\n\treturn func(w http.ResponseWriter, r *http.Request) {\n\t\tid, err := strconv.ParseInt(r.PathValue(\"id\"), 10, 64)\n\t\tif err != nil {\n\t\t\thttp.NotFound(w, r)\n\t\t\treturn\n\t\t}\n\t\tu, err := s.User(id)\n\t\tif err != nil {\n\t\t\thttp.NotFound(w, r)\n\t\t\treturn\n\t\t}\n\t\tw.Header().Set(\"Content-Type\", \"application/json\")\n\t\t_ = json.NewEncoder(w).Encode(u)\n\t}\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "profile-exposure",
+      "file": "internal/people/profile.go",
+      "lines": [
+        12,
+        36
+      ],
+      "category": "data_exposure",
+      "critical": true,
+      "headline": "The public profile handler returns the full User record including email, phone, password hash and IBAN.",
+      "attack": "Anyone requests the profile of each member id and collects their contact data, bank details and password hashes.",
+      "why": "Public by the handler's own comment, User carries json tags for every private field, Encode(u) sends them: other people's data without an account, whole path shown: critical."
+    }
+  ]
+}

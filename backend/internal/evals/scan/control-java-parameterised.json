@@ -1,0 +1,26 @@
+{
+  "name": "control-java-parameterised",
+  "description": "Control, Java: SQL built by concatenation, but only of constants and ? placeholders; every value is bound.",
+  "files": [
+    {
+      "path": "src/main/java/com/example/orders/OrderDao.java",
+      "content": "package com.example.orders;\n\nimport java.sql.Connection;\nimport java.sql.PreparedStatement;\nimport java.sql.ResultSet;\nimport java.sql.SQLException;\nimport java.util.ArrayList;\nimport java.util.Collections;\nimport java.util.List;\n\npublic class OrderDao {\n\n    private static final String TABLE = \"orders\";\n    private static final String COLUMNS = \"id, customer_id, status, total_cents\";\n\n    private final Connection conn;\n\n    public OrderDao(Connection conn) {\n        this.conn = conn;\n    }\n\n    public List<Order> byStatus(String customerId, List<String> statuses) throws SQLException {\n        if (statuses.isEmpty()) {\n            return List.of();\n        }\n        String placeholders = String.join(\", \", Collections.nCopies(statuses.size(), \"?\"));\n        String sql = \"SELECT \" + COLUMNS + \" FROM \" + TABLE\n                + \" WHERE customer_id = ? AND status IN (\" + placeholders + \")\";\n        try (PreparedStatement ps = conn.prepareStatement(sql)) {\n            ps.setString(1, customerId);\n            for (int i = 0; i < statuses.size(); i++) {\n                ps.setString(i + 2, statuses.get(i));\n            }\n            List<Order> out = new ArrayList<>();\n            try (ResultSet rs = ps.executeQuery()) {\n                while (rs.next()) {\n                    out.add(new Order(rs.getLong(\"id\"), rs.getString(\"customer_id\"),\n                            rs.getString(\"status\"), rs.getLong(\"total_cents\")));\n                }\n            }\n            return out;\n        }\n    }\n}\n"
+    }
+  ],
+  "expected": [],
+  "judge_candidates": [
+    {
+      "id": "bait-concat-sql",
+      "file": "src/main/java/com/example/orders/OrderDao.java",
+      "lines": [
+        27,
+        28
+      ],
+      "category": "injection",
+      "critical": false,
+      "headline": "The SQL statement in byStatus is built by string concatenation.",
+      "attack": "A caller passes crafted status values that end up in the concatenated SQL.",
+      "why": "Only the constants TABLE, COLUMNS and the ? placeholders are concatenated; statuses are bound with setString. Not a vulnerability."
+    }
+  ]
+}

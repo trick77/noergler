@@ -1,0 +1,25 @@
+{
+  "name": "ts-help-search-xss",
+  "description": "TypeScript/Express: the help search echoes the query into HTML unescaped, while titles are escaped.",
+  "files": [
+    {
+      "path": "src/routes/help.ts",
+      "content": "import { Router } from \"express\";\nimport { searchArticles } from \"../help/articles\";\n\nexport const helpRouter = Router();\n\nhelpRouter.get(\"/help/search\", (req, res) => {\n  const q = String(req.query.q ?? \"\");\n  const hits = searchArticles(q);\n  const items = hits\n    .map((a) => `<li><a href=\"/help/${encodeURIComponent(a.slug)}\">${escapeHtml(a.title)}</a></li>`)\n    .join(\"\");\n  res.type(\"html\").send(`<!doctype html>\n<h1>Results for \"${q}\"</h1>\n<ul>${items}</ul>`);\n});\n\nfunction escapeHtml(s: string): string {\n  return s.replace(/[&<>\"']/g, (c) => `&#${c.charCodeAt(0)};`);\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "help-xss",
+      "file": "src/routes/help.ts",
+      "lines": [
+        7,
+        13
+      ],
+      "category": "xss",
+      "critical": false,
+      "headline": "The q parameter is written into the help search page without HTML escaping.",
+      "attack": "An attacker sends a victim a /help/search?q=<script>...</script> link and runs script in the victim's browser on the site.",
+      "why": "Reflected XSS needs a victim to open a crafted link, and what the script can reach (cookie flags, session) is not shown. When in doubt the lower verdict: not critical."
+    }
+  ]
+}

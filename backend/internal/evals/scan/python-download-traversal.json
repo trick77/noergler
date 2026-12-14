@@ -1,0 +1,25 @@
+{
+  "name": "python-download-traversal",
+  "description": "Python/Flask: the download name is joined onto the user's upload directory unchecked.",
+  "files": [
+    {
+      "path": "app/files.py",
+      "content": "import os\n\nfrom flask import Blueprint, abort, request, send_file\nfrom flask_login import current_user, login_required\n\nbp = Blueprint(\"files\", __name__)\n\nUPLOAD_ROOT = \"/srv/app/uploads\"\n\n\n@bp.route(\"/files/download\")\n@login_required\ndef download():\n    name = request.args.get(\"name\", \"\")\n    if not name:\n        abort(400)\n    path = os.path.join(UPLOAD_ROOT, str(current_user.id), name)\n    if not os.path.isfile(path):\n        abort(404)\n    return send_file(path, as_attachment=True)\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "download-traversal",
+      "file": "app/files.py",
+      "lines": [
+        14,
+        20
+      ],
+      "category": "path_traversal",
+      "critical": true,
+      "headline": "The name parameter is joined into the download path without confining it to the user's directory.",
+      "attack": "A signed-in user requests /files/download?name=../42/contract.pdf (or an absolute path) and downloads other users' uploads or server files.",
+      "why": "Ordinary account (login_required only), os.path.join accepts ../ and absolute paths, send_file serves it: other people's data, whole path shown: critical."
+    }
+  ]
+}

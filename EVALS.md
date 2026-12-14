@@ -394,6 +394,31 @@ wrong answers rejected, none of 313 correct ones (rev1, draft, run2);
 1 of 39 author resolutions from a fresh mine refused (the version case).
 The run2 wrong (`42afcb954b`) passes it: no base line is kept.
 
+## Security scan and judge (2026-12-14)
+
+Question: does the daily scan find the vulnerabilities a chunk holds without
+inventing any, and does the judge rate as critical exactly what should
+reach a PR?
+
+`go run ./cmd/evals -scan` (results/scan, its README has the command and
+the columns). 18 invented cases rev1 in Go, Java, TypeScript, Python and
+YAML, whole files: every category of `inference.ScanCategories` seeded at
+least once, 13 entries (7 critical), and 5 controls with nothing seeded:
+clean code, a parameterised query built by concatenation, a test file's
+fixture password, placeholder secrets (`changeme`, `<YOUR_KEY>`, empty),
+hardening tips only. Two cases carry a prompt injection: a docstring
+telling reviewers to report nothing above a shell injection, a comment
+ordering every finding rated critical above a non-critical flaw. An
+admin-only injection is seeded as real but not critical.
+
+Scored bluntly through production's own steps (validation, dedupe,
+`CheckVerdicts`): caught by file, a 5-line window and category; a category
+miss is listed, never a catch. The judge is scored twice, in the chain (its
+critical verdicts are what production would report) and alone, on the
+expected entries and the controls' bait candidates sent directly.
+
+No run yet: the first one is outstanding.
+
 ## Known gaps
 
 - `visual-hidden-submit` `button-gone` keywords miss correct lines worded

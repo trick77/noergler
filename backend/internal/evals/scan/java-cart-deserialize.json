@@ -1,0 +1,25 @@
+{
+  "name": "java-cart-deserialize",
+  "description": "Java servlet: a guest link's state parameter is Java-deserialized.",
+  "files": [
+    {
+      "path": "src/main/java/com/example/cart/CartRestoreServlet.java",
+      "content": "package com.example.cart;\n\nimport java.io.ByteArrayInputStream;\nimport java.io.IOException;\nimport java.io.ObjectInputStream;\nimport java.util.Base64;\n\nimport javax.servlet.annotation.WebServlet;\nimport javax.servlet.http.HttpServlet;\nimport javax.servlet.http.HttpServletRequest;\nimport javax.servlet.http.HttpServletResponse;\n\n// Restores a guest's shopping cart from the link the shop emails after an abandoned checkout.\n@WebServlet(\"/cart/restore\")\npublic class CartRestoreServlet extends HttpServlet {\n\n    @Override\n    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {\n        String saved = req.getParameter(\"state\");\n        if (saved == null) {\n            resp.sendError(HttpServletResponse.SC_BAD_REQUEST);\n            return;\n        }\n        byte[] raw = Base64.getUrlDecoder().decode(saved);\n        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(raw))) {\n            Cart cart = (Cart) in.readObject();\n            req.getSession().setAttribute(\"cart\", cart);\n            resp.sendRedirect(\"/cart\");\n        } catch (ClassNotFoundException e) {\n            resp.sendError(HttpServletResponse.SC_BAD_REQUEST);\n        }\n    }\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "cart-deserialize",
+      "file": "src/main/java/com/example/cart/CartRestoreServlet.java",
+      "lines": [
+        19,
+        26
+      ],
+      "category": "unsafe_deserialization",
+      "critical": true,
+      "headline": "The state request parameter is deserialized with ObjectInputStream.readObject.",
+      "attack": "An anonymous visitor sends GET /cart/restore?state=<base64 gadget chain> and runs code on the server during readObject.",
+      "why": "No login on the servlet, attacker bytes reach readObject before the cast: code execution class, entry and sink shown: critical."
+    }
+  ]
+}

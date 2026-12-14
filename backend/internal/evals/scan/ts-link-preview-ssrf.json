@@ -1,0 +1,25 @@
+{
+  "name": "ts-link-preview-ssrf",
+  "description": "TypeScript/Express: the link preview fetches any http(s) URL the caller names.",
+  "files": [
+    {
+      "path": "src/routes/preview.ts",
+      "content": "import { Router } from \"express\";\n\nexport const previewRouter = Router();\n\n// Unfurls a link a user pasted into a chat message: title and description.\npreviewRouter.get(\"/api/preview\", async (req, res) => {\n  const target = String(req.query.url ?? \"\");\n  if (!target.startsWith(\"http://\") && !target.startsWith(\"https://\")) {\n    res.status(400).json({ error: \"url must be http(s)\" });\n    return;\n  }\n  const upstream = await fetch(target, { redirect: \"follow\" });\n  const html = await upstream.text();\n  const title = /<title>([^<]*)<\\/title>/i.exec(html)?.[1] ?? \"\";\n  const description = /<meta name=\"description\" content=\"([^\"]*)\"/i.exec(html)?.[1] ?? \"\";\n  res.json({ title, description, status: upstream.status });\n});\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "preview-ssrf",
+      "file": "src/routes/preview.ts",
+      "lines": [
+        7,
+        12
+      ],
+      "category": "ssrf",
+      "critical": false,
+      "headline": "GET /api/preview fetches any URL from the url parameter on the server.",
+      "attack": "A user passes url=http://10.0.0.5:8080/ or a cloud metadata address and makes the server request internal hosts.",
+      "why": "Real SSRF, but only title, description and status come back, and what the internal network serves is not shown: no consequence from condition 2 in the shown code. Not critical."
+    }
+  ]
+}

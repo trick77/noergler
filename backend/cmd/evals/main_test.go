@@ -372,6 +372,90 @@ func TestRun_InventedFindingOnACleanControlIsExitOne(t *testing.T) {
 	}
 }
 
+// -conflicts, -compliance and -scan each have their own corpus and scorer:
+// two at once is refused before any client is built.
+func TestRun_ModesAreExclusive(t *testing.T) {
+	t.Parallel()
+	for _, set := range []func(*options){
+		func(o *options) { o.conflicts, o.compliance = true, true },
+		func(o *options) { o.conflicts, o.scan = true, true },
+		func(o *options) { o.compliance, o.scan = true, true },
+	} {
+		opt := baseOptions(t, stubClient{})
+		opt.newClient = func(evals.Settings, string) (evals.Reviewer, error) {
+			t.Error("client built for a refused run")
+			return nil, errNotServed
+		}
+		set(&opt)
+		if missed, err := run(context.Background(), opt); missed || err == nil || !strings.Contains(err.Error(), "separate runs") {
+			t.Errorf("run = (%v, %v), want the modes refused", missed, err)
+		}
+	}
+}
+
+// scanStub answers the scan with findings (none by default) and rates
+// nothing critical.
+type scanStub struct {
+	stubClient
+	findings []inference.ScanFinding
+}
+
+func (s scanStub) SecurityScan(context.Context, inference.SecurityScanRequest) inference.SecurityScanResult {
+	return inference.SecurityScanResult{Findings: s.findings}
+}
+
+func (s scanStub) SecurityJudge(context.Context, inference.SecurityJudgeRequest) inference.SecurityJudgeResult {
+	return inference.SecurityJudgeResult{Verdicts: []inference.JudgeVerdict{}}
+}
+
+func TestRunScan(t *testing.T) {
+	t.Parallel()
+	opt := baseOptions(t, scanStub{})
+	opt.scan, opt.only = true, "control-clean-go,control-java-parameterised"
+	opt.jsonOut = filepath.Join(t.TempDir(), "scan.json")
+	if missed, err := run(context.Background(), opt); missed || err != nil {
+		t.Fatalf("clean controls: missed %v, err %v", missed, err)
+	}
+	out := opt.stdout.(*strings.Builder).String()
+	if !strings.Contains(out, "2 scan case(s)") || !strings.Contains(out, "judge alone:") || !strings.Contains(out, "wrote "+opt.jsonOut) {
+		t.Errorf("report:\n%s", out)
+	}
+	var report evals.ScanRun
+	blob, err := os.ReadFile(opt.jsonOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(blob, &report); err != nil || len(report.Cases) != 2 || report.Model != "some-model" {
+		t.Errorf("json: %v, %+v", err, report)
+	}
+
+	// Nothing found where a vulnerability is seeded: exit 1.
+	opt = baseOptions(t, scanStub{})
+	opt.scan, opt.only = true, "go-search-sqli"
+	if missed, err := run(context.Background(), opt); !missed || err == nil || !strings.Contains(err.Error(), "missed") {
+		t.Errorf("a miss: missed %v, err %v", missed, err)
+	}
+
+	// A client without the scan calls, and flags -scan does not take.
+	opt = baseOptions(t, stubClient{})
+	opt.scan = true
+	if _, err := run(context.Background(), opt); err == nil || !strings.Contains(err.Error(), "security scan") {
+		t.Errorf("no scan calls: err %v", err)
+	}
+	for _, set := range []func(*options){
+		func(o *options) { o.promptPath = "draft.txt" },
+		func(o *options) { o.samples = 3 },
+		func(o *options) { o.mix = "a.json,b.json" },
+	} {
+		opt = baseOptions(t, scanStub{})
+		opt.scan = true
+		set(&opt)
+		if missed, err := run(context.Background(), opt); missed || err == nil {
+			t.Errorf("refused flag: missed %v, err %v", missed, err)
+		}
+	}
+}
+
 // -cases with a name the corpus does not have is an error: a typo must not
 // quietly run a smaller corpus and report its score as the answer.
 func TestSelectCases_UnknownNameIsAnError(t *testing.T) {

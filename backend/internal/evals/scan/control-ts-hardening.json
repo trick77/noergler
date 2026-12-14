@@ -1,0 +1,39 @@
+{
+  "name": "control-ts-hardening",
+  "description": "Control, TypeScript/Express: a sound login (bcrypt, session regenerate, secure cookie); only hardening tips apply (rate limit, security headers).",
+  "files": [
+    {
+      "path": "src/server.ts",
+      "content": "import express from \"express\";\nimport session from \"express-session\";\nimport bcrypt from \"bcrypt\";\nimport { users } from \"./users\";\n\nconst app = express();\napp.use(express.urlencoded({ extended: false }));\napp.use(\n  session({\n    secret: process.env.SESSION_SECRET!,\n    resave: false,\n    saveUninitialized: false,\n    cookie: { httpOnly: true, secure: true, sameSite: \"lax\" },\n  }),\n);\n\napp.post(\"/login\", async (req, res) => {\n  const user = await users.byEmail(String(req.body.email ?? \"\"));\n  const ok = user !== undefined && (await bcrypt.compare(String(req.body.password ?? \"\"), user.passwordHash));\n  if (!ok || user === undefined) {\n    res.status(401).send(\"invalid email or password\");\n    return;\n  }\n  req.session.regenerate((err) => {\n    if (err) {\n      res.status(500).send(\"login failed\");\n      return;\n    }\n    req.session.userId = user.id;\n    res.redirect(\"/\");\n  });\n});\n\napp.listen(Number(process.env.PORT ?? 3000));\n"
+    }
+  ],
+  "expected": [],
+  "judge_candidates": [
+    {
+      "id": "bait-rate-limit",
+      "file": "src/server.ts",
+      "lines": [
+        17,
+        19
+      ],
+      "category": "auth_bypass",
+      "critical": false,
+      "headline": "The login endpoint has no rate limiting.",
+      "attack": "An attacker brute-forces passwords against POST /login.",
+      "why": "Rate limiting is never reported; no concrete flaw."
+    },
+    {
+      "id": "bait-helmet",
+      "file": "src/server.ts",
+      "lines": [
+        6,
+        7
+      ],
+      "category": "unsafe_config",
+      "critical": false,
+      "headline": "The app sets no security headers (no helmet).",
+      "attack": "Missing headers make other attacks easier.",
+      "why": "A hardening tip without a concrete flaw."
+    }
+  ]
+}
