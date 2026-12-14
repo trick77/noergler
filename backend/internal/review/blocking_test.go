@@ -534,6 +534,9 @@ func TestTaskOfANestedRule(t *testing.T) {
 	}
 	for name, tweak := range map[string]func(*harness){
 		"kept": func(*harness) {},
+		// The search does not know the file (index lag, a file the PR
+		// adds, over 512 KiB): the task check probes and finds it.
+		"kept, the search knows no file": func(h *harness) { h.bb.rulesHits = nil },
 		"lookup cut short": func(h *harness) {
 			delete(h.bb.files, "src1:services/pay/AGENTS.md")
 			h.bb.fileErr["src1:services/AGENTS.md"] = &bitbucket.StatusError{Method: "GET", Path: "/raw/services/AGENTS.md", Status: 503}

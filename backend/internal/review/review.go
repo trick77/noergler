@@ -377,7 +377,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// every file found, one left out of the prompt over the token limit too,
 	// since its rules still hold.
 	blockingRules, markedRules := r.blockingRules(ctx, prTag, md.name, rulesMD, nested)
-	existing = r.retireRemovedRules(ctx, key, prTag, sourceCommit, refID(pr.ToRef), md.name, existing, markedRules, rulesKnown)
+	existing = r.retireRemovedRules(ctx, key, prTag, sourceCommit, md.name, existing, markedRules, rulesKnown)
 	// Only an incremental review may retire a finding: on a full one every
 	// PR line is an added line, the buggy one too, so nothing would prove a
 	// fix. No id listed, nothing to claim.

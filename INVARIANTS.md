@@ -302,7 +302,12 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   branch, search failed, more than 100 files) = probe every ancestor,
   capped by count (each a Bitbucket call on the worker), shallow first so a
   cut drops deep dirs, never a module root; the first failed read ends the
-  lookup. Search answer memoized per commit like the probes. Files
+  lookup. Search answer (and "more than 100") memoized per commit like the
+  probes. Only whole-PR lookups (review, mention) search; a task check or
+  finding reply probes its file's ancestors: index lag, a file over 512
+  KiB or one the PR adds is absent from the search, and a task resolved on
+  that would be missing information taken for a removal. For the prompt
+  that gap is accepted. Files
   kept only by the token limit; limit off (0) still caps nested alone at
   7000 (a wide PR overflowed the context otherwise). Memo key is the commit, never a
   TTL or the last reviewed commit (a file added in an unseen commit is a new
