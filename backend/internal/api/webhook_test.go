@@ -88,6 +88,7 @@ func (f *fakeReviewer) String() string                 { return strings.Join(f.c
 type fakeQueue struct {
 	keys    []store.PRKey
 	tags    []string
+	names   []string // job names, in SubmitJob order
 	jobs    []queue.JobFunc
 	outcome string
 }
@@ -100,8 +101,9 @@ func (q *fakeQueue) Submit(key store.PRKey, _ *webhook.Payload, _ string) string
 	return "queued"
 }
 
-func (q *fakeQueue) SubmitJob(key store.PRKey, _, _ string, fn queue.JobFunc) string {
+func (q *fakeQueue) SubmitJob(key store.PRKey, _, name string, fn queue.JobFunc) string {
 	q.tags = append(q.tags, key.Tag())
+	q.names = append(q.names, name)
 	q.jobs = append(q.jobs, fn)
 	return "queued"
 }
@@ -113,13 +115,14 @@ func (q *fakeQueue) runAll() {
 }
 
 type harness struct {
-	srv  *httpapi.Server
-	q    *fakeQueue
-	rv   *fakeReviewer
-	rt   *teams.Runtime
-	reg  *teams.Registry
-	log  *slog.Logger
-	logs *bytes.Buffer
+	srv   *httpapi.Server
+	q     *fakeQueue
+	scans *fakeScanPRs
+	rv    *fakeReviewer
+	rt    *teams.Runtime
+	reg   *teams.Registry
+	log   *slog.Logger
+	logs  *bytes.Buffer
 }
 
 // setStore re-registers the routes with a settings store. The mux refuses a
@@ -128,7 +131,7 @@ func (h *harness) setStore(t *testing.T, db SettingsStore) {
 	t.Helper()
 	h.srv = newServer(h)
 	Register(h.srv, Deps{
-		Teams: h.reg, Queue: h.q, Log: h.log, Store: db, BotUsername: testBot,
+		Teams: h.reg, Queue: h.q, Log: h.log, Store: db, BotUsername: testBot, ScanPRs: h.scans,
 	})
 }
 
@@ -184,9 +187,10 @@ func newHarness(t *testing.T, tweak func(*config.Team)) *harness {
 		log,
 	)
 	q := &fakeQueue{}
+	scans := newFakeScanPRs()
 	srv := httpapi.New(reg.Status, log)
-	Register(srv, Deps{Teams: reg, Queue: q, Log: log, BotUsername: testBot, IgnoreAuthorGlobs: []string{"*renovate*"}})
-	return &harness{srv: srv, q: q, rv: rv, rt: rt, reg: reg, log: log, logs: &buf}
+	Register(srv, Deps{Teams: reg, Queue: q, Log: log, BotUsername: testBot, IgnoreAuthorGlobs: []string{"*renovate*"}, ScanPRs: scans})
+	return &harness{srv: srv, q: q, scans: scans, rv: rv, rt: rt, reg: reg, log: log, logs: &buf}
 }
 
 func sign(body []byte, secret string) string {

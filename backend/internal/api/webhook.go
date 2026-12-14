@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/trick77/noergler/internal/config"
+	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/teams"
 	"github.com/trick77/noergler/internal/webhook"
@@ -206,8 +207,66 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 12b. noergler's own security-scan PR. After every refusal above, so an
+	// excluded repo or a blocked account still answers as it did; before
+	// dispatch, so the PR never reaches a review, a rollup or the model.
+	bot := d.BotUsername
+	if _, own := rt.OwnBot(); own != "" {
+		bot = own
+	}
+	if webhook.IsScanPR(payload, bot) {
+		d.scanPR(ctx, w, rt, slug, project, repo, bot, payload)
+		return
+	}
+
 	// 13. Dispatch.
 	d.dispatch(ctx, w, rt, team, slug, project, repo, payload)
+}
+
+// scanPRIgnored is the one reason every ignored scan-PR event answers with.
+var scanPRIgnored = ignored{"ignored", "security scan pull request"}
+
+// scanPR routes an event on one of noergler's own security-scan PRs. A
+// review event or an edit is nothing to act on; merged, declined and
+// deleted stamp the scan PR and delete its branch; a human talking to
+// noergler there gets one fixed notice per thread. Never a review, a
+// rollup or a model call.
+func (d Deps) scanPR(ctx context.Context, w http.ResponseWriter, rt *teams.Runtime, slug, project, repo, bot string, p *webhook.Payload) {
+	key := store.PRKey{Project: project, Repo: repo, PRID: p.PullRequest.ID}
+
+	closed := map[string]string{
+		webhook.EventMerged:   store.ScanPRMerged,
+		webhook.EventDeclined: store.ScanPRDeclined,
+		webhook.EventDeleted:  store.ScanPRDeleted,
+	}
+	if state, ok := closed[p.EventKey]; ok {
+		d.Queue.SubmitJob(key, slug, "scan-pr-closed", func(ctx context.Context, _ teams.Scheduler) bool {
+			d.scanPRClosed(ctx, rt.ScanBitbucket(), key, state)
+			return false
+		})
+		httpx.WriteJSON(w, http.StatusOK, accepted{Status: "accepted", Reason: "scan-pr-closed", Queue: "queued"})
+		return
+	}
+
+	if p.EventKey == webhook.EventCommentAdded && p.Comment != nil {
+		c := p.Comment
+		text := c.Text
+		mentioned := webhook.MentionsBot(text, bot)
+		// A comment addressed to someone else is theirs (user, 2026-11-16).
+		if strings.TrimSpace(text) != "" && !strings.EqualFold(c.Author.Name, bot) &&
+			(mentioned || p.CommentParentID != 0) &&
+			(mentioned || !webhook.MentionsOther(text, bot)) {
+			d.Queue.SubmitJob(key, slug, "scan-pr-notice", func(ctx context.Context, _ teams.Scheduler) bool {
+				d.scanPRNotice(ctx, rt.ScanBitbucket(), rt.Team().Review.Language.Or(lang.Default), key, p, mentioned)
+				return false
+			})
+			httpx.WriteJSON(w, http.StatusOK, accepted{Status: "accepted", Reason: "scan-pr-notice", Queue: "queued"})
+			return
+		}
+	}
+
+	d.Log.DebugContext(ctx, "security scan PR event ignored", "event", p.EventKey, "pr_id", p.PullRequest.ID)
+	httpx.WriteJSON(w, http.StatusOK, scanPRIgnored)
 }
 
 // dispatch routes an authenticated, owned PR event.

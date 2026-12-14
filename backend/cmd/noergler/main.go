@@ -264,6 +264,7 @@ func serve(log *slog.Logger) error {
 		// ingress is the boundary.
 		Dashboard:      q,
 		DashboardStore: db,
+		ScanPRs:        db,
 	})
 
 	enabled, _ := reg.Status()

@@ -262,6 +262,40 @@ func TestIgnoredPRIsSkippedWithoutAnyAPICall(t *testing.T) {
 	}
 }
 
+// noergler's own security-scan PR is skipped before anything is read or
+// written: no Bitbucket call, no store row, no attempt. A human's PR from a
+// branch of that name is reviewed.
+func TestScanPRIsNeverReviewed(t *testing.T) {
+	scanPR := func(author string) *webhook.Payload {
+		p := prPayload(webhook.EventOpened)
+		p.PullRequest.FromRef.DisplayID = webhook.ScanBranchPrefix + "2026-12-14"
+		p.PullRequest.Author.User.Name = author
+		return p
+	}
+
+	h := newHarness(t, nil)
+	diffReads := 0
+	h.bb.onPRDiff = func() { diffReads++ }
+	h.r.reviewInline(context.Background(), scanPR("noergler"), true)
+	if diffReads != 0 || len(h.bb.Posted) != 0 || len(h.bb.FetchedC) != 0 || h.bb.DefaultBranchCalls != 0 {
+		t.Errorf("Bitbucket touched: diff reads %d, posted %d, fetched %v, default branch %d",
+			diffReads, len(h.bb.Posted), h.bb.FetchedC, h.bb.DefaultBranchCalls)
+	}
+	if len(h.st.Upserts) != 0 || len(h.st.Attempts) != 0 || len(h.st.Runs) != 0 {
+		t.Errorf("store written: upserts %d, attempts %d, runs %d", len(h.st.Upserts), len(h.st.Attempts), len(h.st.Runs))
+	}
+	if len(h.llm.Reviews) != 0 {
+		t.Error("a scan PR reached the model")
+	}
+
+	h = newHarness(t, nil)
+	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
+	h.r.reviewInline(context.Background(), scanPR("alice"), false)
+	if len(h.llm.Reviews) != 1 {
+		t.Errorf("a human's PR from a scan-named branch: %d reviews, want 1", len(h.llm.Reviews))
+	}
+}
+
 // A 404 on the tracked summary means the user deleted it. Anything else must
 // NOT silence a live PR.
 func TestDeletedSummaryIgnoresButTransientErrorProceeds(t *testing.T) {

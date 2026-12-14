@@ -8,6 +8,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -92,6 +93,15 @@ type Deps struct {
 	Dashboard DashboardQueue
 	// DashboardStore is the read-only half of the store the dashboard uses.
 	DashboardStore DashboardStore
+	// ScanPRs is the store as the webhook's scan-PR jobs use it.
+	ScanPRs ScanPRStore
+}
+
+// ScanPRStore is the store as noergler's own security-scan PRs need it on
+// the webhook: closing one, and the one notice per comment thread.
+type ScanPRStore interface {
+	CloseScanPR(ctx context.Context, project, repo string, prID int, state string) (store.ScanPR, bool, error)
+	ClaimScanNotice(ctx context.Context, project, repo string, prID, rootCommentID int) (bool, error)
 }
 
 // getTeamOrPage shares /teams/{team} between the team's own API and the

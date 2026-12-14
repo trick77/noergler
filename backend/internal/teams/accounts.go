@@ -316,6 +316,7 @@ type ScanBitbucket interface {
 	EditFile(ctx context.Context, project, repo, branch, path, sourceCommitID, message string, content []byte) (string, error)
 	PostPRComment(ctx context.Context, project, repo string, prID int, text string) (int, int, error)
 	ReplyToComment(ctx context.Context, project, repo string, prID, parentCommentID int, text string) (int, error)
+	FetchPRComment(ctx context.Context, project, repo string, prID, commentID int) (*bitbucket.Comment, error)
 	CommentURL(project, repo string, prID, commentID int) string
 
 	ListProjectRepos(ctx context.Context, project string) ([]bitbucket.Repo, error)

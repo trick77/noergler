@@ -40,7 +40,8 @@ const nanoPerUSD = 1_000_000_000.0
 //
 // The order of the guards below is deliberate and fixed, not incidental.
 // The "Guard order" block in review_test.go pins it guard by guard
-// (TestReviewRequiresAProjectAndRepo, TestSkipsDisallowedAuthorAndIgnoredActor,
+// (TestReviewRequiresAProjectAndRepo, TestScanPRIsNeverReviewed,
+// TestSkipsDisallowedAuthorAndIgnoredActor,
 // TestIgnoredPRIsSkippedWithoutAnyAPICall,
 // TestDeletedSummaryIgnoresButTransientErrorProceeds, TestOptOutBranchKeyword,
 // TestAgentsMDGates, TestCostCap). Two rules run through all of it:
@@ -59,6 +60,15 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	}
 	project, repo := key.Project, key.Repo
 	kind := runKind(skipAuthorCheck)
+
+	// 1a. noergler's own security-scan PR is never reviewed. The webhook
+	// keeps it away already; this holds for any other way in. Before the
+	// HTTP scope and every store write: a scan PR gets no pull_requests row
+	// and no attempt.
+	if webhook.IsScanPR(payload, r.bitbucket.BotUsername()) {
+		r.log.InfoContext(ctx, prTag+": noergler's security-scan PR, skipping")
+		return nil, ctx, false
+	}
 
 	// Per-review HTTP accounting. The bitbucket and jira transports already
 	// record into the scope; without one opened here every count was dropped
