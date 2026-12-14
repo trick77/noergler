@@ -61,6 +61,15 @@ type Store interface {
 	InsertScanFindings(ctx context.Context, fs []store.ScanFinding) ([]int64, error)
 	ScanVerdicts(ctx context.Context, project, repo string, fingerprints []string) (map[string]store.ScanFinding, error)
 	SetScanVerdict(ctx context.Context, id int64, status, judgeReason string, proof []string) error
+
+	// The report (report.go).
+	ScanByID(ctx context.Context, id int64) (store.Scan, bool, error)
+	ReportableScanFindings(ctx context.Context, team string) ([]store.ScanFinding, error)
+	MarkScanFindingReported(ctx context.Context, id, scanPRID int64, commentID int) error
+	OpenScanPR(ctx context.Context, project, repo string) (store.ScanPR, bool, error)
+	InsertScanPR(ctx context.Context, p store.ScanPR) (int64, error)
+	SetScanPROpen(ctx context.Context, id int64, prID int) error
+	CloseScanPR(ctx context.Context, project, repo string, prID int, state string) (store.ScanPR, bool, error)
 }
 
 // LLM is the team's gateway client as the scan uses it.
@@ -287,7 +296,10 @@ func (r *Runner) pick(ctx context.Context, team string, day time.Time) step {
 		return stepEnd
 	}
 
-	r.reportPending(ctx, team)
+	// What an earlier day left unreported (no permission, a failure) goes
+	// out before anything is scanned, with no model call. The outcome is
+	// that day's, already stamped: nothing to record here.
+	r.reportPending(ctx, team, day)
 
 	sctx, cancel := context.WithTimeout(ctx, stageTimeout)
 	defer cancel()
@@ -778,13 +790,13 @@ func (r *Runner) nextStep(ctx context.Context, team string, day time.Time, sc st
 }
 
 // finishDay reports what is pending, then stamps the day finished. A
-// report outcome (no permission) wins over the scan's.
+// report outcome (no permission, report failed) wins over the scan's.
 func (r *Runner) finishDay(ctx context.Context, team string, day time.Time, sc *store.Scan, outcome string) {
 	tag := teamTag(team)
 	if sc != nil {
 		tag = scanTag(*sc)
 	}
-	if o := r.reportPending(ctx, team); o != "" {
+	if o := r.reportPending(ctx, team, day); o != "" {
 		outcome = o
 	}
 	sctx, cancel := context.WithTimeout(ctx, stageTimeout)

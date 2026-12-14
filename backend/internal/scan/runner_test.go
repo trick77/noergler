@@ -25,8 +25,117 @@ type fakeStore struct {
 	scans    []*store.Scan
 	calls    []store.ScanCall
 	findings []*store.ScanFinding
+	prs      []*store.ScanPR
 	clock    time.Time
 	failCall bool // InsertScanCall fails
+	// event records the report's store writes into the harness's one
+	// ordered log of calls; nil = none.
+	event func(string)
+}
+
+func (s *fakeStore) record(e string) {
+	if s.event != nil {
+		s.event(e)
+	}
+}
+
+func (s *fakeStore) ScanByID(_ context.Context, id int64) (store.Scan, bool, error) {
+	if id < 1 || int(id) > len(s.scans) {
+		return store.Scan{}, false, nil
+	}
+	return *s.scans[id-1], true, nil
+}
+
+// live reports whether the scan PR row id is opening or open.
+func (s *fakeStore) live(id int64) bool {
+	for _, p := range s.prs {
+		if p.ID == id {
+			return p.State == store.ScanPROpening || p.State == store.ScanPROpen
+		}
+	}
+	return false
+}
+
+// ReportableScanFindings is the store's query: critical (or a repeat of a
+// critical row), unreported, no row of the same fingerprint in a live
+// scan PR; by project, repo, id.
+func (s *fakeStore) ReportableScanFindings(_ context.Context, team string) ([]store.ScanFinding, error) {
+	var out []store.ScanFinding
+	for _, f := range s.findings {
+		if f.TeamSlug != team || f.ReportedAt != nil {
+			continue
+		}
+		critical := f.Status == store.ScanFindingCritical ||
+			(f.Status == store.ScanFindingRepeat && f.RepeatOf != nil && s.findings[*f.RepeatOf-1].Status == store.ScanFindingCritical)
+		if !critical {
+			continue
+		}
+		inLive := false
+		for _, x := range s.findings {
+			if x.Project == f.Project && x.Repo == f.Repo && x.Fingerprint == f.Fingerprint && x.ScanPRID != nil && s.live(*x.ScanPRID) {
+				inLive = true
+			}
+		}
+		if !inLive {
+			out = append(out, *f)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b store.ScanFinding) int {
+		return strings.Compare(a.Project+"\x00"+a.Repo, b.Project+"\x00"+b.Repo)
+	})
+	return out, nil
+}
+
+func (s *fakeStore) MarkScanFindingReported(_ context.Context, id, scanPRID int64, commentID int) error {
+	f := s.findings[id-1]
+	at := s.tick()
+	cid := int64(commentID)
+	f.ScanPRID, f.CommentID, f.ReportedAt = &scanPRID, &cid, &at
+	s.record(fmt.Sprintf("Mark %d", id))
+	return nil
+}
+
+func (s *fakeStore) OpenScanPR(_ context.Context, project, repo string) (store.ScanPR, bool, error) {
+	for _, p := range s.prs {
+		if p.Project == project && p.Repo == repo && s.live(p.ID) {
+			return *p, true, nil
+		}
+	}
+	return store.ScanPR{}, false, nil
+}
+
+// InsertScanPR refuses a second live row of the repo, like the partial
+// unique index.
+func (s *fakeStore) InsertScanPR(ctx context.Context, p store.ScanPR) (int64, error) {
+	if _, ok, _ := s.OpenScanPR(ctx, p.Project, p.Repo); ok {
+		return 0, fmt.Errorf("duplicate key value violates unique constraint \"security_scan_prs_live_idx\"")
+	}
+	p.ID = int64(len(s.prs) + 1)
+	p.State = store.ScanPROpening
+	p.PRID = nil
+	p.CreatedAt = s.tick()
+	s.prs = append(s.prs, &p)
+	s.record("InsertScanPR " + p.Branch + "@" + p.CommitID)
+	return p.ID, nil
+}
+
+func (s *fakeStore) SetScanPROpen(_ context.Context, id int64, prID int) error {
+	p := s.prs[id-1]
+	p.PRID, p.State = &prID, store.ScanPROpen
+	s.record(fmt.Sprintf("SetScanPROpen %d #%d", id, prID))
+	return nil
+}
+
+func (s *fakeStore) CloseScanPR(_ context.Context, project, repo string, prID int, state string) (store.ScanPR, bool, error) {
+	for _, p := range s.prs {
+		if p.Project == project && p.Repo == repo && p.PRID != nil && *p.PRID == prID && s.live(p.ID) {
+			at := s.tick()
+			p.State, p.ClosedAt = state, &at
+			s.record(fmt.Sprintf("CloseScanPR #%d %s", prID, state))
+			return *p, true, nil
+		}
+	}
+	return store.ScanPR{}, false, nil
 }
 
 func newFakeStore() *fakeStore {
@@ -181,6 +290,20 @@ type fakeRepo struct {
 	files    map[string]string
 	commits  map[string]bool // commits ListFiles knows; nil = only commit
 	listErr  error
+
+	// The report's side.
+	id        int
+	refs      map[string]string // branches beside branch: name -> head
+	reviewers []string
+	prs       []*fakePR
+}
+
+// fakePR is a PR the report opened (or a test put there); id = index+1.
+type fakePR struct {
+	from, to, title, desc string
+	reviewers             []string
+	state                 string
+	comments              []string
 }
 
 type fakeBB struct {
@@ -190,6 +313,11 @@ type fakeBB struct {
 	repos    map[string]*fakeRepo
 	fetches  []string
 	failFrom map[string]int // path -> the first fetch (1-based) that fails with a 500
+	// errs is each method's scripted answers, one per call in order
+	// (nil = the call works); past the end every call works.
+	errs     map[string][]error
+	comments int // the last comment id handed out
+	marks    int // marker commits made
 }
 
 func (b *fakeBB) onWorker(what string) {
@@ -197,6 +325,144 @@ func (b *fakeBB) onWorker(what string) {
 		b.h.t.Errorf("Bitbucket %s called while an infer runs", what)
 	}
 	b.h.bbCalls++
+}
+
+// call records a report call in the harness's event log and returns its
+// scripted error.
+func (b *fakeBB) call(method, detail string) error {
+	b.onWorker(method)
+	b.h.events = append(b.h.events, strings.TrimSpace(method+" "+detail))
+	q := b.errs[method]
+	if len(q) == 0 {
+		return nil
+	}
+	b.errs[method] = q[1:]
+	return q[0]
+}
+
+func status(code int) error { return &bitbucket.StatusError{Method: "X", Path: "/x", Status: code} }
+
+func (b *fakeBB) BotUsername() string { return "noergler-bot" }
+
+func (b *fakeBB) BrowseURL(project, repo, path, at string, line int) string {
+	return fmt.Sprintf("https://bb.example/projects/%s/repos/%s/browse/%s?at=%s#%d", project, repo, path, at, line)
+}
+
+func (b *fakeBB) CreateBranch(_ context.Context, project, slug, name, start string) error {
+	if err := b.call("CreateBranch", name+"@"+start); err != nil {
+		return err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return err
+	}
+	if r.refs == nil {
+		r.refs = map[string]string{}
+	}
+	r.refs[name] = start
+	return nil
+}
+
+func (b *fakeBB) DeleteBranch(_ context.Context, project, slug, name string) error {
+	if err := b.call("DeleteBranch", name); err != nil {
+		return err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return err
+	}
+	if _, ok := r.refs[name]; !ok {
+		return status(404)
+	}
+	delete(r.refs, name)
+	return nil
+}
+
+func (b *fakeBB) EditFile(_ context.Context, project, slug, branch, path, source, _ string, _ []byte) (string, error) {
+	if err := b.call("EditFile", fmt.Sprintf("%s %s source=%q", branch, path, source)); err != nil {
+		return "", err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := r.refs[branch]; !ok {
+		return "", status(404)
+	}
+	b.marks++
+	commit := fmt.Sprintf("m%d", b.marks)
+	r.refs[branch] = commit
+	return commit, nil
+}
+
+func (b *fakeBB) DefaultReviewers(_ context.Context, project, slug string, repoID int, from, to string) ([]string, error) {
+	if err := b.call("DefaultReviewers", fmt.Sprintf("%d %s->%s", repoID, from, to)); err != nil {
+		return nil, err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return nil, err
+	}
+	return r.reviewers, nil
+}
+
+func (b *fakeBB) CreatePR(_ context.Context, project, slug string, pr bitbucket.NewPR) (int, error) {
+	if err := b.call("CreatePR", fmt.Sprintf("%s->%s reviewers=%s", pr.FromBranch, pr.ToBranch, strings.Join(pr.Reviewers, ","))); err != nil {
+		return 0, err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return 0, err
+	}
+	r.prs = append(r.prs, &fakePR{from: pr.FromBranch, to: pr.ToBranch, title: pr.Title, desc: pr.Description,
+		reviewers: pr.Reviewers, state: "OPEN"})
+	return len(r.prs), nil
+}
+
+func (b *fakeBB) PRState(_ context.Context, project, slug string, prID int) (string, error) {
+	if err := b.call("PRState", fmt.Sprintf("#%d", prID)); err != nil {
+		return "", err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return "", err
+	}
+	if prID < 1 || prID > len(r.prs) {
+		return "", status(404)
+	}
+	return r.prs[prID-1].state, nil
+}
+
+func (b *fakeBB) PRByBranch(_ context.Context, project, slug, branch string) (int, string, bool, error) {
+	if err := b.call("PRByBranch", branch); err != nil {
+		return 0, "", false, err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return 0, "", false, err
+	}
+	for i := len(r.prs) - 1; i >= 0; i-- {
+		if r.prs[i].from == branch {
+			return i + 1, r.prs[i].state, true, nil
+		}
+	}
+	return 0, "", false, nil
+}
+
+func (b *fakeBB) PostPRComment(_ context.Context, project, slug string, prID int, text string) (int, int, error) {
+	if err := b.call("PostPRComment", fmt.Sprintf("#%d", prID)); err != nil {
+		return 0, 0, err
+	}
+	r, err := b.repo(project, slug)
+	if err != nil {
+		return 0, 0, err
+	}
+	if prID < 1 || prID > len(r.prs) {
+		return 0, 0, status(404)
+	}
+	r.prs[prID-1].comments = append(r.prs[prID-1].comments, text)
+	b.comments++
+	return b.comments, 0, nil
 }
 
 func (b *fakeBB) repo(project, slug string) (*fakeRepo, error) {
@@ -219,12 +485,14 @@ func (b *fakeBB) ListProjectRepos(_ context.Context, project string) ([]bitbucke
 }
 
 func (b *fakeBB) RepoInfo(_ context.Context, project, slug string) (bitbucket.Repo, error) {
-	b.onWorker("RepoInfo")
+	if err := b.call("RepoInfo", slug); err != nil {
+		return bitbucket.Repo{}, err
+	}
 	r, err := b.repo(project, slug)
 	if err != nil {
 		return bitbucket.Repo{}, err
 	}
-	return bitbucket.Repo{Project: project, Slug: slug, Archived: r.archived}, nil
+	return bitbucket.Repo{ID: r.id, Project: project, Slug: slug, Archived: r.archived}, nil
 }
 
 func (b *fakeBB) DefaultBranch(_ context.Context, project, slug string) (string, error) {
@@ -237,10 +505,15 @@ func (b *fakeBB) DefaultBranch(_ context.Context, project, slug string) (string,
 }
 
 func (b *fakeBB) BranchHead(_ context.Context, project, slug, branch string) (string, bool, error) {
-	b.onWorker("BranchHead")
+	if err := b.call("BranchHead", branch); err != nil {
+		return "", false, err
+	}
 	r, err := b.repo(project, slug)
 	if err != nil {
 		return "", false, err
+	}
+	if head, ok := r.refs[branch]; ok {
+		return head, true, nil
 	}
 	if branch != r.branch || r.commit == "" {
 		return "", false, nil
@@ -285,7 +558,9 @@ func (b *fakeBB) ListFiles(_ context.Context, project, slug, at string) ([]strin
 }
 
 func (b *fakeBB) FetchFileContent(_ context.Context, project, slug, commit, path string) (string, error) {
-	b.onWorker("FetchFileContent")
+	if err := b.call("FetchFileContent", path+"@"+commit); err != nil {
+		return "", err
+	}
 	b.fetches = append(b.fetches, path)
 	if n := b.failFrom[path]; n > 0 && countOf(b.fetches, path) >= n {
 		return "", &bitbucket.StatusError{Status: 500}
@@ -420,10 +695,13 @@ type harness struct {
 	r        *Runner
 	inInfer  bool
 	bbCalls  int
+	// events is every Bitbucket call and report store write, in order.
+	events []string
 }
 
 func newHarness(t *testing.T, repos map[string]*fakeRepo) *harness {
 	h := &harness{t: t, st: newFakeStore(), q: &fakeQueue{}, known: true, max: 100, chunk: 100}
+	h.st.event = func(e string) { h.events = append(h.events, e) }
 	h.bb = &fakeBB{h: h, project: "P", repos: repos}
 	h.llm = &fakeLLM{h: h, ceiling: 100_000}
 	cfg := &config.Team{Slug: testTeamSlug, Projects: []config.ProjectScope{{Key: "P"}}}
@@ -1100,5 +1378,37 @@ func TestRunner_storeErrorEndsCleanly(t *testing.T) {
 	h.drain()
 	if h.outcome(day1) != DayCompleted {
 		t.Errorf("outcome after resume = %q", h.outcome(day1))
+	}
+}
+
+// A report outcome is the day's; what it left goes out on the next day's
+// pick, before any model call.
+func TestRunner_reportOutcome(t *testing.T) {
+	h := newHarness(t, oneRepo("a.go"))
+	h.llm.scan = []inference.SecurityScanResult{scanOK(finding("a.go", 2, "a-002"))}
+	h.llm.judge = []inference.SecurityJudgeResult{
+		{Verdicts: []inference.JudgeVerdict{verdict(1, inference.VerdictCritical, "critical", "a-002")}},
+	}
+	h.bb.errs = map[string][]error{"CreateBranch": {status(403)}}
+	h.pick(day1)
+	h.drain()
+	if h.outcome(day1) != store.ScanDayReportNoPermission {
+		t.Fatalf("outcome = %q", h.outcome(day1))
+	}
+	if f := h.st.findings[0]; f.Status != store.ScanFindingCritical || f.ReportedAt != nil {
+		t.Fatalf("finding = %+v", f)
+	}
+
+	scans := len(h.llm.scanned)
+	h.pick(day2) // runs the report, then queues the chunk
+	if f := h.st.findings[0]; f.ReportedAt == nil {
+		t.Error("finding not reported by the next pick")
+	}
+	if len(h.llm.scanned) != scans {
+		t.Error("model called before the report")
+	}
+	h.drain()
+	if h.outcome(day2) != DayCompleted {
+		t.Errorf("day 2 outcome = %q", h.outcome(day2))
 	}
 }

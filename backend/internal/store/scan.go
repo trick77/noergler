@@ -119,6 +119,20 @@ func (s *Store) RunningScan(ctx context.Context, team string) (Scan, bool, error
 	return sc, true, nil
 }
 
+// ScanByID is one scan in any status; ok false when there is none.
+func (s *Store) ScanByID(ctx context.Context, id int64) (Scan, bool, error) {
+	var sc Scan
+	err := s.pool.QueryRow(ctx, `SELECT `+scanColumns+` FROM security_scans WHERE id = $1`, id).
+		Scan(scanTargets(&sc)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Scan{}, false, nil
+	}
+	if err != nil {
+		return Scan{}, false, err
+	}
+	return sc, true, nil
+}
+
 // AdvanceScan moves a running scan's cursor to where the next chunk starts
 // and adds the chunk's file counts.
 func (s *Store) AdvanceScan(ctx context.Context, id int64, nextPath string, nextLine, scannedDelta, skippedDelta int) error {

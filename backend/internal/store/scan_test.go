@@ -196,6 +196,17 @@ func TestScan_OneRunningPerTeam(t *testing.T) {
 	if _, ok, _ := s.RunningScan(ctx, "platform"); ok {
 		t.Error("ended scan still running")
 	}
+	byID, ok, err := s.ScanByID(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("ScanByID = %v, %v", ok, err)
+	}
+	if byID.ID != id || byID.Branch != "master" || byID.CommitID != "c1" || byID.Status != ScanCompleted ||
+		byID.Repo != "a" || byID.FinishedAt == nil {
+		t.Errorf("ScanByID = %+v", byID)
+	}
+	if _, ok, err := s.ScanByID(ctx, -1); err != nil || ok {
+		t.Errorf("ScanByID of no scan = %v, %v", ok, err)
+	}
 	id2, err := s.StartScan(ctx, other)
 	if err != nil {
 		t.Fatalf("scan after the end: %v", err)
