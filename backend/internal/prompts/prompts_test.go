@@ -19,6 +19,8 @@ func TestPromptsAreEmbedded(t *testing.T) {
 		"fix commit":     {FindingFix, "{commit_language}"},
 		"merge conflict": {MergeConflict, "{conflicts}"},
 		"almanach note":  {AlmanachNote, "{note_limit}"},
+		"security scan":  {SecurityScan, "{scan_files}"},
+		"security judge": {SecurityJudge, "{judge_files}"},
 	} {
 		if !strings.Contains(c.text, c.placeholder) {
 			t.Errorf("%s prompt lacks %s: the embed is broken or the prompt lost it", name, c.placeholder)
@@ -52,6 +54,32 @@ func TestChangeRequestPromptsNotReadOnly(t *testing.T) {
 	for name, text := range map[string]string{"mention": Mention, "finding_reply": FindingReply} {
 		if readOnly.MatchString(text) {
 			t.Errorf("%s prompt calls noergler read-only", name)
+		}
+	}
+}
+
+// The security prompts are rendered in one pass: each placeholder once, and
+// the big file block last so the fixed text before it is a cacheable prefix.
+func TestSecurityPromptPlaceholders(t *testing.T) {
+	placeholder := regexp.MustCompile(`\{[a-z_]+\}`)
+	for name, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"security scan":  {SecurityScan, []string{"{scan_repo}", "{scan_files}"}},
+		"security judge": {SecurityJudge, []string{"{judge_candidates}", "{judge_files}"}},
+	} {
+		for _, ph := range c.want {
+			if n := strings.Count(c.text, ph); n != 1 {
+				t.Errorf("%s carries %s %d times, want once", name, ph, n)
+			}
+		}
+		all := placeholder.FindAllString(c.text, -1)
+		if last := c.want[len(c.want)-1]; len(all) == 0 || all[len(all)-1] != last {
+			t.Errorf("%s: last placeholder is %v, want %s", name, all, last)
+		}
+		if len(all) != len(c.want) {
+			t.Errorf("%s: placeholders %v, want exactly %v", name, all, c.want)
 		}
 	}
 }

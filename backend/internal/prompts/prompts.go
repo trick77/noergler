@@ -39,3 +39,16 @@ var MergeConflict string
 //
 //go:embed almanach_note.txt
 var AlmanachNote string
+
+// SecurityScan looks for vulnerabilities in a chunk of whole repository
+// files at one commit, no diff. {scan_files} is the last placeholder, so the
+// fixed text before it is a cacheable prefix.
+//
+//go:embed security_scan.txt
+var SecurityScan string
+
+// SecurityJudge rates the scan's candidates, sceptically, on the shown code;
+// it never adds a finding. {judge_files} is the last placeholder.
+//
+//go:embed security_judge.txt
+var SecurityJudge string
