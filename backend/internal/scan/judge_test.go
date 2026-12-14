@@ -63,6 +63,16 @@ func TestJudgeWindows(t *testing.T) {
 			}
 		})
 	}
+	// A bogus end_line shows ScanMaxSpan lines past the line, not the file.
+	big := lines("x", 999) // "x-001\n".."x-999\n"
+	got := judgeWindows("x.go", big, [][2]int{{10, 999_999}}, 5)
+	if len(got) != 1 {
+		t.Fatalf("capped span = %d windows", len(got))
+	}
+	// Lines 5 .. 10+ScanMaxSpan+5.
+	if n := len(splitLines(got[0].Content)); got[0].StartLine != 5 || n != inference.ScanMaxSpan+11 {
+		t.Errorf("capped span window at %d, %d lines", got[0].StartLine, n)
+	}
 	if got := judgeWindows("e.go", "", [][2]int{{1, 1}}, 5); got != nil {
 		t.Errorf("empty file = %v", got)
 	}

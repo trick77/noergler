@@ -105,21 +105,6 @@ func scanTargets(sc *Scan) []any {
 		&sc.StartedAt, &sc.UpdatedAt, &sc.FinishedAt}
 }
 
-// LatestScan is the team's most recently started scan in any status; ok
-// false when it has none.
-func (s *Store) LatestScan(ctx context.Context, team string) (Scan, bool, error) {
-	var sc Scan
-	err := s.pool.QueryRow(ctx, `SELECT `+scanColumns+` FROM security_scans WHERE team_slug = $1
-		 ORDER BY started_at DESC, id DESC LIMIT 1`, team).Scan(scanTargets(&sc)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Scan{}, false, nil
-	}
-	if err != nil {
-		return Scan{}, false, err
-	}
-	return sc, true, nil
-}
-
 // RunningScan is the team's running scan; ok false when there is none.
 func (s *Store) RunningScan(ctx context.Context, team string) (Scan, bool, error) {
 	var sc Scan
@@ -156,6 +141,19 @@ func (s *Store) AdvanceScan(ctx context.Context, id int64, nextPath string, next
 		       files_scanned = files_scanned + $4, files_skipped = files_skipped + $5,
 		       failed_attempts = 0, updated_at = now()
 		 WHERE id = $1 AND status = 'running'`, id, nextPath, nextLine, scannedDelta, skippedDelta)
+	return err
+}
+
+// CompleteScan adds the last chunk's file counts and completes a running
+// scan in one statement. Two writes would let a crash between them leave
+// the counts added and the scan running: the resume scans the last chunk
+// again and counts it twice, past files_total. The cursor stays at the
+// last chunk's start.
+func (s *Store) CompleteScan(ctx context.Context, id int64, scannedDelta, skippedDelta int) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE security_scans SET files_scanned = files_scanned + $2, files_skipped = files_skipped + $3,
+		       failed_attempts = 0, status = 'completed', end_reason = NULL, finished_at = now(), updated_at = now()
+		 WHERE id = $1 AND status = 'running'`, id, scannedDelta, skippedDelta)
 	return err
 }
 
@@ -205,13 +203,18 @@ func (s *Store) LastScanByRepo(ctx context.Context, team string) (map[PRKey]time
 }
 
 // InsertScanCall records one scan or judge call, the only ledger of it,
-// with the same column handling as llm_calls (callArgs).
+// with the same column handling as llm_calls (callArgs). A call that never
+// answered (Call nil) has a NULL profile: scanAnswered tells it apart from
+// an answered call the gateway did not price.
 func (s *Store) InsertScanCall(ctx context.Context, c ScanCall) error {
 	call := c.Call
 	if call == nil {
 		call = &LLMCall{}
 	}
 	args := append([]any{c.TeamSlug, c.Project, c.Repo, c.ScanID, c.Day, c.Kind, storable(c.Outcome)}, callArgs(*call)...)
+	if c.Call == nil {
+		args[7] = nil // profile, callColumns' first
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO security_scan_calls (team_slug, project_key, repo_slug, scan_id, day, kind, outcome, `+callColumns+`)
 		VALUES (`+placeholders(len(args))+`)`, args...)
@@ -294,6 +297,19 @@ func (s *Store) UnjudgedScanFindings(ctx context.Context, scanID int64) ([]ScanF
 	return queryAll(ctx, s.pool, `
 		SELECT `+scanFindingColumns+` FROM security_scan_findings f
 		 WHERE f.scan_id = $1 AND f.status = 'unjudged' ORDER BY f.id`, []any{scanID}, scanFinding)
+}
+
+// UnjudgedScansOf is the team's scans with findings that wait for the
+// judge, found on since's date or later: oldest scan first.
+func (s *Store) UnjudgedScansOf(ctx context.Context, team string, since time.Time) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT scan_id FROM security_scan_findings
+		 WHERE team_slug = $1 AND status = 'unjudged' AND day >= $2::date
+		 GROUP BY scan_id ORDER BY scan_id`, team, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 // ReportableScanFindings are the team's critical findings not reported yet:
@@ -462,8 +478,10 @@ func (s *Store) ClaimScanNotice(ctx context.Context, project, repo string, prID,
 }
 
 // ScanSummaryByTeam is every team's scan figures since since: finding
-// counts and call cost in the window, LastDay and NoPermission off the
-// team's most recent day row. Never a finding's text.
+// counts and call cost in the window, LastDay off the team's most recent
+// day row, NoPermission off its most recent finished one (today's fresh
+// claim has no outcome yet and must not clear yesterday's). Never a
+// finding's text.
 func (s *Store) ScanSummaryByTeam(ctx context.Context, since time.Time) (map[string]ScanSummary, error) {
 	out := map[string]ScanSummary{}
 	type teamRow struct {
@@ -471,8 +489,11 @@ func (s *Store) ScanSummaryByTeam(ctx context.Context, since time.Time) (map[str
 		sum  ScanSummary
 	}
 	days, err := queryAll(ctx, s.pool, `
-		SELECT DISTINCT ON (team_slug) team_slug, day, COALESCE(outcome = 'report_no_permission', false)
-		  FROM security_scan_days ORDER BY team_slug, day DESC`, nil,
+		SELECT DISTINCT ON (d.team_slug) d.team_slug, d.day,
+		       COALESCE((SELECT f.outcome = 'report_no_permission' FROM security_scan_days f
+		                  WHERE f.team_slug = d.team_slug AND f.finished_at IS NOT NULL
+		                  ORDER BY f.day DESC LIMIT 1), false)
+		  FROM security_scan_days d ORDER BY d.team_slug, d.day DESC`, nil,
 		func(row pgx.CollectableRow, r *teamRow) error {
 			var day time.Time
 			if err := row.Scan(&r.team, &day, &r.sum.NoPermission); err != nil {
@@ -505,7 +526,7 @@ func (s *Store) ScanSummaryByTeam(ctx context.Context, since time.Time) (map[str
 		out[r.team] = sum
 	}
 	costs, err := queryAll(ctx, s.pool, `
-		SELECT team_slug, SUM(cost_nano_usd)::bigint, COUNT(*) FILTER (WHERE cost_nano_usd IS NULL)
+		SELECT team_slug, SUM(cost_nano_usd)::bigint, COUNT(*) FILTER (WHERE `+scanUnpriced+`)
 		  FROM security_scan_calls WHERE created_at >= $1 GROUP BY team_slug`, []any{since},
 		func(row pgx.CollectableRow, r *teamRow) error {
 			return row.Scan(&r.team, &r.sum.CostNanoUSD, &r.sum.Unpriced)
@@ -542,15 +563,20 @@ func (s *Store) RecentScanDays(ctx context.Context, team string, limit int) ([]S
 		})
 }
 
+// scanUnpriced is a security_scan_calls row the gateway answered and did
+// not price. A call that never answered (timeout, transport error) billed
+// nothing: its NULL cost is no unknown, it never counts as unpriced.
+const scanUnpriced = `profile IS NOT NULL AND cost_nano_usd IS NULL`
+
 // DailyScanCost is the scan cost per day (the call's scan day) and team
 // since since's date, oldest first. A day with any unpriced call has no
-// cost: a partial sum would read as the whole.
+// cost: a partial sum would read as the whole. Unanswered calls add 0.
 func (s *Store) DailyScanCost(ctx context.Context, since time.Time) ([]ScanCostBucket, error) {
 	return queryAll(ctx, s.pool, `
 		SELECT day, team_slug,
-		       CASE WHEN COUNT(*) FILTER (WHERE cost_nano_usd IS NULL) > 0 THEN NULL
-		            ELSE SUM(cost_nano_usd)::bigint END,
-		       COUNT(*) FILTER (WHERE cost_nano_usd IS NULL)
+		       CASE WHEN COUNT(*) FILTER (WHERE `+scanUnpriced+`) > 0 THEN NULL
+		            ELSE COALESCE(SUM(cost_nano_usd), 0)::bigint END,
+		       COUNT(*) FILTER (WHERE `+scanUnpriced+`)
 		  FROM security_scan_calls WHERE day >= $1::date
 		 GROUP BY day, team_slug ORDER BY day, team_slug`, []any{since},
 		func(row pgx.CollectableRow, b *ScanCostBucket) error {

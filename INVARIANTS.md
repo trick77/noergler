@@ -57,7 +57,8 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   in a PR, team or metrics total, never cap-checked. Shown apart: its own
   line on the Teams card, its own Metrics series. Its limit is calls per
   team and scan day (Security scan), never the per-PR cap. Unpriced =
-  NULL, the scan goes on.
+  NULL, the scan goes on. A call that never answered (NULL profile) billed
+  nothing: never unpriced, never nulls a day's sum.
 
 ## Prompt and findings
 
@@ -740,23 +741,33 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   applies, an explicit repo claim wins); a repo claim answering 401/403 is
   left out like a 404, a project listing's error aborts. Rotation: never
   scanned first, then oldest last scan, ties by (project, slug); a repo
-  whose branch or files answer 401/403 or 404 is skipped for the day. A
-  running scan is resumed before any new repo starts; a completed scan
-  ends the day. Gone, archived, no longer claimed, unreadable (401/403,
-  `no_access`) or commit gone = abandoned, the next repo the same day.
+  whose branch or files answer 401/403 or 404 is skipped for the day, one
+  answering 5xx or timing out for this pick (nothing stored); only such
+  left = the day ends `scan_failed`. A running scan is resumed before any
+  new repo starts; a completed scan ends the day: a pick finding the day's
+  scan completed finishes the day, never starts a second repo. Gone,
+  archived, no longer claimed, unreadable (401/403, `no_access`) or commit
+  gone = abandoned, the next repo the same day.
 - `failed_attempts` counts failures in a row at the cursor; an advanced
   cursor resets it. A transient repo read failure or a failed scan call
   ends the day `scan_failed` (no retry the same day). The third in a row:
   a read gives the repo up (`read_failed`, next repo the same day); a scan
   call passes the chunk, its files skipped (`scan_failed`). One bad repo
-  or chunk never holds the team's scan for good.
+  or chunk never holds the team's scan for good. prepare's listing and its
+  reads have a deadline each; the reads' running out after a file was
+  read cuts the chunk there (counts nothing), before any file = a failure.
+  Completing a scan adds the last counts in the same statement
+  (`CompleteScan`): a replayed last chunk never counts twice.
 - No agent, no tools, no clone: code cuts the repo at the commit pinned at
   scan start, read over REST, into chunks of whole files (windows with
   overlap for a large one) under a token budget counted as rendered
   (heading and line-number gutter); `PathIsReviewable` files only. Same
-  inputs, same chunk: a resume reproduces the cut.
+  inputs, same chunk: a resume reproduces the cut. A chunk cut at the read
+  deadline moves later boundaries; every reviewable line is still scanned.
 - `ValidateScanFindings` before anything else (blunt, the review's matcher);
-  the scan schema has no severity. Fingerprint = project, repo, category,
+  the scan schema has no severity. A span is capped (`ScanMaxSpan` lines
+  past the line, end at the last shown line), in the judge's excerpts too.
+  Fingerprint = project, repo, category,
   file, evidence line hashes; never the line. A fingerprint already judged
   is a `repeat` with that verdict, never judged again.
 - The judge is the one judge model (AGENTS exception), the team's model:
@@ -764,10 +775,13 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   it cannot add, a forbidden verdict/reason pair is no verdict, critical
   whose proof quotes no shown line is lowered (`proof_not_found`). A failed
   judge call leaves its candidates unjudged: nothing reported. No judge is
-  staged once shutdown began. The pick judges the latest scan's unjudged
-  rows once per team and day (same path, rows up to 7 days old), before
-  the next chunk; failing again, they wait for the next day. PR reviews
-  have no judge.
+  staged once shutdown began. The pick judges unjudged rows up to 7 days
+  old, of any scan, oldest scan first, one scan per call, at most one call
+  per team and day, before the next chunk; the day counts as tried only
+  once that call is staged; failing again, they wait for the next day. A
+  judge is staged under the key its job holds (pick: `ScanKey`, chunk
+  post: `RepoKey`): another key leaves the held one held for good. PR
+  reviews have no judge.
 - Scan and judge: one `ChatStream` call each, strict schema, no retry;
   prompts compiled in, filled in one pass (a file holding a placeholder
   stays literal).
@@ -787,8 +801,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   first Bitbucket write, branch, head, PR): a crash resumes, never redoes a
   step. Post and stamp are two steps: one comment may double (accepted).
 - 401/403 on a report write: the team stays enabled, the day ends
-  `report_no_permission` (dashboard: fixed status `no_permission`), the
-  findings go out at the next pick before any scan, no model call.
+  `report_no_permission` (dashboard: fixed status `no_permission`, off
+  the newest finished day row), the findings go out at the next pick
+  before any scan, no model call. Refused again there: the scan goes on,
+  the day still ends `report_no_permission` unless its closing report
+  goes through.
 - Finding text (headline, explanation, attack, evidence, proof) stays in the
   DB and, critical ones, the scan PR: never the dashboard, a log or
   `/readyz`. The dashboard shows counts and repo names only.

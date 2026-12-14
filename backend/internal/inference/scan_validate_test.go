@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -107,6 +108,29 @@ func TestValidateScanFindingsKeeps(t *testing.T) {
 		}
 		if got := v.Kept[0].Evidence; len(got) != 1 || strings.TrimSpace(got[0]) != sqlLine {
 			t.Errorf("evidence = %q, want the matched line alone", got)
+		}
+	})
+
+	t.Run("end past the file is clamped to its last shown line", func(t *testing.T) {
+		f := injection(5, sqlLine)
+		f.EndLine = 999_999
+		v := ValidateScanFindings([]ScanFinding{f}, scanIdx())
+		if len(v.Kept) != 1 || v.Kept[0].Line != 5 || v.Kept[0].EndLine != 8 {
+			t.Fatalf("got %+v", v)
+		}
+	})
+
+	t.Run("span capped", func(t *testing.T) {
+		var b strings.Builder
+		for i := 1; i <= 1000; i++ {
+			fmt.Fprintf(&b, "line %d\n", i)
+		}
+		idx := diff.IndexFiles([]diff.WholeFile{{Path: "big.go", Content: b.String(), StartLine: 1}})
+		f := ScanFinding{File: "big.go", Line: 10, EndLine: 900, Category: "injection",
+			Headline: "h", Explanation: "e", Attack: "a", Evidence: []string{"line 10"}}
+		v := ValidateScanFindings([]ScanFinding{f}, idx)
+		if len(v.Kept) != 1 || v.Kept[0].Line != 10 || v.Kept[0].EndLine != 10+ScanMaxSpan {
+			t.Fatalf("got %+v", v)
 		}
 	})
 

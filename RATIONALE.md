@@ -561,11 +561,31 @@ an incident or an eval run: read the reason before relaxing a rule.
 - Leftover judging once per team and day, at the pick: the cursor moves
   past a chunk before its judge, so a failed judge would otherwise lose
   its candidates for good; once a day, so a judge failing for hours makes
-  no loop. Latest scan only, at most 7 days old: an older commit may be
-  gone and the finding rescanned since.
+  no loop. Every scan's rows, oldest scan first: the latest alone left an
+  earlier scan's rows unjudged for good once a new repo started. One scan
+  per call: one commit per prompt. At most 7 days old: an older commit may
+  be gone and the finding rescanned since. The day counts as tried once
+  the call is staged: a store error before it would burn the day's only
+  try.
+- A 5xx or timeout on a repo in the pick passes it over for that pick
+  only: stopping the pick there held the rotation behind one broken repo.
+  Nothing stored for it; when only such repos are left the day ends
+  `scan_failed`, so the 5-minute tick does not retry them all day.
+- prepare's listing and reads have a deadline each, and the reads' cuts
+  the chunk at the first file not read: one shared 60 s for a large
+  repo's file list and up to 150 reads timed out every day, three times,
+  and the repo was given up unscanned. Cost: a cut moves later chunk
+  boundaries off an uninterrupted run's.
+- Span capped at 200 lines past the line: a bogus `end_line` made the
+  judge's excerpt the whole file and the prompt passed the ceiling.
 - Missing write permission keeps the team active: the permission is the
   repo admin's to grant, reviews do not need it, and the findings wait in
-  the DB for the next day, sent without a model call.
+  the DB for the next day, sent without a model call. The dashboard reads
+  the newest finished day: today's fresh claim has no outcome and showed
+  `on` while the bot still lacked the permission.
+- An unanswered call (timeout, transport error) is no unpriced call: it
+  billed nothing, and counting it nulled the day's sum and showed a
+  timeout as a missing price.
 - One comment may double after a crash between post and stamp: a look-up of
   the PR's comments before every post costs a call per finding for a window
   of milliseconds.

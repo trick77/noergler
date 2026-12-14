@@ -28,6 +28,10 @@ type fakeStore struct {
 	prs      []*store.ScanPR
 	clock    time.Time
 	failCall bool // InsertScanCall fails
+	// failUnjudged: the next UnjudgedScansOf fails, once.
+	failUnjudged bool
+	// onFinish is called after a day is finished; nil = nothing.
+	onFinish func()
 	// event records the report's store writes into the harness's one
 	// ordered log of calls; nil = none.
 	event func(string)
@@ -231,6 +235,9 @@ func (s *fakeStore) FinishScanDay(_ context.Context, team string, day time.Time,
 	if d, ok := s.days[dayKey(team, day)]; ok && d.FinishedAt == nil {
 		at := s.tick()
 		d.FinishedAt, d.Outcome = &at, &outcome
+		if s.onFinish != nil {
+			s.onFinish()
+		}
 	}
 	return nil
 }
@@ -277,13 +284,30 @@ func (s *fakeStore) FailScan(_ context.Context, id int64) (int, error) {
 	return x.FailedAttempts, nil
 }
 
-func (s *fakeStore) LatestScan(_ context.Context, team string) (store.Scan, bool, error) {
-	for i := len(s.scans) - 1; i >= 0; i-- {
-		if s.scans[i].TeamSlug == team {
-			return *s.scans[i], true, nil
+func (s *fakeStore) CompleteScan(_ context.Context, id int64, scanned, skipped int) error {
+	x := s.scans[id-1]
+	if x.Status == store.ScanRunning {
+		x.FilesScanned += scanned
+		x.FilesSkipped += skipped
+		x.FailedAttempts = 0
+		x.Status = store.ScanCompleted
+	}
+	return nil
+}
+
+func (s *fakeStore) UnjudgedScansOf(_ context.Context, team string, since time.Time) ([]int64, error) {
+	if s.failUnjudged {
+		s.failUnjudged = false
+		return nil, fmt.Errorf("boom")
+	}
+	var out []int64
+	for _, f := range s.findings {
+		if f.TeamSlug == team && f.Status == store.ScanFindingUnjudged && !f.Day.Before(since) && !slices.Contains(out, f.ScanID) {
+			out = append(out, f.ScanID)
 		}
 	}
-	return store.Scan{}, false, nil
+	slices.Sort(out)
+	return out, nil
 }
 
 func (s *fakeStore) UnjudgedScanFindings(_ context.Context, scanID int64) ([]store.ScanFinding, error) {
@@ -395,10 +419,27 @@ type fakeBB struct {
 	errs     map[string][]error
 	comments int // the last comment id handed out
 	marks    int // marker commits made
+	// listDelay and readDelay are how long ListFiles and each
+	// FetchFileContent take (synctest only).
+	listDelay, readDelay time.Duration
+}
+
+// wait is a call taking d, cut short when ctx ends first. Meant for a
+// synctest bubble.
+func wait(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (b *fakeBB) onWorker(what string) {
-	if b.h.inInfer {
+	if b.h.inInfer && !b.h.async {
 		b.h.t.Errorf("Bitbucket %s called while an infer runs", what)
 	}
 	b.h.bbCalls++
@@ -615,8 +656,11 @@ func (b *fakeBB) known(r *fakeRepo, commit string) bool {
 	return commit == r.commit
 }
 
-func (b *fakeBB) ListFiles(_ context.Context, project, slug, at string) ([]string, error) {
+func (b *fakeBB) ListFiles(ctx context.Context, project, slug, at string) ([]string, error) {
 	b.onWorker("ListFiles")
+	if err := wait(ctx, b.listDelay); err != nil {
+		return nil, err
+	}
 	r, err := b.repo(project, slug)
 	if err != nil {
 		return nil, err
@@ -634,8 +678,11 @@ func (b *fakeBB) ListFiles(_ context.Context, project, slug, at string) ([]strin
 	return out, nil
 }
 
-func (b *fakeBB) FetchFileContent(_ context.Context, project, slug, commit, path string) (string, error) {
+func (b *fakeBB) FetchFileContent(ctx context.Context, project, slug, commit, path string) (string, error) {
 	if err := b.call("FetchFileContent", path+"@"+commit); err != nil {
+		return "", err
+	}
+	if err := wait(ctx, b.readDelay); err != nil {
 		return "", err
 	}
 	b.fetches = append(b.fetches, path)
@@ -670,7 +717,7 @@ func (l *fakeLLM) FitCeiling() int { return l.ceiling }
 func (l *fakeLLM) Label() string   { return "scan-model-medium" }
 
 func (l *fakeLLM) SecurityScan(_ context.Context, req inference.SecurityScanRequest) inference.SecurityScanResult {
-	if !l.h.inInfer {
+	if !l.h.inInfer && !l.h.async {
 		l.h.t.Error("scan call outside an infer")
 	}
 	l.scanned = append(l.scanned, req.Prompt)
@@ -685,7 +732,7 @@ func (l *fakeLLM) SecurityScan(_ context.Context, req inference.SecurityScanRequ
 }
 
 func (l *fakeLLM) SecurityJudge(_ context.Context, req inference.SecurityJudgeRequest) inference.SecurityJudgeResult {
-	if !l.h.inInfer {
+	if !l.h.inInfer && !l.h.async {
 		l.h.t.Error("judge call outside an infer")
 	}
 	l.judged = append(l.judged, req.Prompt)
@@ -765,13 +812,15 @@ var (
 )
 
 type harness struct {
-	t        *testing.T
-	st       *fakeStore
-	bb       *fakeBB
-	llm      *fakeLLM
-	team     *fakeTeam
-	known    bool
-	q        *fakeQueue
+	t     *testing.T
+	st    *fakeStore
+	bb    *fakeBB
+	llm   *fakeLLM
+	team  *fakeTeam
+	known bool
+	q     *fakeQueue
+	// sub, when set, is the runner's queue instead of q.
+	sub      Submitter
 	sched    *fakeSched
 	stopping bool
 	max      int
@@ -779,7 +828,10 @@ type harness struct {
 	count    func(string) int // nil = one token per byte
 	r        *Runner
 	inInfer  bool
-	bbCalls  int
+	// async: the jobs run on a real queue.Queue, whose pool runs the
+	// infers; inInfer is not tracked then.
+	async   bool
+	bbCalls int
 	// events is every Bitbucket call and report store write, in order.
 	events []string
 }
@@ -803,8 +855,12 @@ func (h *harness) newRunner() {
 	if count == nil {
 		count = func(s string) int { return len(s) }
 	}
+	var sub Submitter = h.q
+	if h.sub != nil {
+		sub = h.sub
+	}
 	h.r = New(Options{
-		Store: h.st, Queue: h.q,
+		Store: h.st, Queue: sub,
 		Teams: func(slug string) (Team, bool) {
 			if slug != testTeamSlug || !h.known {
 				return nil, false

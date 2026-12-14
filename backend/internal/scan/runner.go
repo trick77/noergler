@@ -25,6 +25,8 @@ import (
 
 // stageTimeout bounds each worker stage of the scan (pick, prepare, the
 // posts), like a merge conflict's: every team's reviews wait behind it.
+// prepare has three in a row: the listing (RepoInfo, ListFiles), the
+// reads, the rest.
 const stageTimeout = 60 * time.Second
 
 // maxChunkFiles is the most files one chunk reads (Build's maxFiles).
@@ -82,9 +84,10 @@ type Store interface {
 	StartScan(ctx context.Context, sc store.Scan) (int64, error)
 	RunningScan(ctx context.Context, team string) (store.Scan, bool, error)
 	AdvanceScan(ctx context.Context, id int64, nextPath string, nextLine, scannedDelta, skippedDelta int) error
+	CompleteScan(ctx context.Context, id int64, scannedDelta, skippedDelta int) error
 	FailScan(ctx context.Context, id int64) (int, error)
 	EndScan(ctx context.Context, id int64, status, endReason string) error
-	LatestScan(ctx context.Context, team string) (store.Scan, bool, error)
+	UnjudgedScansOf(ctx context.Context, team string, since time.Time) ([]int64, error)
 	UnjudgedScanFindings(ctx context.Context, scanID int64) ([]store.ScanFinding, error)
 	LastScanByRepo(ctx context.Context, team string) (map[store.PRKey]time.Time, error)
 	InsertScanCall(ctx context.Context, c store.ScanCall) error
@@ -171,10 +174,13 @@ type Runner struct {
 
 	mu     sync.Mutex
 	active map[string]bool
-	// leftover is the day each team's pick last looked for unjudged
-	// findings: once per team and day, so a judge failing again never
-	// loops.
+	// leftover is the day each team's pick last staged a leftover judge
+	// call: once per team and day, so a judge failing again never loops.
 	leftover map[string]time.Time
+	// noPerm is the day each team's pick found the report still without
+	// permission: that day ends report_no_permission unless its own
+	// closing report goes through.
+	noPerm map[string]time.Time
 	// slot is the process-wide scan slot a queued pick holds until it has
 	// run; nil = free. slots numbers them.
 	slot  *pickSlot
@@ -192,7 +198,7 @@ func New(o Options) *Runner {
 	r := &Runner{
 		store: o.Store, queue: o.Queue, teams: o.Teams, count: o.Count, cfg: o.Config, log: o.Log,
 		scanTpl: o.ScanTemplate, judgeTpl: o.JudgeTemplate, stopping: o.Stopping,
-		active: map[string]bool{}, leftover: map[string]time.Time{},
+		active: map[string]bool{}, leftover: map[string]time.Time{}, noPerm: map[string]time.Time{},
 	}
 	if r.scanTpl == "" {
 		r.scanTpl = prompts.SecurityScan
@@ -342,7 +348,7 @@ func (r *Runner) warn(ctx context.Context, msg string, err error) {
 }
 
 // Pick is the per-team job the scheduler queues under store.ScanKey(team):
-// it claims or resumes the day, judges what the latest scan left unjudged
+// it claims or resumes the day, judges what earlier scans left unjudged
 // (a staged call), and queues the first chunk job under
 // store.RepoKey(project, repo). Returns JobFunc's handedOff: true when the
 // leftover judge call is staged.
@@ -398,9 +404,15 @@ func (r *Runner) pick(ctx context.Context, sched queue.Scheduler, team string, d
 	}
 
 	// What an earlier day left unreported (no permission, a failure) goes
-	// out before anything is scanned, with no model call. The outcome is
-	// that day's, already stamped: nothing to record here.
-	r.reportPending(ctx, team, day)
+	// out before anything is scanned, with no model call. Still no
+	// permission: the scan goes on, and the day ends report_no_permission
+	// unless its closing report goes through (finishDay), so the dashboard
+	// keeps showing it.
+	if r.reportPending(ctx, team, day) == store.ScanDayReportNoPermission {
+		r.mu.Lock()
+		r.noPerm[team] = day
+		r.mu.Unlock()
+	}
 
 	if s, ok := r.judgeLeftovers(ctx, sched, lt, team, day); ok {
 		return s
@@ -408,6 +420,24 @@ func (r *Runner) pick(ctx context.Context, sched queue.Scheduler, team string, d
 
 	sctx, cancel := context.WithTimeout(ctx, stageTimeout)
 	defer cancel()
+
+	// The day's scan completed (the chain stopped between that and the
+	// day's end: shutdown before the judge, a store error): the day ends
+	// here, no second repo starts.
+	if d, ok, err := r.store.GetScanDay(sctx, team, day); err != nil {
+		r.warn(ctx, tag+": read scan day failed", err)
+		return stepEnd
+	} else if ok && d.ScanID != nil {
+		sc, found, err := r.store.ScanByID(sctx, *d.ScanID)
+		if err != nil {
+			r.warn(ctx, tag+": read the day's scan failed", err)
+			return stepEnd
+		}
+		if found && sc.Status == store.ScanCompleted {
+			r.finishDay(ctx, team, day, &sc, DayCompleted)
+			return stepEnd
+		}
+	}
 
 	sc, ok, err := r.store.RunningScan(sctx, team)
 	if err != nil {
@@ -438,9 +468,30 @@ func (r *Runner) pick(ctx context.Context, sched queue.Scheduler, team string, d
 		return stepEnd
 	}
 	skip := map[store.PRKey]bool{}
+	// transient counts repos passed over for this pick only: a read that
+	// timed out or answered 5xx. Nothing is stored for them; when they are
+	// all that is left, the day ends scan_failed, so the tick does not try
+	// the same broken repo all day.
+	transient := 0
 	for {
 		repo, ok := Next(repos, last, skip)
+		if ok && sctx.Err() != nil {
+			// The pick's deadline ran out: every further read would fail
+			// the same way.
+			ok = false
+			transient++
+		}
 		if !ok {
+			if ctx.Err() != nil || r.stopping() {
+				r.log.InfoContext(ctx, tag+": pick cut short by shutdown, no scan started")
+				return stepEnd
+			}
+			if transient > 0 {
+				r.log.WarnContext(ctx, fmt.Sprintf("%s: no repo started, %d failed to read (%d in inventory, %d unusable)",
+					tag, transient, len(repos), len(skip)-transient))
+				r.finishDay(ctx, team, day, nil, DayScanFailed)
+				return stepEnd
+			}
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: no repo to scan (%d in inventory, %d unusable)", tag, len(repos), len(skip)))
 			r.finishDay(ctx, team, day, nil, DayNoRepo)
 			return stepEnd
@@ -450,6 +501,11 @@ func (r *Runner) pick(ctx context.Context, sched queue.Scheduler, team string, d
 		unusable := func(what string, err error) {
 			skip[key] = true
 			r.log.InfoContext(ctx, rtag+": "+what+", repo skipped today", logging.Err(err))
+		}
+		failed := func(what string, err error) {
+			skip[key] = true
+			transient++
+			r.warn(ctx, rtag+": "+what+" failed, repo passed over in this pick", err)
 		}
 
 		ref, err := lt.bb.DefaultBranch(sctx, repo.Project, repo.Slug)
@@ -462,8 +518,8 @@ func (r *Runner) pick(ctx context.Context, sched queue.Scheduler, team string, d
 			continue
 		}
 		if err != nil {
-			r.warn(ctx, rtag+": read default branch failed", err)
-			return stepEnd
+			failed("read default branch", err)
+			continue
 		}
 		branch := strings.TrimPrefix(ref, "refs/heads/")
 		if branch == "" {
@@ -480,8 +536,8 @@ func (r *Runner) pick(ctx context.Context, sched queue.Scheduler, team string, d
 			continue
 		}
 		if err != nil {
-			r.warn(ctx, rtag+": read branch head failed", err)
-			return stepEnd
+			failed("read branch head", err)
+			continue
 		}
 		files, err := lt.bb.ListFiles(sctx, repo.Project, repo.Slug, commit)
 		if noPermission(err) {
@@ -493,8 +549,8 @@ func (r *Runner) pick(ctx context.Context, sched queue.Scheduler, team string, d
 			continue
 		}
 		if err != nil {
-			r.warn(ctx, rtag+": list files failed", err)
-			return stepEnd
+			failed("list files", err)
+			continue
 		}
 		sc := store.Scan{
 			TeamSlug: team, Project: repo.Project, Repo: repo.Slug, Branch: branch, CommitID: commit,
@@ -636,19 +692,38 @@ func (r *Runner) prepare(ctx context.Context, sched queue.Scheduler, team string
 		r.log.WarnContext(ctx, fmt.Sprintf("%s: model fits no chunk (ceiling %d), scan paused", tag, lt.llm.FitCeiling()))
 		return stepEnd
 	}
+	// The reads have a deadline of their own, apart from the listing's: a
+	// large repo's listing does not eat the reads' time. Build cuts the
+	// chunk short when it runs out after a file was read.
 	read := func(ctx context.Context, path string) (string, error) {
 		return lt.bb.FetchFileContent(ctx, sc.Project, sc.Repo, sc.CommitID, path)
 	}
-	ch, err := Build(sctx, Paths(files), Cursor{Path: sc.NextPath, Line: sc.NextLine}, budget, RenderedCost(r.count), read, maxChunkFiles)
+	rctx, rcancel := context.WithTimeout(ctx, stageTimeout)
+	ch, err := Build(rctx, Paths(files), Cursor{Path: sc.NextPath, Line: sc.NextLine}, budget, RenderedCost(r.count), read, maxChunkFiles)
+	rcancel()
+	// The rest of the stage (store writes, the call's staging) gets its
+	// own deadline too: the listing's or the reads' may be spent.
+	pctx, pcancel := context.WithTimeout(ctx, stageTimeout)
+	defer pcancel()
 	if noPermission(err) {
-		return r.abandon(ctx, sctx, team, day, sc, EndNoAccess)
+		return r.abandon(ctx, pctx, team, day, sc, EndNoAccess)
 	}
 	if err != nil {
+		// Nothing read: one failed attempt, a read deadline included (a
+		// hopeless repo is given up after maxFailedAttempts).
 		return r.readFailed(ctx, team, day, sc, "cut chunk", err)
+	}
+	if ctx.Err() != nil || r.stopping() {
+		r.log.InfoContext(ctx, tag+": shutdown began, scan paused")
+		return stepEnd
+	}
+	if ch.Cut {
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: read deadline reached, chunk cut short before %s", tag, cursorPath(ch.Next.Path)))
 	}
 	for _, s := range ch.Skipped {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: skipped %s: %s", tag, s.Path, s.Reason))
 	}
+	sctx = pctx
 
 	if len(ch.Files) == 0 {
 		r.log.InfoContext(ctx, tag+": chunk holds no file to scan, no call")
@@ -756,27 +831,26 @@ func (r *Runner) abandon(ctx, sctx context.Context, team string, day time.Time, 
 }
 
 // advance moves the cursor past a handled chunk, or completes the scan
-// when it was the last. Done's zero cursor is never stored: a completed
-// scan keeps the last chunk's start. sc is updated to match.
+// when it was the last, counts and status in one write (CompleteScan).
+// Done's zero cursor is never stored: a completed scan keeps the last
+// chunk's start. sc is updated to match.
 func (r *Runner) advance(ctx, sctx context.Context, sc *store.Scan, next Cursor, done bool, scanned, skipped int) error {
-	path, line := next.Path, next.Line
-	if done {
-		path, line = sc.NextPath, sc.NextLine
-	}
-	if err := r.store.AdvanceScan(sctx, sc.ID, path, line, scanned, skipped); err != nil {
-		r.warn(ctx, scanTag(*sc)+": advance cursor failed", err)
-		return err
-	}
-	sc.NextPath, sc.NextLine = path, line
-	sc.FilesScanned += scanned
-	sc.FilesSkipped += skipped
 	if !done {
+		if err := r.store.AdvanceScan(sctx, sc.ID, next.Path, next.Line, scanned, skipped); err != nil {
+			r.warn(ctx, scanTag(*sc)+": advance cursor failed", err)
+			return err
+		}
+		sc.NextPath, sc.NextLine = next.Path, next.Line
+		sc.FilesScanned += scanned
+		sc.FilesSkipped += skipped
 		return nil
 	}
-	if err := r.store.EndScan(sctx, sc.ID, store.ScanCompleted, ""); err != nil {
+	if err := r.store.CompleteScan(sctx, sc.ID, scanned, skipped); err != nil {
 		r.warn(ctx, scanTag(*sc)+": complete scan failed", err)
 		return err
 	}
+	sc.FilesScanned += scanned
+	sc.FilesSkipped += skipped
 	sc.Status = store.ScanCompleted
 	r.log.InfoContext(ctx, fmt.Sprintf("%s: scan completed, %d scanned and %d skipped of %d files",
 		scanTag(*sc), sc.FilesScanned, sc.FilesSkipped, sc.FilesTotal))
@@ -824,12 +898,23 @@ func (r *Runner) postScan(ctx context.Context, sched queue.Scheduler, st *chunkC
 	lt, why := r.liveTeam(st.team)
 	if why != "" {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: %s, %d candidates stay unjudged", tag, why, len(cands)))
+		r.endIfDone(ctx, st.team, st.day, sc, st.done)
 		return stepEnd
 	}
+	// The post runs under the repo's key: the judge is staged under it.
 	return r.startJudge(ctx, sctx, sched, lt, judgeCall{
-		team: st.team, day: st.day, scan: sc, done: st.done, llm: lt.llm,
+		key: store.RepoKey(sc.Project, sc.Repo), team: st.team, day: st.day, scan: sc, done: st.done, llm: lt.llm,
 		cands: cands, rowIDs: rowIDs,
 	})
+}
+
+// endIfDone finishes the day when the chain stops early after the scan's
+// last chunk, so no later pick starts a second repo that day. Not during
+// shutdown: the pick after the restart finishes it.
+func (r *Runner) endIfDone(ctx context.Context, team string, day time.Time, sc store.Scan, done bool) {
+	if done && ctx.Err() == nil && !r.stopping() {
+		r.finishDay(ctx, team, day, &sc, DayCompleted)
+	}
 }
 
 // scanFailed follows a failed scan call: one more failure at the cursor,
@@ -980,14 +1065,22 @@ func (r *Runner) nextStep(ctx context.Context, team string, day time.Time, sc st
 }
 
 // finishDay reports what is pending, then stamps the day finished. A
-// report outcome (no permission, report failed) wins over the scan's.
+// report outcome (no permission, report failed) wins over the scan's; no
+// permission at the day's pick wins unless this report went through.
 func (r *Runner) finishDay(ctx context.Context, team string, day time.Time, sc *store.Scan, outcome string) {
 	tag := teamTag(team)
 	if sc != nil {
 		tag = scanTag(*sc)
 	}
+	r.mu.Lock()
+	noPerm := r.noPerm[team].Equal(day)
+	delete(r.noPerm, team)
+	r.mu.Unlock()
 	if o := r.reportPending(ctx, team, day); o != "" {
 		outcome = o
+		if noPerm {
+			outcome = store.ScanDayReportNoPermission
+		}
 	}
 	sctx, cancel := context.WithTimeout(ctx, stageTimeout)
 	defer cancel()

@@ -481,13 +481,14 @@ func TestScheduler_oneChainProcessWide(t *testing.T) {
 func TestScheduler_roundRobin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSchedWorld(t, time.Date(2026, 12, 14, 3, 0, 0, 0, time.UTC), "a", "b", "c")
-		// a cannot progress: its file list fails, the day stays open.
-		w.teams["a"].bb.repos["app"].listErr = status(500)
+		// a cannot progress: its own account is blocked, the day stays
+		// unclaimed.
+		w.teams["a"].blocked.Store(true)
 		w.start()
 		defer w.stop()
 		wantPicks(t, w.rec.got(), "a")
 		w.drain()
-		if got := w.outcome("a", date(2026, 12, 14)); got != "<open>" {
+		if got := w.outcome("a", date(2026, 12, 14)); got != "<no row>" {
 			t.Fatalf("a's day = %s", got)
 		}
 		w.tick()

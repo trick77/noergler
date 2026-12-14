@@ -44,6 +44,9 @@ type Chunk struct {
 	Scanned int              // files this chunk finished (a file split over chunks counts in the chunk holding its last line)
 	Skipped []Skipped
 	Tokens  int
+	// Cut: ctx ended before the chunk was full; Next is the first file not
+	// read.
+	Cut bool
 }
 
 // Overlap is how many lines a window of a split file repeats from the
@@ -112,6 +115,12 @@ func renderedLine(n int, line string) string {
 // so resuming from Next after a restart reproduces exactly the chunks an
 // uninterrupted run cuts.
 //
+// ctx ending (the read budget's deadline) after something was read cuts
+// the chunk short (Cut): what was read is the chunk, Next the first file
+// not read. The chunks after it may then differ from an uninterrupted
+// run's; every reviewable line is still scanned once the walk ends, none
+// skipped. With nothing read yet, ctx's error is returned.
+//
 // Whole files are added greedily while cost's sum stays within budget; a
 // file that does not fit the rest of a non-empty chunk closes it. A file
 // over the whole budget is cut on line boundaries into windows that
@@ -131,6 +140,14 @@ func Build(ctx context.Context, paths []string, cur Cursor, budget int, cost Cos
 		line = max(cur.Line, 1)
 	}
 	reads := 0
+	// cut ends the chunk before p when ctx ended: what was read stands.
+	cut := func(p string, err error) (Chunk, error) {
+		if len(ch.Files) == 0 && len(ch.Skipped) == 0 && ch.Scanned == 0 {
+			return Chunk{}, err
+		}
+		ch.Next, ch.Cut = Cursor{Path: p, Line: line}, true
+		return ch, nil
+	}
 	for i < len(paths) {
 		p := paths[i]
 		if maxFiles > 0 && reads >= maxFiles {
@@ -138,10 +155,13 @@ func Build(ctx context.Context, paths []string, cur Cursor, budget int, cost Cos
 			return ch, nil
 		}
 		if err := ctx.Err(); err != nil {
-			return Chunk{}, err
+			return cut(p, err)
 		}
 		content, err := read(ctx, p)
 		reads++
+		if err != nil && ctx.Err() != nil {
+			return cut(p, fmt.Errorf("read %s: %w", p, err))
+		}
 		if err != nil {
 			var tl *bitbucket.ContentTooLarge
 			switch {

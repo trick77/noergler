@@ -493,28 +493,76 @@ func TestScan_FailedAttempts(t *testing.T) {
 	if n, _ := s.FailScan(ctx, id); n != 1 {
 		t.Errorf("FailScan after advance = %d, want 1", n)
 	}
-	latest, ok, err := s.LatestScan(ctx, "platform")
-	if err != nil || !ok || latest.ID != id || latest.FailedAttempts != 1 {
-		t.Fatalf("LatestScan = %+v, %v, %v", latest, ok, err)
-	}
 	if err := s.EndScan(ctx, id, ScanAbandoned, "read_failed"); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := s.FailScan(ctx, id); err != nil || n != 0 {
 		t.Errorf("FailScan of an ended scan = %d, %v", n, err)
 	}
-	if latest, ok, _ := s.LatestScan(ctx, "platform"); !ok || latest.ID != id || latest.Status != ScanAbandoned {
-		t.Errorf("LatestScan of an ended scan = %+v, %v", latest, ok)
+	if sc, ok, _ := s.ScanByID(ctx, id); !ok || sc.Status != ScanAbandoned || sc.FailedAttempts != 1 {
+		t.Errorf("ended scan = %+v, %v", sc, ok)
 	}
-	id2, err := s.StartScan(ctx, Scan{TeamSlug: "platform", Project: "PROJ", Repo: "b", Branch: "m", CommitID: "c"})
+}
+
+// CompleteScan adds the last chunk's counts and completes in one write;
+// an ended scan is left alone, so a replay never counts twice.
+func TestCompleteScan(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	id, err := s.StartScan(ctx, Scan{TeamSlug: "platform", Project: "PROJ", Repo: "a", Branch: "m", CommitID: "c",
+		NextLine: 1, FilesTotal: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if latest, _, _ := s.LatestScan(ctx, "platform"); latest.ID != id2 {
-		t.Errorf("LatestScan = %d, want %d", latest.ID, id2)
+	if err := s.AdvanceScan(ctx, id, "c.go", 1, 2, 1); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok, err := s.LatestScan(ctx, "nobody"); ok || err != nil {
-		t.Errorf("LatestScan of a team with none = %v, %v", ok, err)
+	_, _ = s.FailScan(ctx, id)
+	for range 2 {
+		if err := s.CompleteScan(ctx, id, 2, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc, ok, err := s.ScanByID(ctx, id)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if sc.Status != ScanCompleted || sc.FinishedAt == nil || sc.EndReason != nil || sc.FilesScanned != 4 ||
+		sc.FilesSkipped != 1 || sc.FailedAttempts != 0 || sc.NextPath != "c.go" {
+		t.Errorf("completed scan = %+v", sc)
+	}
+	if _, ok, _ := s.RunningScan(ctx, "platform"); ok {
+		t.Error("scan still running")
+	}
+}
+
+// UnjudgedScansOf: the team's scans with unjudged rows on since's date or
+// later, oldest scan first.
+func TestUnjudgedScansOf(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	old := scanFindingFor(3, "a", "f-old", ScanFindingUnjudged)
+	old.Day = scanDay.AddDate(0, 0, -8)
+	other := scanFindingFor(4, "a", "f-other", ScanFindingUnjudged)
+	other.TeamSlug = "mobile"
+	insertFindings(t, s,
+		scanFindingFor(7, "a", "f1", ScanFindingUnjudged),
+		scanFindingFor(5, "a", "f2", ScanFindingUnjudged),
+		scanFindingFor(5, "a", "f3", ScanFindingUnjudged),
+		scanFindingFor(6, "a", "f4", ScanFindingCritical),
+		old, other,
+	)
+	got, err := s.UnjudgedScansOf(ctx, "platform", scanDay.AddDate(0, 0, -7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalIDs(got, []int64{5, 7}) {
+		t.Errorf("scans = %v, want [5 7]", got)
+	}
+	if got, err := s.UnjudgedScansOf(ctx, "nobody", scanDay); err != nil || len(got) != 0 {
+		t.Errorf("team with none = %v, %v", got, err)
 	}
 }
 
@@ -641,14 +689,22 @@ func TestScanCalls_DailyCostAndSummary(t *testing.T) {
 	ctx := context.Background()
 	cost := func(n int64) *int64 { return &n }
 	next := scanDay.AddDate(0, 0, 1)
+	third := scanDay.AddDate(0, 0, 2)
 	for _, c := range []ScanCall{
 		{TeamSlug: "platform", Project: "PROJ", Repo: "a", ScanID: 1, Day: scanDay, Kind: ScanCallScan, Outcome: "ok",
 			Call: &LLMCall{Profile: "p", CostNanoUSD: cost(100)}},
 		{TeamSlug: "platform", Project: "PROJ", Repo: "a", ScanID: 1, Day: scanDay, Kind: ScanCallJudge, Outcome: "ok",
 			Call: &LLMCall{Profile: "p", CostNanoUSD: cost(50)}},
+		// A call that never answered (timed out) billed nothing: the day
+		// keeps its sum.
 		{TeamSlug: "platform", Project: "PROJ", Repo: "a", ScanID: 1, Day: next, Kind: ScanCallScan, Outcome: "ok",
 			Call: &LLMCall{Profile: "p", CostNanoUSD: cost(70)}},
-		{TeamSlug: "platform", Project: "PROJ", Repo: "a", ScanID: 1, Day: next, Kind: ScanCallScan, Outcome: "error"},
+		{TeamSlug: "platform", Project: "PROJ", Repo: "a", ScanID: 1, Day: next, Kind: ScanCallScan, Outcome: "timed_out"},
+		// Answered, not priced: the day has no cost.
+		{TeamSlug: "platform", Project: "PROJ", Repo: "a", ScanID: 1, Day: third, Kind: ScanCallScan, Outcome: "ok",
+			Call: &LLMCall{Profile: "p", CostNanoUSD: cost(30)}},
+		{TeamSlug: "platform", Project: "PROJ", Repo: "a", ScanID: 1, Day: third, Kind: ScanCallScan, Outcome: "ok",
+			Call: &LLMCall{Profile: "p"}},
 		{TeamSlug: "mobile", Project: "MOB", Repo: "m", ScanID: 2, Day: scanDay, Kind: ScanCallScan, Outcome: "error"},
 	} {
 		if err := s.InsertScanCall(ctx, c); err != nil {
@@ -659,18 +715,21 @@ func TestScanCalls_DailyCostAndSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(buckets) != 3 {
+	if len(buckets) != 4 {
 		t.Fatalf("buckets = %+v", buckets)
 	}
-	mob, plat, platNext := buckets[0], buckets[1], buckets[2]
-	if mob.TeamSlug != "mobile" || mob.CostNanoUSD != nil || mob.Unpriced != 1 {
-		t.Errorf("mobile = %+v, want unpriced", mob)
+	mob, plat, platNext, platThird := buckets[0], buckets[1], buckets[2], buckets[3]
+	if mob.TeamSlug != "mobile" || mob.CostNanoUSD == nil || *mob.CostNanoUSD != 0 || mob.Unpriced != 0 {
+		t.Errorf("mobile = %+v, want 0: its one call never answered", mob)
 	}
 	if plat.TeamSlug != "platform" || !plat.Day.Equal(scanDay) || plat.CostNanoUSD == nil || *plat.CostNanoUSD != 150 || plat.Unpriced != 0 {
 		t.Errorf("platform day 1 = %+v, want 150", plat)
 	}
-	if !platNext.Day.Equal(next) || platNext.CostNanoUSD != nil || platNext.Unpriced != 1 {
-		t.Errorf("platform day 2 = %+v, want nil with one unpriced", platNext)
+	if !platNext.Day.Equal(next) || platNext.CostNanoUSD == nil || *platNext.CostNanoUSD != 70 || platNext.Unpriced != 0 {
+		t.Errorf("platform day 2 = %+v, want 70: the timed-out call is not unpriced", platNext)
+	}
+	if !platThird.Day.Equal(third) || platThird.CostNanoUSD != nil || platThird.Unpriced != 1 {
+		t.Errorf("platform day 3 = %+v, want nil with one unpriced", platThird)
 	}
 
 	scanID, err := s.StartScan(ctx, Scan{TeamSlug: "platform", Project: "PROJ", Repo: "a", Branch: "master", CommitID: "c", FilesTotal: 4})
@@ -700,10 +759,10 @@ func TestScanCalls_DailyCostAndSummary(t *testing.T) {
 	}
 	p := sum["platform"]
 	if p.LastDay == nil || !p.LastDay.Equal(next) || !p.NoPermission || p.Critical != 1 || p.NotCritical != 1 ||
-		p.Dropped != 2 || p.CostNanoUSD == nil || *p.CostNanoUSD != 220 || p.Unpriced != 1 {
+		p.Dropped != 2 || p.CostNanoUSD == nil || *p.CostNanoUSD != 250 || p.Unpriced != 1 {
 		t.Errorf("platform summary = %+v", p)
 	}
-	if m := sum["mobile"]; m.CostNanoUSD != nil || m.Unpriced != 1 || m.LastDay != nil {
+	if m := sum["mobile"]; m.CostNanoUSD != nil || m.Unpriced != 0 || m.LastDay != nil {
 		t.Errorf("mobile summary = %+v", m)
 	}
 
@@ -721,5 +780,24 @@ func TestScanCalls_DailyCostAndSummary(t *testing.T) {
 	}
 	if days[0].Critical != 0 || days[0].PRID != nil {
 		t.Errorf("day 2 = %+v, no findings that day", days[0])
+	}
+
+	// Today's fresh claim has no outcome yet: the last finished day's
+	// no_permission still shows. Once today finishes, its outcome does.
+	noPerm := func() (bool, *time.Time) {
+		t.Helper()
+		sum, err := s.ScanSummaryByTeam(ctx, time.Now().Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum["platform"].NoPermission, sum["platform"].LastDay
+	}
+	_, _ = s.ClaimScanDay(ctx, "platform", third)
+	if np, last := noPerm(); !np || last == nil || !last.Equal(third) {
+		t.Errorf("claimed today: no permission %v, last day %v", np, last)
+	}
+	_ = s.FinishScanDay(ctx, "platform", third, "completed")
+	if np, _ := noPerm(); np {
+		t.Error("no permission after a later day finished completed")
 	}
 }

@@ -1107,9 +1107,12 @@ passes the limit.
 
 **Pick.** Before anything is scanned, findings an earlier day could not
 report go out (no model call). Then, once per day, findings the team's
-latest scan left unjudged (a failed judge call, a shutdown between scan
-and judge; up to 7 days old) go to the judge in one call, before the next
-chunk; if that fails too, they wait for the next day. Then a scan still
+scans left unjudged (a failed judge call, a shutdown between scan and
+judge, files beyond the judge's ten; up to 7 days old) go to the judge in
+one call, the oldest scan's first, one scan per call, before the next
+chunk; the rest follow on the next days. If that call fails too, they
+wait for the next day. If the day's scan has already completed, the day
+ends here. Then a scan still
 running from an earlier day continues where it stopped; otherwise the
 repositories are listed live from Bitbucket: every repo of a whole-project
 claim, every explicitly claimed repo, archived ones and `exclude_repos`
@@ -1118,7 +1121,8 @@ read is left out too). The repo never scanned, or else scanned longest
 ago, is next. Its default branch head is pinned: the whole scan reads that
 commit, over REST, however many days it takes. A repo without a default
 branch, or one the bot may not read, is skipped for the day and the next
-one tried.
+one tried; one whose reads time out or answer a server error is passed over
+for this pick. When only such repos are left, the day ends `scan_failed`.
 
 **Chunks.** Code, not an agent with tools, cuts the repo: the reviewable
 files (the same path filter as reviews, so `.json`, dotfiles and lockfiles
@@ -1129,7 +1133,10 @@ the prompt and a small reserve). A file larger than the budget is cut into windo
 that repeat the previous window's last 40 lines. Binary, non-UTF-8 and
 oversized files are skipped and logged. A cursor (path and line) is stored
 after each chunk, and the same inputs always cut the same chunk, so a resume
-picks up exactly where the scan stopped. Each chunk is its own job at the
+picks up exactly where the scan stopped. Listing the repo and reading the
+chunk's files have a minute each; when the reads run out of time after at
+least one file, the chunk ends at the first file not read (later chunk
+boundaries move, no line is left out). Each chunk is its own job at the
 back of the queue, so reviews run in between. When the day's calls are used
 up the scan pauses and continues the next day before any other repo starts;
 the day a scan completes ends there. A repo deleted, archived, no longer the
@@ -1149,7 +1156,8 @@ files are logged and counted as skipped. A chunk handled resets the count.
 **Validation.** `ValidateScanFindings` applies blunt rules with the review's
 matcher: a shown file, a known category, no secret-like token in the prose,
 one to five evidence lines each found in the file, the line moved to the
-evidence or dropped. A dropped finding is stored with its reason. Each
+evidence or dropped; its line span is capped at 200 lines and at the
+file's end. A dropped finding is stored with its reason. Each
 kept finding gets a fingerprint (repo, category, file, hashes of its
 evidence lines, never the line number); one already judged is a repeat and
 keeps that verdict without a new judge call.
@@ -1186,8 +1194,10 @@ what was found again while it was open is settled with it, and a critical
 finding still in the code is reported again in a new PR only when a scan
 after the close finds it. Without write
 permission the team stays active, the day ends `report_no_permission`, the
-Teams page shows the fixed status "no permission", and the findings go out
-at the next day's pick, without a model call.
+Teams page shows the fixed status "no permission" (until a later day
+finishes otherwise), and the findings go out at the next day's pick,
+without a model call; refused there again, the scan runs and that day ends
+`report_no_permission` too.
 
 **On the scan PR.** The webhook recognises noergler's own scan PR (scan
 branch, and authored by the team's bot or recorded as a scan PR, which
@@ -1200,7 +1210,8 @@ not discussed or changed there; decline the PR once they are handled or not
 relevant. A reply addressed to someone else gets nothing.
 
 **Cost.** Every scan and judge call is a row in `security_scan_calls`, priced
-like any call (unpriced = NULL, the scan goes on). That ledger is never part
+like any call (unpriced = NULL, the scan goes on; a call that never
+answered billed nothing and is not unpriced). That ledger is never part
 of a PR's cost, a team's spend, the metrics totals or the per-PR cap. The
 Teams card shows the scan apart: its status, the last scan day, critical,
 not critical and dropped counts and the cost over 30 days, plus the recent

@@ -36,6 +36,11 @@ const (
 // the prompt and schema say.
 const ScanMaxEvidence = 5
 
+// ScanMaxSpan is the most lines a scan finding's span may reach past its
+// line: a bogus end_line (999999) would otherwise make the judge's excerpt
+// the whole file.
+const ScanMaxSpan = 200
+
 // ScanDrop is one scan finding ValidateScanFindings refused, as the model
 // sent it, with the reason.
 type ScanDrop struct {
@@ -63,7 +68,9 @@ type ScanValidation struct {
 //   - `line` must sit within anchorSlack of an evidence line, else the
 //     finding moves to the first evidence line when that is unique in the
 //     file, else it is dropped. A moved finding keeps its span: EndLine
-//     moves with it.
+//     moves with it;
+//   - the span is capped at ScanMaxSpan lines and EndLine at the file's
+//     last shown line.
 //
 // There is no "outside the diff" rule: nothing here is a diff. A kept
 // finding's Evidence is the lines as matched (ScanFingerprint hashes them),
@@ -130,10 +137,19 @@ func validateScanOne(f ScanFinding, idx diff.AnchorIndex) (ScanFinding, string) 
 	} else if line, ok = reanchor(line, anchors, fa); !ok {
 		return f, ScanDropAnchorMismatch
 	}
-	span := max(f.EndLine-f.Line, 0)
-	f.Line, f.EndLine = line, line+span
+	span := min(max(f.EndLine-f.Line, 0), ScanMaxSpan)
+	f.Line, f.EndLine = line, min(line+span, max(lastShown(fa), line))
 	f.Evidence = evidence
 	return f, ""
+}
+
+// lastShown is the file's last shown line, 0 when none is.
+func lastShown(fa diff.FileAnchors) int {
+	n := 0
+	for k := range fa.Shown {
+		n = max(n, k)
+	}
+	return n
 }
 
 // ScanFingerprint identifies a finding across scans: project, repo,

@@ -104,7 +104,7 @@ Not overridable in a team block. Naming one there disables the team.
 | `ALMANACH_NOTE_MAX_CHARS` | `24000` | Runes of prose in an Almanach note (the summary, every item's name and text, a bugfix's symptom and cause; not paths, not the JSON) over which the whole note is dropped, never truncated. The one ceiling on the note's prose: items are documentation and have no length cap of their own, only a count. Must be greater than 0. |
 | `SECURITY_SCAN_START` | `02:00` | When the daily security scan day begins, `HH:MM` 24h with two digits each side (`2:00`, `24:00` abort startup), in the process's local time. The scan is off per team by default; a team switches it on with `security_scan: true` on `PUT /teams/{team}/settings`, never in `teams.yaml`. |
 | `SECURITY_SCAN_MAX_CALLS_PER_DAY` | `3` | Scan calls per team and scan day; each chunk may add at most one judge call on top. Must be greater than 0. |
-| `SECURITY_SCAN_CHUNK_TOKENS` | `150000` | Tokens of repository content per scan call, capped at run time to what the team's model takes. Must be greater than 0. |
+| `SECURITY_SCAN_CHUNK_TOKENS` | `150000` | Tokens of repository content per scan call, counted as rendered into the prompt (file heading and line numbers included), capped at run time to what the team's model takes. Must be greater than 0. |
 | `SERVER_HOST` | `0.0.0.0` | Listen address. |
 | `SERVER_PORT` | `8080` | Listen port. |
 | `NOERGLER_PUBLIC_URL` | *(empty)* | This instance's base URL, reachable by Bitbucket and by reviewers' browsers. `POST /onboard/{team}` writes webhooks to it, and each summary footer links the run's dashboard page under it. Empty disables both. |

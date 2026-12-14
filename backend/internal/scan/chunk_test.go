@@ -260,6 +260,30 @@ func TestBuild_errors(t *testing.T) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 
+	// ctx ends during the first read: nothing read, the error.
+	ctx, cancel = context.WithCancel(context.Background())
+	_, err = Build(ctx, paths, Cursor{}, 100, RawCost(bytesCount), func(ctx context.Context, _ string) (string, error) {
+		cancel()
+		return "", ctx.Err()
+	}, 0)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+
+	// ctx ends during the second read: a.go is the chunk, b.go is next.
+	ctx, cancel = context.WithCancel(context.Background())
+	reads := 0
+	ch, err := Build(ctx, paths, Cursor{}, 100, RawCost(bytesCount), func(ctx context.Context, p string) (string, error) {
+		if reads++; reads == 2 {
+			cancel()
+			return "", ctx.Err()
+		}
+		return files[p], nil
+	}, 0)
+	if err != nil || !ch.Cut || ch.Done || ch.Next != (Cursor{"b.go", 1}) || ch.Scanned != 1 || len(ch.Files) != 1 {
+		t.Errorf("cut chunk = %+v, %v", ch, err)
+	}
+
 	_, err = Build(context.Background(), paths, Cursor{}, 100, RawCost(bytesCount),
 		mapReader(files, map[string]error{"a.go": context.DeadlineExceeded}), 0)
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -467,6 +491,83 @@ func TestBuild_resume(t *testing.T) {
 				}
 				if want := len(paths) - len(skipped); scanned != want {
 					t.Errorf("scanned = %d, want %d", scanned, want)
+				}
+			})
+		}
+	}
+}
+
+// A read budget running out mid-chunk cuts the chunk short at the first
+// file not read. The cut moves later chunk boundaries, but the walk still
+// shows every line of every scanned file and skips none of them.
+func TestBuild_cutAtDeadline(t *testing.T) {
+	files, errs, paths := repoFixture()
+	for _, budget := range []int{60, 150, 600} {
+		for _, every := range []int{2, 3, 5} {
+			t.Run(fmt.Sprintf("budget=%d/cutAtRead=%d", budget, every), func(t *testing.T) {
+				read := mapReader(files, errs)
+				seen := map[string]map[int]bool{}
+				skipped := map[string]bool{}
+				scanned, cuts := 0, 0
+				cur := Cursor{}
+				for n := 0; ; n++ {
+					if n > 10_000 {
+						t.Fatal("walk did not finish")
+					}
+					ctx, cancel := context.WithCancel(context.Background())
+					reads := 0
+					ch, err := Build(ctx, paths, cur, budget, RawCost(bytesCount), func(ctx context.Context, p string) (string, error) {
+						if reads++; reads == every {
+							cancel() // the deadline, hit during this read
+							return "", ctx.Err()
+						}
+						return read(ctx, p)
+					}, 0)
+					cancel()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if ch.Cut {
+						cuts++
+					}
+					scanned += ch.Scanned
+					for _, s := range ch.Skipped {
+						skipped[s.Path] = true
+					}
+					for _, f := range ch.Files {
+						if seen[f.Path] == nil {
+							seen[f.Path] = map[int]bool{}
+						}
+						for k := range splitLines(f.Content) {
+							seen[f.Path][f.StartLine+k] = true
+						}
+					}
+					if ch.Done {
+						break
+					}
+					if ch.Next == cur {
+						t.Fatalf("no progress at %+v", cur)
+					}
+					cur = ch.Next
+				}
+				if cuts == 0 {
+					t.Fatal("no chunk was cut")
+				}
+				for p, c := range files {
+					if skipped[p] || c == "" {
+						continue
+					}
+					for n := 1; n <= len(splitLines(c)); n++ {
+						if !seen[p][n] {
+							t.Fatalf("%s:%d never shown", p, n)
+						}
+					}
+				}
+				if want := len(paths) - len(skipped); scanned != want {
+					t.Errorf("scanned = %d, want %d", scanned, want)
+				}
+				if budget < 500 && len(skipped) != 5 {
+					t.Errorf("skipped = %v, want the fixture's five", skipped)
 				}
 			})
 		}
