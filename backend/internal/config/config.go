@@ -473,6 +473,27 @@ func blankNone(r *kitenv.Reader, lookup func(string) (string, bool), name string
 	return r.List(name, def)
 }
 
+// ignoreSourceBranchPrefixes reads REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES. The
+// webhook matches the short branch name literally, so a full ref or a glob
+// would boot clean and match nothing: one leading refs/heads/ is stripped (an
+// entry empty afterwards is dropped, it would match every branch) and a "*"
+// fails the load.
+func ignoreSourceBranchPrefixes(r *kitenv.Reader, lookup func(string) (string, bool)) []string {
+	const name = "REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES"
+	raw := blankNone(r, lookup, name, []string{"maloney/security-scan-"})
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		if strings.Contains(p, "*") {
+			r.Fail("%s: %q: a plain prefix, no \"*\"", name, p)
+			continue
+		}
+		if p = strings.TrimPrefix(p, "refs/heads/"); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // displayNamePattern compiles BITBUCKET_DISPLAY_NAME_PATTERN; blank set
 // explicitly is off (nil). A pattern without a "first" group would boot clean
 // and never name anyone, so it fails at load.
@@ -566,14 +587,13 @@ func LoadInstance(lookup func(string) (string, bool)) (*App, error) {
 			InferenceConcurrencyPerTeam: positive(r, "REVIEW_INFERENCE_CONCURRENCY_PER_TEAM", 2),
 			InferenceCallTimeout:        callTimeout(r, "REVIEW_INFERENCE_CALL_TIMEOUT"),
 		},
-		AlmanachLimits:    AlmanachLimits{NoteMaxChars: positive(r, "ALMANACH_NOTE_MAX_CHARS", 24000)},
-		IgnoreAuthorGlobs: blankNone(r, lookup, "REVIEW_IGNORE_AUTHOR_GLOBS", []string{"*renovate*"}),
-		IgnoreSourceBranchPrefixes: blankNone(r, lookup, "REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES",
-			[]string{"maloney/security-scan-"}),
-		CreateTasks:     r.Bool("REVIEW_CREATE_TASKS", true),
-		TeamsConfigPath: r.String("TEAMS_CONFIG", "teams.yaml"),
-		Teams:           map[string]*Team{},
-		Disabled:        map[string]string{},
+		AlmanachLimits:             AlmanachLimits{NoteMaxChars: positive(r, "ALMANACH_NOTE_MAX_CHARS", 24000)},
+		IgnoreAuthorGlobs:          blankNone(r, lookup, "REVIEW_IGNORE_AUTHOR_GLOBS", []string{"*renovate*"}),
+		IgnoreSourceBranchPrefixes: ignoreSourceBranchPrefixes(r, lookup),
+		CreateTasks:                r.Bool("REVIEW_CREATE_TASKS", true),
+		TeamsConfigPath:            r.String("TEAMS_CONFIG", "teams.yaml"),
+		Teams:                      map[string]*Team{},
+		Disabled:                   map[string]string{},
 	}
 	app.Bitbucket.DisplayNamePattern = displayNamePattern(r, lookup)
 	if raw := r.Required("NOERGLER_SECRETS_KEY"); raw != "" {
