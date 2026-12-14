@@ -466,6 +466,7 @@ func nestedBlockingHarness(t *testing.T, findings ...inference.ReviewFinding) *h
 	h.bb.files["src1:services/pay/a.go"] = "package a\nfunc new() {}\n"
 	h.bb.files["src1:web/x.go"] = "package x\nfunc new() {}\n"
 	h.bb.files["src1:services/pay/AGENTS.md"] = "- [blocking] Money is integer cents.\n"
+	h.bb.rulesFiles("AGENTS.md", "services/pay/AGENTS.md")
 	return h
 }
 
@@ -518,6 +519,7 @@ func TestTaskOfANestedRule(t *testing.T) {
 		"removed, a sibling keeps the text": func(h *harness) {
 			h.st.existing[0].FilePath = "services/billing/b.go"
 			h.bb.files["src1:services/billing/AGENTS.md"] = "- Money is integer cents.\n"
+			h.bb.rulesFiles("services/billing/AGENTS.md")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -535,6 +537,7 @@ func TestTaskOfANestedRule(t *testing.T) {
 		"lookup cut short": func(h *harness) {
 			delete(h.bb.files, "src1:services/pay/AGENTS.md")
 			h.bb.fileErr["src1:services/AGENTS.md"] = &bitbucket.StatusError{Method: "GET", Path: "/raw/services/AGENTS.md", Status: 503}
+			h.bb.rulesFiles("services/AGENTS.md")
 		},
 		// Over the byte cap: what it marks is unknown.
 		"its file too large": func(h *harness) {

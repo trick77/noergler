@@ -62,8 +62,10 @@ type BitbucketClient interface {
 	PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line int, rng bitbucket.Range, body string) (int, error)
 	ResolveTask(ctx context.Context, project, repo string, prID, commentID int) error
 	DefaultBranch(ctx context.Context, project, repo string) (string, error)
-	// SearchCode is the one code search a review may make (references.go).
-	SearchCode(ctx context.Context, query string, limit int) ([]bitbucket.CodeHit, error)
+	// SearchCode serves the two code searches a review may make: unchanged
+	// callers (references.go) and the rules files below the root
+	// (nestedagents.go).
+	SearchCode(ctx context.Context, query string, limit int) ([]bitbucket.CodeHit, bool, error)
 }
 
 // JiraClient is the part of the Jira adapter the pipeline uses.

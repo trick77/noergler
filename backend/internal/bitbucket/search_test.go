@@ -15,9 +15,12 @@ func TestSearchCode(t *testing.T) {
 		"file":"src/session/manager.go","hitContexts":[[{"line":41,"text":"\tts := &quot;x&quot;"},
 		{"line":42,"text":"\ts.<em></em>Touch(ctx, key, <em>int64</em>(d.Seconds()))"}]]}]}}`))
 
-	hits, err := c.SearchCode(context.Background(), "Touch project:PROJ repo:app", 25)
+	hits, more, err := c.SearchCode(context.Background(), "Touch project:PROJ repo:app", 25)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if more {
+		t.Error("more on the last page")
 	}
 	if f.calls() != 1 || f.last().Method != http.MethodPost || f.last().Path != "/rest/search/latest/search" {
 		t.Fatalf("request = %+v", f.last())

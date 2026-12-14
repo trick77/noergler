@@ -136,7 +136,7 @@ func taskDone(c *bitbucket.Comment) bool {
 // task: missing information is no removal.
 //
 // name is the run's rules file name, the one the target was read under.
-func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTag, commit, name string, existing []store.Finding,
+func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTag, commit, target, name string, existing []store.Finding,
 	rootMarked map[string]bool, known bool) []store.Finding {
 	if !r.tasksOn() || !known {
 		return existing
@@ -149,7 +149,7 @@ func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTa
 			rootMarked[inference.NormalizeRule(*f.BlockingRule)] {
 			continue
 		}
-		if marked, why := r.stillMarked(ctx, key, prTag, commit, name, f.FilePath, inference.NormalizeRule(*f.BlockingRule)); marked || why != "" {
+		if marked, why := r.stillMarked(ctx, key, prTag, commit, target, name, f.FilePath, inference.NormalizeRule(*f.BlockingRule)); marked || why != "" {
 			if why != "" {
 				r.log.InfoContext(ctx, fmt.Sprintf("%s: task %d on %s:%d: rule %q kept, %s",
 					prTag, *f.BitbucketCommentID, f.FilePath, f.LineNumber, *f.BlockingRule, why))
@@ -186,7 +186,7 @@ func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTa
 // resolved keep the model's a/ or b/ prefix (inference.ShownPath), and a
 // real top-level a/ or b/ directory keeps it too: both readings are
 // probed, the rule kept if either marks it.
-func (r *Reviewer) stillMarked(ctx context.Context, key store.PRKey, prTag, commit, name, file, text string) (marked bool, why string) {
+func (r *Reviewer) stillMarked(ctx context.Context, key store.PRKey, prTag, commit, target, name, file, text string) (marked bool, why string) {
 	if commit == "" {
 		return false, "no PR head to read its " + name + " files at"
 	}
@@ -194,7 +194,7 @@ func (r *Reviewer) stillMarked(ctx context.Context, key store.PRKey, prTag, comm
 	if s := inference.StripSidePrefix(file); s != file {
 		files = append(files, s)
 	}
-	nested, left, incomplete := r.lookupNested(ctx, key.Project, key.Repo, commit, prTag, name, files, true)
+	nested, left, incomplete := r.lookupNested(ctx, key.Project, key.Repo, commit, target, prTag, name, files, true)
 	switch {
 	case ctx.Err() != nil:
 		return false, "run cancelled"

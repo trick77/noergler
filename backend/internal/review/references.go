@@ -63,7 +63,7 @@ func (r *Reviewer) unchangedReferences(ctx context.Context, pr webhook.PullReque
 		r.log.InfoContext(ctx, prTag+": unchanged references skipped: no name fits the search's 250-character query")
 		return nil
 	}
-	hits, err := r.bitbucket.SearchCode(ctx, query, searchHitFiles)
+	hits, _, err := r.bitbucket.SearchCode(ctx, query, searchHitFiles)
 	if err != nil {
 		r.log.WarnContext(ctx, fmt.Sprintf("%s: unchanged references skipped: search failed: %v", prTag, err))
 		return nil

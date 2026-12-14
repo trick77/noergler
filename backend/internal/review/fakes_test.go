@@ -118,10 +118,18 @@ type fakeBitbucket struct {
 	defaultBranch      string
 	defaultBranchErr   error
 	DefaultBranchCalls int
-	// searchHits answers SearchCode; Searches records each query.
-	searchHits   []bitbucket.CodeHit
-	searchErr    error
-	Searches     []string
+	// searchHits answers SearchCode; Searches records each query. A rules
+	// file query (" ext:md ") is answered by rulesHits, rulesMore and
+	// rulesErr instead and recorded in RulesSearches.
+	searchHits    []bitbucket.CodeHit
+	searchErr     error
+	Searches      []string
+	rulesHits     []bitbucket.CodeHit
+	rulesMore     bool
+	rulesErr      error
+	RulesSearches []string
+	// FileReads is every FetchFileContent, as "commit:path".
+	FileReads    []string
 	openTasksErr error
 }
 
@@ -212,11 +220,23 @@ func (f *fakeBitbucket) DefaultBranch(_ context.Context, _, _ string) (string, e
 	return f.defaultBranch, nil
 }
 
-func (f *fakeBitbucket) SearchCode(_ context.Context, query string, _ int) ([]bitbucket.CodeHit, error) {
+func (f *fakeBitbucket) SearchCode(_ context.Context, query string, _ int) ([]bitbucket.CodeHit, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.Contains(query, " ext:md ") {
+		f.RulesSearches = append(f.RulesSearches, query)
+		return f.rulesHits, f.rulesMore, f.rulesErr
+	}
 	f.Searches = append(f.Searches, query)
-	return f.searchHits, f.searchErr
+	return f.searchHits, false, f.searchErr
+}
+
+// rulesFiles makes the rules file search find these paths in PROJ/my-repo,
+// the repository prPayload names.
+func (f *fakeBitbucket) rulesFiles(paths ...string) {
+	for _, p := range paths {
+		f.rulesHits = append(f.rulesHits, bitbucket.CodeHit{Project: "PROJ", Repo: "my-repo", File: p})
+	}
 }
 
 func newFakeBitbucket() *fakeBitbucket {
@@ -290,6 +310,9 @@ func (f *fakeBitbucket) FetchPRChanges(_ context.Context, _, _ string, _ int) ([
 
 func (f *fakeBitbucket) FetchFileContent(_ context.Context, _, _, commit, path string) (string, error) {
 	key := commit + ":" + path
+	f.mu.Lock()
+	f.FileReads = append(f.FileReads, key)
+	f.mu.Unlock()
 	if err, ok := f.fileErr[key]; ok {
 		return "", err
 	}

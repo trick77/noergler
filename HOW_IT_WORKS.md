@@ -103,12 +103,16 @@ deleted file.
 **AGENTS.md below the root.** Guards 6 and 7 read the root file only. Once
 the diff is known, the directories of the whole PR's changed files (the full
 cumulative diff on an incremental review, unfiltered) and every ancestor of
-them, at any depth, are probed for an `AGENTS.md` at the PR head: at most
-50, shallow first, then the ones covering most changed files, so a cut
-drops deep package directories before any module root. The first read that
-fails for a reason other than a 404 ends the lookup. Each answer is
-remembered per commit (a commit never changes; a failed read is never
-remembered). Every file found, none over 32 KiB, applies: a changed file
+them, at any depth, are candidates for an `AGENTS.md` at the PR head. One
+Bitbucket code search for the file name tells which directories hold one
+on the default branch; only those candidates, plus any where the PR itself
+adds or changes the file, are read. Without that answer (a PR into another
+branch, the search failing or holding over 100 files) every candidate is
+probed instead: at most 50, shallow first, then the ones covering most
+changed files, so a cut drops deep package directories before any module
+root. The first read that fails for a reason other than a 404 ends the
+lookup. The search's answer and each read are remembered per commit (a
+commit never changes; a failed search or read is never remembered). Every file found, none over 32 KiB, applies: a changed file
 gets the whole chain from the root down, the deeper file winning where they
 differ. They follow the root rules in path order, a parent before its
 children, each under a heading naming its directory. One that would take the whole over
