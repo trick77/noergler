@@ -359,22 +359,11 @@ func validateOne(f ReviewFinding, idx diff.AnchorIndex) (DropReason, int) {
 			return DropAnchorMismatch, 0
 		}
 	default:
-		// Near its evidence but on a line the diff did not show (past a
-		// hunk's end, or past EOF): Bitbucket refuses both anchors there,
-		// so the finding moves to the closest evidence line.
-		n, near := nearestAnchor(line, anchors, fa.Shown)
-		if near && inDiff(fa, line) {
-			break
-		}
-		if near {
-			line = n
-			break
-		}
-		at := linesWithHash(anchors[0], fa.Shown)
-		if len(at) != 1 {
+		n, ok := reanchor(line, anchors, fa)
+		if !ok {
 			return DropAnchorMismatch, 0
 		}
-		line = at[0]
+		line = n
 	}
 
 	// Judged only where the model put it: a moved finding loses its
@@ -388,6 +377,29 @@ func validateOne(f ReviewFinding, idx diff.AnchorIndex) (DropReason, int) {
 		return DropNoopSuggestion, 0
 	}
 	return "", line
+}
+
+// reanchor is the line a finding cited at line ends up on, given the hashes
+// of its evidence lines shown on the new side (at least one): line itself
+// when it is shown and within anchorSlack of one, else the nearest such
+// line within the slack, else the first evidence line when it is unique in
+// the file. Near its evidence but on a line the diff did not show (past a
+// hunk's end, or past EOF): Bitbucket refuses both anchors there, so the
+// finding moves to the closest evidence line. false: no single line to move
+// it to.
+func reanchor(line int, anchors []uint64, fa diff.FileAnchors) (int, bool) {
+	n, near := nearestAnchor(line, anchors, fa.Shown)
+	if near && inDiff(fa, line) {
+		return line, true
+	}
+	if near {
+		return n, true
+	}
+	at := linesWithHash(anchors[0], fa.Shown)
+	if len(at) != 1 {
+		return 0, false
+	}
+	return at[0], true
 }
 
 // gutterRE is the line-number gutter NumberDiff writes, plus the diff marker
@@ -442,6 +454,14 @@ const (
 // marker put back on comes next, and a quote unwrapped from a string literal
 // comes last.
 func matchEvidence(quote string, fa diff.FileAnchors) (uint64, evidenceSource) {
+	_, h, where := matchEvidenceForm(quote, fa)
+	return h, where
+}
+
+// matchEvidenceForm is matchEvidence, also returning the form of the quote
+// that matched (gutter or marker taken off, comment marker put back on,
+// unwrapped): the line as the file has it, modulo whitespace.
+func matchEvidenceForm(quote string, fa diff.FileAnchors) (string, uint64, evidenceSource) {
 	candidates := evidenceForms(quote)
 	// Last, the quote wrapped as a string literal, `"// Deliver …"`. Seen in
 	// the evals: two doc comment lines quoted that way matched nothing and
@@ -460,19 +480,21 @@ func matchEvidence(quote string, fa diff.FileAnchors) (uint64, evidenceSource) {
 		h := diff.HashLine(c)
 		switch {
 		case len(linesWithHash(h, fa.Shown)) > 0:
-			return h, onNewSide
+			return c, h, onNewSide
 		case fa.Removed[h]:
-			return h, onRemovedSide
+			return c, h, onRemovedSide
 		case fa.InContent(h):
-			return h, inContentOnly
+			return c, h, inContentOnly
 		}
 	}
-	return 0, notFound
+	return "", 0, notFound
 }
 
-// quotedLine is one evidence line as matchEvidence found it.
+// quotedLine is one evidence line as matchEvidence found it. form is the
+// form that matched, empty when none did.
 type quotedLine struct {
 	text  string
+	form  string
 	hash  uint64
 	where evidenceSource
 }
@@ -490,11 +512,11 @@ func quotedLines(evidence []string, fa diff.FileAnchors) []quotedLine {
 		if strings.TrimSpace(e) == "" {
 			continue
 		}
-		h, where := matchEvidence(e, fa)
+		form, h, where := matchEvidenceForm(e, fa)
 		if where == notFound && isAnnotation(e) {
 			continue
 		}
-		out = append(out, quotedLine{text: e, hash: h, where: where})
+		out = append(out, quotedLine{text: e, form: form, hash: h, where: where})
 	}
 	return out
 }
