@@ -444,10 +444,13 @@ an incident or an eval run: read the reason before relaxing a rule.
   event dropped, lifecycle included, unlike exclude_repos and the blocked
   account: a PR reviewed before its branch matched (before the upgrade, or a
   prefix added later) loses its merge/decline rollup and its purge;
-  accepted, the scanner's PRs are never noergler's. Last before dispatch, so an excluded repo or a blocked account
-  still answers with its own reason. Default `maloney/security-scan-`, not
-  `maloney/`: a person's branch under `maloney/` is still reviewed. Plain
-  prefix, case-sensitive: a glob could reach a person's branch.
+  accepted, the scanner's PRs are never noergler's. Matched by branch name
+  alone: a person who names a branch with the prefix opts that PR out with
+  only a log line; accepted (user, 2026-12-14). Last before dispatch, so an
+  excluded repo or a blocked account still answers with its own reason.
+  Default `maloney/security-scan-`, not `maloney/`: a person's branch under
+  `maloney/` is still reviewed. Plain prefix, case-sensitive: a glob could
+  reach a person's branch.
 
 ## Pipeline
 

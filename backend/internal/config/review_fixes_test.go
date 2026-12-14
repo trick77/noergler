@@ -39,6 +39,34 @@ func TestInstance_IgnoreSourceBranchPrefixesList(t *testing.T) {
 	}
 }
 
+// The webhook matches the short branch name: one leading refs/heads/ is
+// stripped, and an entry that is only refs/heads/ is dropped (it would
+// match every branch).
+func TestInstance_IgnoreSourceBranchPrefixesStripsRefsHeads(t *testing.T) {
+	e := newEnv(t)
+	app := e.mustLoad()
+	if want := []string{"maloney/security-scan-"}; !reflect.DeepEqual(app.IgnoreSourceBranchPrefixes, want) {
+		t.Errorf("default = %#v, want %#v", app.IgnoreSourceBranchPrefixes, want)
+	}
+	e.set("REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES", "refs/heads/maloney/security-scan-, refs/heads/ ,bot/")
+	app = e.mustLoad()
+	if want := []string{"maloney/security-scan-", "bot/"}; !reflect.DeepEqual(app.IgnoreSourceBranchPrefixes, want) {
+		t.Errorf("prefixes = %#v, want %#v", app.IgnoreSourceBranchPrefixes, want)
+	}
+}
+
+// A glob would boot clean and match nothing: a "*" anywhere fails the load.
+func TestInstance_IgnoreSourceBranchPrefixesRejectsGlobs(t *testing.T) {
+	for _, v := range []string{"maloney/security-scan-*", "*/scan-", "bot/,ma*ney/"} {
+		e := newEnv(t)
+		e.set("REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES", v)
+		if _, err := e.load(); err == nil || !strings.Contains(err.Error(), "REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES") ||
+			!strings.Contains(err.Error(), `no "*"`) {
+			t.Errorf("%q: err = %v, want the variable named", v, err)
+		}
+	}
+}
+
 // Instance-only: a team block naming it disables that team, like every
 // other unknown key.
 func TestTeams_IgnoreSourceBranchPrefixesIsNotATeamKey(t *testing.T) {
