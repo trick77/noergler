@@ -83,15 +83,41 @@ func TestPathIsReviewable(t *testing.T) {
 // get the same verdict, or a list edit would make the log disagree with the
 // review it describes.
 func TestPathIsReviewableAgreesWithIsReviewable(t *testing.T) {
-	paths := []string{
-		"src/app.go", "fixtures/big.json", "docs/flow.puml", "assets/logo.png",
-		"go.sum", "node_modules/pkg/index.js", "README.md", "src/app.ts",
-		"src/main/resources/application.properties",
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"src/app.go", true},
+		{"README.md", true},
+		{"src/app.ts", true},
+		{"vendor/github.com/x/y.go", true}, // no vendor/ rule
+		{"src/main/resources/application.properties", true},
+		{"fixtures/big.json", false},
+		{"docs/flow.puml", false},
+		{"assets/logo.png", false},
+		{"assets/Logo.PNG", false},
+		{"go.sum", false},
+		{"web/pnpm-lock.yaml", false},
+		{"yarn.lock", false},
+		{"Cargo.lock", false},
+		{"static/app.min.js", false},
+		{"static/app.min.css", false},
+		{"node_modules/pkg/index.js", false},
+		{"dist/bundle.js", false},
+		{"pkg/foo.egg-info/setup.py", false},
+		{"api/service_pb2.py", false},
+		{".github/workflows/ci.yaml", false},
+		{"config/.env", false},
 	}
-	for _, p := range paths {
+	for _, c := range cases {
+		p := c.path
 		fd := "diff --git a/" + p + " b/" + p + "\n--- a/" + p + "\n+++ b/" + p + "\n@@ -0,0 +1 @@\n+x\n"
-		if got, want := PathIsReviewable(p), IsReviewable(fd); got != want {
-			t.Errorf("%q: PathIsReviewable=%v but IsReviewable=%v", p, got, want)
+		got, viaDiff := PathIsReviewable(p), IsReviewable(fd)
+		if got != viaDiff {
+			t.Errorf("%q: PathIsReviewable=%v but IsReviewable=%v", p, got, viaDiff)
+		}
+		if got != c.want {
+			t.Errorf("PathIsReviewable(%q) = %v, want %v", p, got, c.want)
 		}
 	}
 }

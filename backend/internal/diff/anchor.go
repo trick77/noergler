@@ -159,6 +159,48 @@ func BuildAnchorIndex(files []FileReviewData) AnchorIndex {
 	return idx
 }
 
+// WholeFile is one file shown in full, with no diff, or a window of it:
+// Content holds the lines from StartLine on (0 or 1 = from line 1), so a
+// chunk of lines 400-900 keeps its real line numbers.
+type WholeFile struct {
+	Path      string
+	Content   string
+	StartLine int
+}
+
+// IndexFiles is BuildAnchorIndex for files shown whole: every line is a
+// shown line under its real number, as a diff's context line would be
+// (Added false: nothing was added), so a quote of any line matches on the
+// new side and a finding can anchor to it. Content holds the same lines'
+// hashes. Nothing is removed. Windows of one path merge into one entry.
+//
+// Splits on "\n" like the diff path; a final newline ends the last line
+// and adds none, a CR is ignored by both hashes.
+func IndexFiles(files []WholeFile) AnchorIndex {
+	idx := make(AnchorIndex, len(files))
+	for _, f := range files {
+		fa, ok := idx[f.Path]
+		if !ok {
+			fa = FileAnchors{Shown: map[int]ShownLine{}, Removed: map[uint64]bool{}}
+		}
+		lines := strings.Split(f.Content, "\n")
+		if lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		n := max(f.StartLine, 1)
+		for _, line := range lines {
+			h := HashLine(line)
+			fa.Shown[n] = ShownLine{Hash: h, Exact: HashExact(line)}
+			fa.Content = append(fa.Content, h)
+			n++
+		}
+		slices.Sort(fa.Content)
+		fa.Content = slices.Compact(fa.Content)
+		idx[f.Path] = fa
+	}
+	return idx
+}
+
 // contextKey files the lines the prompt showed outside any reviewed file. NUL
 // cannot be in a path, so no finding names it as its file.
 const contextKey = "\x00context"
