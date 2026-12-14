@@ -155,6 +155,10 @@ paths:
                 summary: Keep the review rules in REVIEW.md instead of AGENTS.md
                 value:
                   agents_md_name: REVIEW.md
+              securityScan:
+                summary: Scan one repository a day for security issues
+                value:
+                  security_scan: true
       responses:
         "200":
           description: The team as it is after the change.
@@ -496,7 +500,7 @@ components:
     TeamView:
       type: object
       additionalProperties: false
-      required: [team, projects, auto_review_authors, ignore_authors, ignore_author_globs, exclude_repos, exclude_source_branches, exclude_target_branches, use_pr_description, create_tasks, agents_md_name, bitbucket_account, jira_account]
+      required: [team, projects, auto_review_authors, ignore_authors, ignore_author_globs, exclude_repos, exclude_source_branches, exclude_target_branches, use_pr_description, create_tasks, agents_md_name, security_scan, bitbucket_account, jira_account]
       properties:
         team:
           type: string
@@ -586,6 +590,13 @@ components:
             file is, the rules are missing: the review is skipped where the
             file is required, and open blocking tasks are resolved as for a
             deleted file.
+        security_scan:
+          type: boolean
+          description: &securityScan |
+            Whether noergler runs the daily security scan of the team's
+            repositories: one repository per day, critical findings reported
+            as a pull request to the repository's default reviewers. Off for a
+            new team.
         bitbucket_account: { $ref: "#/components/schemas/BitbucketAccount" }
         jira_account: { $ref: "#/components/schemas/JiraAccount" }
         unreachable_claims:
@@ -701,6 +712,9 @@ components:
           type: [string, "null"]
           pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
           description: *agentsMDName
+        security_scan:
+          type: [boolean, "null"]
+          description: *securityScan
 
     OnboardRequest:
       type: object

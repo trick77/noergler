@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,6 +76,15 @@ type fakeDashStore struct {
 	prevSince, prevUntil   time.Time
 	// first is the instance's first row; nil, never ran.
 	first *time.Time
+
+	// scanSummary and scanDays are the security scan reads; scanErr fails
+	// both alone. scanSince and scanDayReads/scanDayLimit record the asks.
+	scanSummary  map[string]store.ScanSummary
+	scanDays     map[string][]store.ScanDayRow
+	scanErr      error
+	scanSince    time.Time
+	scanDayReads int
+	scanDayLimit int
 
 	err error
 	// lastTeam, lastOutcome and lastLimit record what the handler asked for.
@@ -157,6 +167,22 @@ func (f *fakeDashStore) AlmanachIgnoredByTeam(_ context.Context, since time.Time
 		return nil, f.ignoredErr
 	}
 	return f.ignored, f.err
+}
+
+func (f *fakeDashStore) ScanSummaryByTeam(_ context.Context, since time.Time) (map[string]store.ScanSummary, error) {
+	f.scanSince = since
+	if err := cmp.Or(f.scanErr, f.err); err != nil {
+		return nil, err
+	}
+	return f.scanSummary, nil
+}
+func (f *fakeDashStore) RecentScanDays(_ context.Context, team string, limit int) ([]store.ScanDayRow, error) {
+	f.scanDayReads++
+	f.scanDayLimit = limit
+	if err := cmp.Or(f.scanErr, f.err); err != nil {
+		return nil, err
+	}
+	return f.scanDays[team], nil
 }
 
 type dashHarness struct {
@@ -719,6 +745,158 @@ func TestTeamsStillAnswersWhenTheStoreIsDown(t *testing.T) {
 	}
 	if len(got.Teams) != 2 {
 		t.Errorf("teams = %d, want the roster from the registry", len(got.Teams))
+	}
+}
+
+// scanOnRoster reads the platform and mobile teams' scan blocks off the
+// roster, with the raw body for leak checks.
+func scanOnRoster(t *testing.T, h *dashHarness) (platform, mobile securityScanBody, raw string) {
+	t.Helper()
+	w := h.get(t, "/api/dashboard/teams")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	raw = w.Body.String()
+	var got teamsBody
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, tm := range got.Teams {
+		switch tm.Slug {
+		case "platform":
+			platform = tm.SecurityScan
+		case "mobile":
+			mobile = tm.SecurityScan
+		}
+	}
+	return platform, mobile, raw
+}
+
+func setScan(t *testing.T, rt *teams.Runtime, on bool) {
+	t.Helper()
+	if err := rt.UpdateSettings(func(s store.TeamSettings) store.TeamSettings {
+		s.SecurityScan = on
+		return s
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The status follows the switch off the snapshot; no_permission only while
+// it is on. A disabled team is off with a zero body, and a team that never
+// scanned is not asked for its days.
+func TestTeamsSecurityScanStatus(t *testing.T) {
+	h := newDashHarness(t)
+
+	p, m, raw := scanOnRoster(t, h)
+	if p.Status != "off" || m.Status != "off" {
+		t.Errorf("status = %q/%q, want off for both", p.Status, m.Status)
+	}
+	if h.st.scanDayReads != 0 {
+		t.Errorf("switch off, never scanned: %d day reads, want none", h.st.scanDayReads)
+	}
+	if !strings.Contains(raw, `"recent":[]`) || strings.Contains(raw, `"recent":null`) {
+		t.Errorf("recent must be [] when empty: %s", raw)
+	}
+	if ago := time.Since(h.st.scanSince); ago < 30*24*time.Hour-time.Minute || ago > 30*24*time.Hour+time.Minute {
+		t.Errorf("window = %v, want 30 days", ago)
+	}
+
+	setScan(t, h.rt, true)
+	if p, _, _ = scanOnRoster(t, h); p.Status != "on" {
+		t.Errorf("switch on: status = %q, want on", p.Status)
+	}
+	if h.st.scanDayReads != 1 || h.st.scanDayLimit != 10 {
+		t.Errorf("day reads = %d (limit %d), want one of 10", h.st.scanDayReads, h.st.scanDayLimit)
+	}
+
+	h.st.scanSummary = map[string]store.ScanSummary{"platform": {NoPermission: true}}
+	if p, _, _ = scanOnRoster(t, h); p.Status != "no_permission" {
+		t.Errorf("status = %q, want no_permission", p.Status)
+	}
+	setScan(t, h.rt, false)
+	if p, _, _ = scanOnRoster(t, h); p.Status != "off" {
+		t.Errorf("switch off beats no_permission: status = %q", p.Status)
+	}
+	// The disabled team stays at zero whatever the store holds for it.
+	h.st.scanSummary["mobile"] = store.ScanSummary{Critical: 4}
+	if _, m, _ = scanOnRoster(t, h); m.Status != "off" || m.Counts.Critical != 0 || m.LastDay != nil || len(m.Recent) != 0 {
+		t.Errorf("disabled team = %+v, want off and zero", m)
+	}
+}
+
+// Counters and cost come off the summary: cost null without a priced call,
+// never "0.000". Recent keeps the store's order, drops days without a scan,
+// caps at 10, and links a scan PR only where there is one. A team with
+// history keeps showing it after its switch went off.
+func TestTeamsSecurityScanFigures(t *testing.T) {
+	h := newDashHarness(t)
+	last := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	h.st.scanSummary = map[string]store.ScanSummary{"platform": {
+		LastDay: &last, Critical: 2, NotCritical: 5, Dropped: 3, Unpriced: 1,
+	}}
+	pr := 42
+	days := []store.ScanDayRow{
+		{Day: last, Project: "INF", Repo: "api", FilesScanned: 40, FilesTotal: 120, Critical: 2, PRID: &pr},
+		{Day: last.AddDate(0, 0, -1)}, // no scan that day
+		{Day: last.AddDate(0, 0, -2), Project: "SHARED", Repo: "lib", FilesScanned: 9, FilesTotal: 9},
+	}
+	for i := 3; i < 14; i++ {
+		days = append(days, store.ScanDayRow{Day: last.AddDate(0, 0, -i), Project: "INF", Repo: fmt.Sprintf("r%d", i)})
+	}
+	h.st.scanDays = map[string][]store.ScanDayRow{"platform": days}
+
+	p, _, _ := scanOnRoster(t, h)
+	if p.Status != "off" {
+		t.Errorf("status = %q, want off: the switch is", p.Status)
+	}
+	if p.LastDay == nil || *p.LastDay != "2026-12-13" {
+		t.Errorf("last_day = %v, want 2026-12-13", p.LastDay)
+	}
+	if p.Counts != (scanCountsBody{Critical: 2, NotCritical: 5, Dropped: 3}) || p.Unpriced != 1 {
+		t.Errorf("counts = %+v unpriced %d", p.Counts, p.Unpriced)
+	}
+	if p.Cost30d != nil {
+		t.Errorf("no priced call: cost = %q, want null", *p.Cost30d)
+	}
+	if len(p.Recent) != 10 {
+		t.Fatalf("recent = %d rows, want 10", len(p.Recent))
+	}
+	first := p.Recent[0]
+	if first.Day != "2026-12-13" || first.Project != "INF" || first.Repo != "api" ||
+		first.FilesScanned != 40 || first.FilesTotal != 120 || first.Critical != 2 {
+		t.Errorf("first row = %+v", first)
+	}
+	if first.PRURL == nil || *first.PRURL != "https://bitbucket.example.com/projects/INF/repos/api/pull-requests/42" {
+		t.Errorf("pr_url = %v", first.PRURL)
+	}
+	if p.Recent[1].Repo != "lib" || p.Recent[1].PRURL != nil {
+		t.Errorf("second row = %+v, want lib without a PR (the empty day left out)", p.Recent[1])
+	}
+	if p.Recent[9].Repo != "r10" {
+		t.Errorf("last row = %+v, want r10: order kept, capped", p.Recent[9])
+	}
+
+	cost := int64(1_234_000_000)
+	h.st.scanSummary["platform"] = store.ScanSummary{LastDay: &last, CostNanoUSD: &cost}
+	if p, _, _ = scanOnRoster(t, h); p.Cost30d == nil || *p.Cost30d != "1.234" {
+		t.Errorf("cost = %v, want 1.234", p.Cost30d)
+	}
+}
+
+// A store error costs the scan figures, not the roster: status from the
+// switch, zero counters, no recent days.
+func TestTeamsSecurityScanWhenTheStoreIsDown(t *testing.T) {
+	h := newDashHarness(t)
+	setScan(t, h.rt, true)
+	h.st.scanErr = errors.New("db down")
+
+	p, m, _ := scanOnRoster(t, h)
+	if p.Status != "on" || p.Counts != (scanCountsBody{}) || p.Cost30d != nil || p.LastDay != nil || len(p.Recent) != 0 {
+		t.Errorf("platform = %+v, want on with zero figures", p)
+	}
+	if m.Status != "off" {
+		t.Errorf("mobile = %q, want off", m.Status)
 	}
 }
 

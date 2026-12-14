@@ -247,6 +247,27 @@ func TestRuntime_FailedPersistDoesNotSwap(t *testing.T) {
 	}
 }
 
+// The scan switch reaches the live team config (the scheduler reads it off
+// the snapshot) and comes back out for the next partial merge.
+func TestRuntime_SecurityScanRoundTrips(t *testing.T) {
+	rt := newTestRuntime(&config.Team{Slug: "platform"})
+	var persisted store.TeamSettings
+	err := rt.UpdateSettings(func(cur store.TeamSettings) store.TeamSettings {
+		cur.SecurityScan = true
+		return cur
+	}, func(s store.TeamSettings) error { persisted = s; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !persisted.SecurityScan || !rt.Team().Review.SecurityScan || !settingsOf(rt.Team()).SecurityScan {
+		t.Errorf("persisted %v, live %v; want the switch on both", persisted.SecurityScan, rt.Team().Review.SecurityScan)
+	}
+	setSettings(rt, store.TeamSettings{})
+	if rt.Team().Review.SecurityScan {
+		t.Error("switch still on after it was set off")
+	}
+}
+
 func setSettings(rt *Runtime, s store.TeamSettings) {
 	_ = rt.UpdateSettings(func(store.TeamSettings) store.TeamSettings { return s }, nil)
 }

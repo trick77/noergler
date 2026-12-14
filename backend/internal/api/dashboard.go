@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -59,6 +60,8 @@ type DashboardStore interface {
 	FixCountsSince(ctx context.Context, since time.Time) ([]store.FixCount, error)
 	ActivitySince(ctx context.Context, since time.Time) ([]store.ActivityCount, error)
 	FindingOutcomesSince(ctx context.Context, since time.Time) ([]store.FindingOutcomeCount, error)
+	ScanSummaryByTeam(ctx context.Context, since time.Time) (map[string]store.ScanSummary, error)
+	RecentScanDays(ctx context.Context, team string, limit int) ([]store.ScanDayRow, error)
 }
 
 // usd renders nano-USD as a fixed-point decimal string with 3 decimals,
@@ -803,6 +806,98 @@ type teamBody struct {
 	// disabled team, which has no accounts running.
 	BitbucketAccount *bitbucketAccountView `json:"bitbucket_account"`
 	JiraAccount      *jiraAccountView      `json:"jira_account"`
+	// SecurityScan is the daily security scan's state and figures. Counts
+	// and repo names only, never a finding's text, an end reason or a file
+	// name: this route is unauthenticated. Its cost is the scan's alone,
+	// never part of any team total.
+	SecurityScan securityScanBody `json:"security_scan"`
+}
+
+// Security scan states, fixed words.
+const (
+	scanOff          = "off"
+	scanOn           = "on"
+	scanNoPermission = "no_permission"
+)
+
+// scanWindow is how far back the scan counters and cost reach; scanRecent
+// how many scan days the roster lists.
+const (
+	scanWindow = 30 * 24 * time.Hour
+	scanRecent = 10
+)
+
+type securityScanBody struct {
+	// Status: off (switch off or team disabled), on, or no_permission (the
+	// last scan could not open its report PR).
+	Status string `json:"status"`
+	// LastDay is the latest scan day, YYYY-MM-DD; null before the first.
+	LastDay *string        `json:"last_day"`
+	Counts  scanCountsBody `json:"counts"`
+	// Cost30d is the scan calls' cost over the window; null = no priced
+	// call, never "0.000" for an unpriced one.
+	Cost30d  *string `json:"cost_30d_usd"`
+	Unpriced int     `json:"unpriced_calls"`
+	// Recent is the latest scan days, newest first, at most scanRecent.
+	Recent []scanDayBody `json:"recent"`
+}
+
+type scanCountsBody struct {
+	Critical    int `json:"critical"`
+	NotCritical int `json:"not_critical"`
+	Dropped     int `json:"dropped"`
+}
+
+type scanDayBody struct {
+	Day          string `json:"day"`
+	Project      string `json:"project"`
+	Repo         string `json:"repo"`
+	FilesScanned int    `json:"files_scanned"`
+	FilesTotal   int    `json:"files_total"`
+	Critical     int    `json:"critical"`
+	// PRURL links the scan PR; null without one.
+	PRURL *string `json:"pr_url"`
+}
+
+// scanBody renders one team's scan block from its switch, its summary and
+// its recent days.
+func scanBody(on bool, sum store.ScanSummary, days []store.ScanDayRow, bitbucketURL string) securityScanBody {
+	b := securityScanBody{
+		Status:   scanOff,
+		Counts:   scanCountsBody{Critical: sum.Critical, NotCritical: sum.NotCritical, Dropped: sum.Dropped},
+		Cost30d:  usd(sum.CostNanoUSD),
+		Unpriced: sum.Unpriced,
+		Recent:   []scanDayBody{},
+	}
+	switch {
+	case !on:
+	case sum.NoPermission:
+		b.Status = scanNoPermission
+	default:
+		b.Status = scanOn
+	}
+	if sum.LastDay != nil {
+		s := sum.LastDay.UTC().Format(time.DateOnly)
+		b.LastDay = &s
+	}
+	for _, d := range days {
+		// A day without a scan has nothing to list.
+		if d.Project == "" || len(b.Recent) == scanRecent {
+			continue
+		}
+		row := scanDayBody{
+			Day: d.Day.UTC().Format(time.DateOnly), Project: d.Project, Repo: d.Repo,
+			FilesScanned: d.FilesScanned, FilesTotal: d.FilesTotal, Critical: d.Critical,
+		}
+		// No base, no link: a relative URL would point into the dashboard.
+		if d.PRID != nil && bitbucketURL != "" {
+			u := fmt.Sprintf("%s/projects/%s/repos/%s/pull-requests/%d",
+				bitbucketURL, url.PathEscape(d.Project), url.PathEscape(d.Repo), *d.PRID)
+			row.PRURL = &u
+		}
+		b.Recent = append(b.Recent, row)
+	}
+	return b
 }
 
 type teamsBody struct {
@@ -826,6 +921,36 @@ func (d Deps) teamsView(w http.ResponseWriter, r *http.Request) {
 		}
 		return ignored[slug]
 	}
+	// The scan summary: one read for every team, on the first enabled one.
+	// A store error degrades like the neighbours: status from the switch,
+	// zero counters, logged once. Recent days stop being read after the
+	// first failure, so a down store costs one log line, not one per team.
+	var scans map[string]store.ScanSummary
+	scanOf := func(slug string) store.ScanSummary {
+		if scans == nil {
+			var err error
+			if scans, err = d.DashboardStore.ScanSummaryByTeam(ctx, time.Now().Add(-scanWindow)); err != nil {
+				d.Log.ErrorContext(ctx, "dashboard: ScanSummaryByTeam failed, reporting teams without scan figures: "+err.Error())
+			}
+			if scans == nil { // failed, or a store answering nil: read once all the same
+				scans = map[string]store.ScanSummary{}
+			}
+		}
+		return scans[slug]
+	}
+	recentFailed := false
+	recentOf := func(slug string) []store.ScanDayRow {
+		if recentFailed {
+			return nil
+		}
+		days, err := d.DashboardStore.RecentScanDays(ctx, slug, scanRecent)
+		if err != nil {
+			recentFailed = true
+			d.Log.ErrorContext(ctx, "dashboard: RecentScanDays failed, reporting teams without recent scans: "+err.Error())
+			return nil
+		}
+		return days
+	}
 
 	body := teamsBody{Teams: make([]teamBody, 0, len(enabled)+len(disabled))}
 	add := func(slug string, isEnabled bool) {
@@ -837,6 +962,8 @@ func (d Deps) teamsView(w http.ResponseWriter, r *http.Request) {
 			ExcludeRepos:          []string{},
 			ExcludeSourceBranches: []string{},
 			ExcludeTargetBranches: []string{},
+			// A disabled team runs no scan: off, zero figures.
+			SecurityScan: securityScanBody{Status: scanOff, Recent: []scanDayBody{}},
 		}
 		if a, ok := activity[slug]; ok {
 			t.PRs, t.LastReviewed, t.LastRun = a.PRs, a.LastReviewed, a.LastRun
@@ -870,6 +997,14 @@ func (d Deps) teamsView(w http.ResponseWriter, r *http.Request) {
 				}
 				bv, jv := accountViews(rt, d.BotUsername)
 				t.BitbucketAccount, t.JiraAccount = &bv, &jv
+				// The switch off the same snapshot; recent days only for a
+				// team that scans or once did.
+				sum := scanOf(slug)
+				var days []store.ScanDayRow
+				if team.Review.SecurityScan || sum.LastDay != nil {
+					days = recentOf(slug)
+				}
+				t.SecurityScan = scanBody(team.Review.SecurityScan, sum, days, d.BitbucketURL)
 				// A scope with no repo list is the whole project; one repo
 				// per claim row otherwise, so the page can show what a team
 				// actually owns rather than a project it half-owns.

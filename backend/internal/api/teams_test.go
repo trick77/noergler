@@ -102,6 +102,7 @@ func TestTeams_GetRendersTheSnapshot(t *testing.T) {
 		"use_pr_description":      true,
 		"create_tasks":            true,
 		"agents_md_name":          "AGENTS.md",
+		"security_scan":           false,
 		// On the shared accounts: the handle is the shared bot's, no health.
 		"bitbucket_account": map[string]any{"source": "shared", "username": testBot, "status": nil, "since": nil},
 		"jira_account":      map[string]any{"source": "shared", "status": nil, "since": nil},
@@ -112,32 +113,57 @@ func TestTeams_GetRendersTheSnapshot(t *testing.T) {
 // the PR description off, and an explicit null behaves exactly like absent.
 func TestTeams_PutIsAPartialUpdate(t *testing.T) {
 	cases := []struct {
-		name string
-		body string
-		want store.TeamSettings
+		name   string
+		scanOn bool // the security scan switch before the PUT
+		body   string
+		want   store.TeamSettings
 	}{
-		{"absent keeps everything", `{}`, store.TeamSettings{
+		{"absent keeps everything", false, `{}`, store.TeamSettings{
 			AutoReviewAuthors: []string{"alice"},
 			IgnoreAuthors:     []string{"ci-bot"},
 			ExcludeRepos:      []string{"*-infra"},
 			UsePRDescription:  true, CreateTasks: true,
 		}},
-		{"explicit null keeps", `{"auto_review_authors":null}`, store.TeamSettings{
+		{"explicit null keeps", false, `{"auto_review_authors":null}`, store.TeamSettings{
 			AutoReviewAuthors: []string{"alice"},
 			IgnoreAuthors:     []string{"ci-bot"},
 			ExcludeRepos:      []string{"*-infra"},
 			UsePRDescription:  true, CreateTasks: true,
 		}},
-		{"a list replaces", `{"auto_review_authors":["bob"]}`, store.TeamSettings{
+		{"a list replaces", false, `{"auto_review_authors":["bob"]}`, store.TeamSettings{
 			AutoReviewAuthors: []string{"bob"},
 			IgnoreAuthors:     []string{"ci-bot"},
 			ExcludeRepos:      []string{"*-infra"},
 			UsePRDescription:  true, CreateTasks: true,
 		}},
-		{"empty list clears", `{"exclude_repos":[]}`, store.TeamSettings{
+		{"empty list clears", false, `{"exclude_repos":[]}`, store.TeamSettings{
 			AutoReviewAuthors: []string{"alice"},
 			IgnoreAuthors:     []string{"ci-bot"},
 			ExcludeRepos:      []string{},
+			UsePRDescription:  true, CreateTasks: true,
+		}},
+		{"absent keeps the scan on", true, `{}`, store.TeamSettings{
+			AutoReviewAuthors: []string{"alice"},
+			IgnoreAuthors:     []string{"ci-bot"},
+			ExcludeRepos:      []string{"*-infra"},
+			UsePRDescription:  true, CreateTasks: true, SecurityScan: true,
+		}},
+		{"null keeps the scan on", true, `{"security_scan":null}`, store.TeamSettings{
+			AutoReviewAuthors: []string{"alice"},
+			IgnoreAuthors:     []string{"ci-bot"},
+			ExcludeRepos:      []string{"*-infra"},
+			UsePRDescription:  true, CreateTasks: true, SecurityScan: true,
+		}},
+		{"true switches the scan on", false, `{"security_scan":true}`, store.TeamSettings{
+			AutoReviewAuthors: []string{"alice"},
+			IgnoreAuthors:     []string{"ci-bot"},
+			ExcludeRepos:      []string{"*-infra"},
+			UsePRDescription:  true, CreateTasks: true, SecurityScan: true,
+		}},
+		{"false switches the scan off", true, `{"security_scan":false}`, store.TeamSettings{
+			AutoReviewAuthors: []string{"alice"},
+			IgnoreAuthors:     []string{"ci-bot"},
+			ExcludeRepos:      []string{"*-infra"},
 			UsePRDescription:  true, CreateTasks: true,
 		}},
 	}
@@ -147,6 +173,7 @@ func TestTeams_PutIsAPartialUpdate(t *testing.T) {
 				team.Review.AutoReviewAuthors = []string{"alice"}
 				team.Review.IgnoreAuthors = []string{"ci-bot"}
 				team.Review.ExcludeRepos = []string{"*-infra"}
+				team.Review.SecurityScan = c.scanOn
 			})
 			db := &fakeSettingsStore{}
 			h.setStore(t, db)
@@ -163,6 +190,14 @@ func TestTeams_PutIsAPartialUpdate(t *testing.T) {
 			}
 			if db.by != "team:"+testSlug {
 				t.Errorf("updated_by = %q, want the team", db.by)
+			}
+			// The switch is live on the snapshot the scheduler reads, and
+			// the answer is the updated view.
+			if got := h.rt.Team().Review.SecurityScan; got != want.SecurityScan {
+				t.Errorf("live security_scan = %v, want %v", got, want.SecurityScan)
+			}
+			if got := decodeBody(t, w)["security_scan"]; got != want.SecurityScan {
+				t.Errorf("view security_scan = %v, want %v", got, want.SecurityScan)
 			}
 		})
 	}

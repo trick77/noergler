@@ -78,6 +78,9 @@ type teamView struct {
 	// AgentsMDName is the file the team keeps its review rules under, in the
 	// root and every subdirectory: AGENTS.md unless the team chose another.
 	AgentsMDName string `json:"agents_md_name"`
+	// SecurityScan: the daily security scan of the team's repositories is
+	// on. Off by default.
+	SecurityScan bool `json:"security_scan"`
 	// Which accounts the team works with: its own (pushed) or the shared
 	// ones. Never a token.
 	BitbucketAccount bitbucketAccountView `json:"bitbucket_account"`
@@ -146,6 +149,7 @@ func viewOf(t *config.Team, rt *teams.Runtime, sharedBot string, authorGlobs []s
 		UsePRDescription:      t.Review.UsePRDescription,
 		CreateTasks:           t.Review.CreateTasks,
 		AgentsMDName:          cmp.Or(t.Review.AgentsMDName, config.DefaultAgentsMDName),
+		SecurityScan:          t.Review.SecurityScan,
 	}
 }
 
@@ -183,6 +187,7 @@ type settingsRequest struct {
 	UsePRDescription      *bool     `json:"use_pr_description"`
 	CreateTasks           *bool     `json:"create_tasks"`
 	AgentsMDName          *string   `json:"agents_md_name"`
+	SecurityScan          *bool     `json:"security_scan"`
 }
 
 // clean resolves one partial-update field: nil keeps the current list,
@@ -252,6 +257,7 @@ func (d Deps) putTeamSettings(w http.ResponseWriter, r *http.Request) {
 			UsePRDescription:      keep(body.UsePRDescription, current.UsePRDescription),
 			CreateTasks:           keep(body.CreateTasks, current.CreateTasks),
 			AgentsMDName:          cmp.Or(deref(body.AgentsMDName), current.AgentsMDName),
+			SecurityScan:          keep(body.SecurityScan, current.SecurityScan),
 		}
 	}, func(next store.TeamSettings) error {
 		return d.Store.PutSettings(ctx, slug, next, "team:"+slug)

@@ -292,6 +292,7 @@ func settingsOf(t *config.Team) store.TeamSettings {
 		UsePRDescription:      t.Review.UsePRDescription,
 		CreateTasks:           t.Review.CreateTasks,
 		AgentsMDName:          cmp.Or(t.Review.AgentsMDName, config.DefaultAgentsMDName),
+		SecurityScan:          t.Review.SecurityScan,
 	}
 }
 
@@ -303,6 +304,7 @@ func applySettings(t *config.Team, s store.TeamSettings) {
 	t.Review.ExcludeTargetBranches = s.ExcludeTargetBranches
 	t.Review.UsePRDescription = s.UsePRDescription
 	t.Review.CreateTasks = s.CreateTasks
+	t.Review.SecurityScan = s.SecurityScan
 	// A row predating the column, or a fake store's zero value, reads "":
 	// the default, never an empty file name.
 	t.Review.AgentsMDName = cmp.Or(s.AgentsMDName, config.DefaultAgentsMDName)
