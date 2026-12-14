@@ -278,10 +278,19 @@ func (r *Reviewer) prURL(ctx context.Context, prID int64) string {
 	return r.publicURL + "/prs/" + token
 }
 
-// llmCall is the llm_calls row for a review's gateway call, nil when the
-// gateway never answered (a timeout, a transport error, a pre-flight
-// too-large): there is nothing it reported to keep.
+// llmCall is the llm_calls row for a review's gateway call (LLMCallOf with
+// the reviewer's model label).
 func (r *Reviewer) llmCall(c inference.CallCost) *store.LLMCall {
+	if !c.Answered {
+		return nil
+	}
+	return LLMCallOf(r.llm.Label(), c)
+}
+
+// LLMCallOf is the call row for one gateway call made under the profile
+// label, nil when the gateway never answered (a timeout, a transport
+// error, a pre-flight too-large): there is nothing it reported to keep.
+func LLMCallOf(label string, c inference.CallCost) *store.LLMCall {
 	if !c.Answered {
 		return nil
 	}
@@ -293,7 +302,7 @@ func (r *Reviewer) llmCall(c inference.CallCost) *store.LLMCall {
 		return &v
 	}
 	return &store.LLMCall{
-		Profile:               r.llm.Label(),
+		Profile:               label,
 		Model:                 c.Model,
 		Deployment:            c.Deployment,
 		ReasoningSent:         c.ReasoningSent,
