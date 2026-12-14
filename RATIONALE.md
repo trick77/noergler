@@ -438,6 +438,16 @@ an incident or an eval run: read the reason before relaxing a rule.
   ownership and the exclude check.
 - `oneOf` with null crashes Spectral's nimma and takes the whole lint down.
 - Mention gate in the route: without it every comment is an inference call.
+- `REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES`: the security scanner (maloney)
+  opens PRs in the same repos, possibly as noergler's own account; noergler
+  reviewing, rolling up or answering on them is noise and spend. Every
+  event dropped, lifecycle included, unlike exclude_repos and the blocked
+  account: a PR reviewed before its branch matched (before the upgrade, or a
+  prefix added later) loses its merge/decline rollup and its purge;
+  accepted, the scanner's PRs are never noergler's. Last before dispatch, so an excluded repo or a blocked account
+  still answers with its own reason. Default `maloney/security-scan-`, not
+  `maloney/`: a person's branch under `maloney/` is still reviewed. Plain
+  prefix, case-sensitive: a glob could reach a person's branch.
 
 ## Pipeline
 

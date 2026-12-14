@@ -185,7 +185,8 @@ func newHarness(t *testing.T, tweak func(*config.Team)) *harness {
 	)
 	q := &fakeQueue{}
 	srv := httpapi.New(reg.Status, log)
-	Register(srv, Deps{Teams: reg, Queue: q, Log: log, BotUsername: testBot, IgnoreAuthorGlobs: []string{"*renovate*"}})
+	Register(srv, Deps{Teams: reg, Queue: q, Log: log, BotUsername: testBot, IgnoreAuthorGlobs: []string{"*renovate*"},
+		IgnoreSourceBranchPrefixes: []string{"maloney/security-scan-"}})
 	return &harness{srv: srv, q: q, rv: rv, rt: rt, reg: reg, log: log, logs: &buf}
 }
 
@@ -724,6 +725,144 @@ func TestWebhook_CommentEventWithoutACommentObject(t *testing.T) {
 	w := h.signedPost(t, payloadJSON(webhook.EventCommentAdded, ""))
 	wantBody(t, w, http.StatusOK, map[string]any{
 		"status": "ignored", "reason": "comment without mention",
+	})
+}
+
+// --- REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES ------------------------------------
+
+// withPrefixes re-registers the routes with other instance prefixes.
+func (h *harness) withPrefixes(prefixes []string) {
+	h.srv = newServer(h)
+	Register(h.srv, Deps{Teams: h.reg, Queue: h.q, Log: h.log, BotUsername: testBot, IgnoreSourceBranchPrefixes: prefixes})
+}
+
+// fromPayload is payloadJSON with another source ref on PLAT/svc; an empty
+// displayID leaves the ref id alone to name the branch.
+func fromPayload(event, id, displayID, extra string) []byte {
+	ref := fmt.Sprintf(`"fromRef":{"id":%q,`, id)
+	if displayID != "" {
+		ref += fmt.Sprintf(`"displayId":%q,`, displayID)
+	}
+	return []byte(strings.Replace(string(payloadJSON(event, extra)),
+		`"fromRef":{"id":"refs/heads/f","displayId":"f",`, ref, 1))
+}
+
+func scanPayload(event, extra string) []byte {
+	return fromPayload(event, "refs/heads/maloney/security-scan-2026-12-14", "maloney/security-scan-2026-12-14", extra)
+}
+
+func wantIgnoredSourceBranch(t *testing.T, h *harness, w *httptest.ResponseRecorder) {
+	t.Helper()
+	wantBody(t, w, http.StatusOK, map[string]any{"status": "ignored", "reason": "source branch ignored by the instance"})
+	if len(h.q.keys)+len(h.q.tags) != 0 {
+		t.Errorf("queued %v %v", h.q.keys, h.q.tags)
+	}
+	if got := h.rv.String(); got != "" {
+		t.Errorf("reviewer calls = %q", got)
+	}
+}
+
+// Another service's PRs are left alone on every event, each of which would
+// otherwise be queued: no review, no rollup, no purge, no answer.
+func TestWebhook_IgnoredSourceBranchPrefixDropsEveryEvent(t *testing.T) {
+	cases := []struct{ name, event, extra string }{
+		{"opened", webhook.EventOpened, ""},
+		{"push", webhook.EventFromRefUpdated, ""},
+		{"merged", webhook.EventMerged, ""},
+		{"declined", webhook.EventDeclined, ""},
+		{"deleted", webhook.EventDeleted, ""},
+		{"draft -> ready", webhook.EventModified, `,"previousDraft":true`},
+		{"retarget", webhook.EventModified, `,"previousTarget":{"id":"refs/heads/develop","displayId":"develop"}`},
+		{"mention", webhook.EventCommentAdded, `,"comment":{"id":7,"text":"@noergler please look","author":{"name":"bob"}}`},
+		{"reply", webhook.EventCommentAdded, `,"commentParentId":501,"comment":{"id":7,"text":"why?","author":{"name":"bob"}}`},
+		{"comment deleted", webhook.EventCommentDeleted, `,"comment":{"id":7,"text":"x","author":{"name":"bob"}}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			wantIgnoredSourceBranch(t, h, h.signedPost(t, scanPayload(c.event, c.extra)))
+			logs := h.logs.String()
+			for _, want := range []string{"source branch has an ignored prefix", `"team":"platform"`,
+				`"prefix":"maloney/security-scan-"`, `"pr_id":42`, `":"` + c.event + `"`} { // the handler renames the event key
+				if !strings.Contains(logs, want) {
+					t.Errorf("log lacks %s: %s", want, logs)
+				}
+			}
+		})
+	}
+}
+
+// A bare ref id is matched without refs/heads/, and only the source branch,
+// case-sensitively, as a plain prefix, counts: a person's branch under
+// maloney/ is still reviewed.
+func TestWebhook_IgnoredSourceBranchPrefixMatching(t *testing.T) {
+	ignored := map[string][]byte{
+		"ref id only": fromPayload(webhook.EventOpened, "refs/heads/maloney/security-scan-x", "", ""),
+	}
+	for name, body := range ignored {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			wantIgnoredSourceBranch(t, h, h.signedPost(t, body))
+		})
+	}
+	reviewed := map[string][]byte{
+		"a person's branch": fromPayload(webhook.EventOpened, "refs/heads/maloney/feature-x", "maloney/feature-x", ""),
+		"other case":        fromPayload(webhook.EventOpened, "refs/heads/Maloney/security-scan-x", "Maloney/security-scan-x", ""),
+		"not a prefix":      fromPayload(webhook.EventOpened, "refs/heads/x/maloney/security-scan-x", "x/maloney/security-scan-x", ""),
+		"target branch": []byte(strings.Replace(string(payloadJSON(webhook.EventOpened, "")),
+			`"toRef":{"id":"refs/heads/main","displayId":"main"`,
+			`"toRef":{"id":"refs/heads/maloney/security-scan-x","displayId":"maloney/security-scan-x"`, 1)),
+	}
+	for name, body := range reviewed {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			w := h.signedPost(t, body)
+			wantBody(t, w, http.StatusOK, map[string]any{"status": "accepted", "pr_id": float64(42), "queue": "queued"})
+			if len(h.q.keys) != 1 {
+				t.Errorf("Submit keys = %v, want one", h.q.keys)
+			}
+		})
+	}
+}
+
+// Several prefixes each match; none configured (blank) ignores nothing.
+func TestWebhook_IgnoredSourceBranchPrefixList(t *testing.T) {
+	h := newHarness(t, nil)
+	h.withPrefixes([]string{"bot/", "maloney/security-scan-"})
+	for _, from := range []string{"bot/x", "maloney/security-scan-y"} {
+		wantIgnoredSourceBranch(t, h, h.signedPost(t, fromPayload(webhook.EventOpened, "refs/heads/"+from, from, "")))
+	}
+
+	h = newHarness(t, nil)
+	h.withPrefixes([]string{})
+	w := h.signedPost(t, scanPayload(webhook.EventOpened, ""))
+	wantBody(t, w, http.StatusOK, map[string]any{"status": "accepted", "pr_id": float64(42), "queue": "queued"})
+}
+
+// Last before dispatch: an excluded repo and a blocked own account still
+// answer with their own reason.
+func TestWebhook_IgnoredSourceBranchPrefixComesLast(t *testing.T) {
+	t.Run("exclude_repos", func(t *testing.T) {
+		h := newHarness(t, func(team *config.Team) { team.Review.ExcludeRepos = []string{"svc"} })
+		w := h.signedPost(t, scanPayload(webhook.EventOpened, ""))
+		wantBody(t, w, http.StatusOK, map[string]any{
+			"status": "ignored", "reason": "repo excluded by the team's exclude_repos",
+		})
+	})
+	t.Run("exclude_source_branches", func(t *testing.T) {
+		h := newHarness(t, func(team *config.Team) { team.Review.ExcludeSourceBranches = []string{"maloney/*"} })
+		w := h.signedPost(t, scanPayload(webhook.EventOpened, ""))
+		wantBody(t, w, http.StatusOK, map[string]any{
+			"status": "ignored", "reason": "branch excluded by the team's exclude_source_branches",
+		})
+	})
+	t.Run("blocked account", func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.withAccounts(t, map[teams.Kind]teams.Opened{teams.KindBitbucket: {Username: "plat-bot", Undecryptable: true}})
+		got := decodeBody(t, h.signedPost(t, scanPayload(webhook.EventOpened, "")))
+		if got["status"] != "ignored" || !strings.Contains(fmt.Sprint(got["reason"]), "undecryptable") {
+			t.Errorf("= %v, want the blocked account's reason", got)
+		}
 	})
 }
 

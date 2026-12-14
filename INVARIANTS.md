@@ -540,7 +540,8 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   events only, never comments: a mention still answers; an excluded repo
   wins, user 2026-10-20) -> own Bitbucket account blocked (200 ignored; new
   work only: review events, comments, `pr:modified`; lifecycle passes) ->
-  dispatch.
+  source branch prefix in `REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES` (200
+  ignored, every event, lifecycle and comments included) -> dispatch.
 - The mention gate is the route's; `HandleMention` does not check. One
   exception, on the worker: a reply directly under the stored summary or
   under a stored bot reply is a mention, from anyone (user, 2026-10-19,
