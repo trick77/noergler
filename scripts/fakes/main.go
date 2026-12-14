@@ -3,6 +3,9 @@
 //
 // Covers what startup and one replayed webhook touch: the Bitbucket and Jira
 // probes, the riptide ping, and the gateway (model listing plus completions).
+// Also one day of the security scan: a project with a vulnerable repo and an
+// archived one, the branch, marker commit and PR the report writes, and the
+// scan and judge answers.
 //
 // Usage: fakes [-addr :18099]
 package main
@@ -17,6 +20,7 @@ import (
 	"image/png"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -183,6 +187,10 @@ func main() {
 	// Bitbucket: the PR diff the review path fetches.
 	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos/{repo}/pull-requests/{id}/diff",
 		func(w http.ResponseWriter, r *http.Request) {
+			// A scan PR is never reviewed: its diff fetched is the tripwire.
+			if id, _ := strconv.Atoi(r.PathValue("id")); isScanPR(id) {
+				log.Printf("scan: PR diff fetched #%d (a review started)", id)
+			}
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte(sampleDiff))
 		})
@@ -222,6 +230,19 @@ func main() {
 	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos/{repo}/raw/{path...}",
 		func(w http.ResponseWriter, r *http.Request) {
 			path := r.PathValue("path")
+			// The scanned repo serves its own files, and only at a commit
+			// it has: a read at any other is the 404 Bitbucket gives.
+			if r.PathValue("repo") == scanRepo {
+				body, ok := scanFiles[path]
+				if !ok || !scanCommitKnown(r.PathValue("project"), r.URL.Query().Get("at")) {
+					w.WriteHeader(http.StatusNotFound)
+					writeJSON(w, r, map[string]any{"errors": []any{map[string]any{"message": "no such file"}}})
+					return
+				}
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte(body))
+				return
+			}
 			if path == "AGENTS.md" {
 				w.Header().Set("Content-Type", "text/plain")
 				_, _ = w.Write([]byte("# Rules\n\nBe terse.\n"))
@@ -277,6 +298,10 @@ func main() {
 		}
 		postedMu.Unlock()
 		log.Printf("comment posted id=%d", id)
+		if pr, _ := strconv.Atoi(r.PathValue("id")); isScanPR(pr) {
+			// Not "comment posted": smoke.sh counts those lines as is.
+			log.Printf("scan: finding comment on PR #%d id=%d", pr, id)
+		}
 		w.WriteHeader(http.StatusCreated)
 		// The anchor is echoed as received, as Bitbucket does: a range post
 		// finds its multilineMarker and takes the success path.
@@ -385,6 +410,23 @@ func main() {
 		content := "ok"
 		if len(req.ResponseFormat) > 0 {
 			content = cannedReview
+			// The security scan's two calls are told apart by their
+			// schema name; every other schema keeps the canned review.
+			var rf struct {
+				JSONSchema struct {
+					Name string `json:"name"`
+				} `json:"json_schema"`
+			}
+			_ = json.Unmarshal(req.ResponseFormat, &rf)
+			switch rf.JSONSchema.Name {
+			case "security_scan":
+				content = cannedScan()
+				log.Printf("gateway: security_scan answered")
+			case "security_judge":
+				var critical, total int
+				content, critical, total = cannedJudge(userText(req.Messages))
+				log.Printf("gateway: security_judge answered: %d critical of %d", critical, total)
+			}
 		}
 		// Every call streams. LiteLLM writes its cost header as 0 on a
 		// stream; the price rides usage.cost, as with
@@ -446,17 +488,29 @@ func main() {
 		writeJSON(w, r, map[string]any{"key": project, "id": 1, "name": project, "public": false})
 	})
 
-	// The bot proving it can read a repo.
+	// The bot proving it can read a repo, and the scan reading one (its id
+	// for the default reviewers, its archived flag).
 	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos/{repo}", func(w http.ResponseWriter, r *http.Request) {
-		repo := r.PathValue("repo")
-		writeJSON(w, r, map[string]any{
-			"slug": repo, "id": 1, "name": repo,
-			"project": map[string]any{"key": r.PathValue("project")},
-		})
+		writeJSON(w, r, repoJSON(r.PathValue("project"), r.PathValue("repo")))
 	})
 
-	// Every repo in a project, which the stray-hook sweep walks.
+	// Every repo in a project, which the stray-hook sweep walks on the
+	// admin's token. The scan's inventory lists with archived=ALL on the
+	// bot's: it gets the scan repos, and the NOREAD project the 404 the bot
+	// gets for the project itself.
 	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("archived") {
+			project := r.PathValue("project")
+			if strings.HasSuffix(project, "NOREAD") && !isAdmin(r) {
+				w.WriteHeader(http.StatusNotFound)
+				writeJSON(w, r, map[string]any{"errors": []any{map[string]any{
+					"message": "Project " + project + " does not exist or you do not have permission"}}})
+				return
+			}
+			log.Printf("scan: repos listed %s archived=%s", project, r.URL.Query().Get("archived"))
+			writePage(w, r, []map[string]any{repoJSON(project, scanRepo), repoJSON(project, archivedRepo)})
+			return
+		}
 		if denyNonAdmin(w, r) {
 			return
 		}
@@ -630,14 +684,26 @@ func main() {
 	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/permissions/users", readPerm)
 	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos/{repo}/permissions/users", readPerm)
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	unhandled := func(w http.ResponseWriter, r *http.Request) {
 		log.Printf("unhandled: %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, r, map[string]any{"errors": []any{map[string]any{"message": "not implemented by scripts/fakes"}}})
-	})
+	}
+
+	registerScan(mux, unhandled)
+
+	mux.HandleFunc("/", unhandled)
 
 	log.Printf("fakes listening on %s (bitbucket, jira, riptide, gateway)", *addr)
-	srv := &http.Server{Addr: *addr, Handler: mux}
+	// The archived repo is listed and must never be read: any request that
+	// names it below the listing trips this line, whatever it asks for.
+	tripwire := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if seg := "/repos/" + archivedRepo; strings.Contains(r.URL.Path, seg+"/") || strings.HasSuffix(r.URL.Path, seg) {
+			log.Printf("scan: ARCHIVED repo read: %s %s", r.Method, r.URL.Path)
+		}
+		mux.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Addr: *addr, Handler: tripwire}
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
@@ -805,4 +871,467 @@ func writeJSON(w http.ResponseWriter, r *http.Request, body any) {
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		log.Printf("encode %s %s: %v", r.Method, r.URL.Path, err)
 	}
+}
+
+// -- Security scan -- //
+//
+// Every project the bot lists with archived=ALL holds the same two repos:
+// scanRepo, small and vulnerable, and archivedRepo, which the scan must
+// never read (the tripwire in main logs any request naming it). Branches,
+// commits and PRs are kept, so "branch exists" and "PR exists" answer
+// truthfully across the report's steps and a restart of serve.
+
+const (
+	scanRepo       = "webapp"
+	scanRepoID     = 101
+	archivedRepo   = "legacy-archived"
+	archivedRepoID = 102
+	// scanCommit is master's head in scanRepo.
+	scanCommit = "5ca9c0de5ca9c0de5ca9c0de5ca9c0de5ca9c0de"
+)
+
+// scanFiles is scanRepo at scanCommit. users.py builds SQL from a request
+// parameter; settings.py has a debug switch on.
+var scanFiles = map[string]string{
+	"app/__init__.py": `from .users import app  # noqa: F401
+`,
+	"app/settings.py": `"""Runtime settings."""
+
+DEBUG = True
+ALLOWED_HOSTS = ["*"]
+`,
+	"app/users.py": `"""User lookup endpoint."""
+import sqlite3
+
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/users")
+def users():
+    name = request.args.get("name", "")
+    db = sqlite3.connect("app.db")
+    query = "SELECT id, email FROM users WHERE name = '" + name + "'"
+    return {"rows": db.execute(query).fetchall()}
+`,
+}
+
+// fakeReviewers is what the default-reviewers plugin answers for scanRepo:
+// the bot itself and an inactive user, which Bitbucket refuses as
+// reviewers, beside two that may review.
+var fakeReviewers = []map[string]any{
+	{"name": "bot", "displayName": "Noergler Bot", "active": true},
+	{"name": "alice", "displayName": "Alice", "active": true},
+	{"name": "bob.gone", "displayName": "Bob", "active": false},
+	{"name": "carol", "displayName": "Carol", "active": true},
+}
+
+type fakePR struct {
+	id                   int
+	project, repo        string
+	fromBranch, toBranch string
+	state                string
+}
+
+var (
+	scanMu       sync.Mutex
+	scanBranches = map[string]map[string]string{} // "PROJ/repo" -> branch -> head
+	scanPRs      = map[int]*fakePR{}
+	scanPRSeq    = 700
+	commitSeq    = 0
+)
+
+// branchesOf is a repo's branches, created on first use; scanMu held.
+func branchesOf(project, repo string) map[string]string {
+	key := project + "/" + repo
+	b, ok := scanBranches[key]
+	if !ok {
+		b = map[string]string{"master": scanCommit}
+		scanBranches[key] = b
+	}
+	return b
+}
+
+// scanCommitKnown: at is scanCommit or a branch head of the project's
+// scanRepo.
+func scanCommitKnown(project, at string) bool {
+	if at == scanCommit {
+		return true
+	}
+	scanMu.Lock()
+	defer scanMu.Unlock()
+	for _, head := range branchesOf(project, scanRepo) {
+		if head == at {
+			return true
+		}
+	}
+	return false
+}
+
+func isScanPR(id int) bool {
+	scanMu.Lock()
+	defer scanMu.Unlock()
+	_, ok := scanPRs[id]
+	return ok
+}
+
+// repoJSON is a repo as Bitbucket returns it; the scan repos carry their
+// own ids, every other repo id 1 as before.
+func repoJSON(project, repo string) map[string]any {
+	id, archived := 1, false
+	switch repo {
+	case scanRepo:
+		id = scanRepoID
+	case archivedRepo:
+		id, archived = archivedRepoID, true
+	}
+	return map[string]any{
+		"slug": repo, "id": id, "name": repo, "archived": archived,
+		"project": map[string]any{"key": project},
+	}
+}
+
+func fail(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	w.WriteHeader(status)
+	writeJSON(w, r, map[string]any{"errors": []any{map[string]any{"message": msg}}})
+}
+
+// registerScan adds the Bitbucket endpoints the scan and its report use.
+// Requests for other repos fall to unhandled, as before these existed.
+func registerScan(mux *http.ServeMux, unhandled http.HandlerFunc) {
+	const repoBase = "/rest/api/1.0/projects/{project}/repos/{repo}"
+
+	// Every file path at a commit (one page).
+	mux.HandleFunc("GET "+repoBase+"/files", func(w http.ResponseWriter, r *http.Request) {
+		project, repo, at := r.PathValue("project"), r.PathValue("repo"), r.URL.Query().Get("at")
+		if repo != scanRepo || !scanCommitKnown(project, at) {
+			fail(w, r, http.StatusNotFound, "Commit '"+at+"' does not exist in repository '"+repo+"'.")
+			return
+		}
+		paths := slices.Sorted(maps.Keys(scanFiles))
+		log.Printf("scan: files listed %s/%s at %s (%d files)", project, repo, at, len(paths))
+		writeJSON(w, r, map[string]any{"values": paths, "size": len(paths), "start": 0,
+			"limit": len(paths), "isLastPage": true})
+	})
+
+	// Branches by filterText, a substring match as in Bitbucket.
+	mux.HandleFunc("GET "+repoBase+"/branches", func(w http.ResponseWriter, r *http.Request) {
+		project, repo := r.PathValue("project"), r.PathValue("repo")
+		filter := r.URL.Query().Get("filterText")
+		scanMu.Lock()
+		var values []map[string]any
+		for name, head := range branchesOf(project, repo) {
+			if strings.Contains(name, filter) {
+				values = append(values, map[string]any{"id": "refs/heads/" + name, "displayId": name,
+					"type": "BRANCH", "latestCommit": head})
+			}
+		}
+		scanMu.Unlock()
+		writePage(w, r, values)
+	})
+
+	// Creating a branch at a commit.
+	mux.HandleFunc("POST "+repoBase+"/branches", func(w http.ResponseWriter, r *http.Request) {
+		project, repo := r.PathValue("project"), r.PathValue("repo")
+		var body struct{ Name, StartPoint string }
+		if json.Unmarshal(readBody("branch", r), &body) != nil || body.Name == "" {
+			fail(w, r, http.StatusBadRequest, "bad body")
+			return
+		}
+		if !scanCommitKnown(project, body.StartPoint) {
+			fail(w, r, http.StatusBadRequest, "start point "+body.StartPoint+" does not exist")
+			return
+		}
+		scanMu.Lock()
+		b := branchesOf(project, repo)
+		_, exists := b[body.Name]
+		if !exists {
+			b[body.Name] = body.StartPoint
+		}
+		scanMu.Unlock()
+		if exists {
+			fail(w, r, http.StatusConflict, "Branch "+body.Name+" already exists")
+			return
+		}
+		log.Printf("scan: branch created %s/%s %s at %s", project, repo, body.Name, body.StartPoint)
+		writeJSON(w, r, map[string]any{"id": "refs/heads/" + body.Name, "displayId": body.Name,
+			"type": "BRANCH", "latestCommit": body.StartPoint})
+	})
+
+	// Deleting a branch (branch-utils).
+	mux.HandleFunc("DELETE /rest/branch-utils/1.0/projects/{project}/repos/{repo}/branches",
+		func(w http.ResponseWriter, r *http.Request) {
+			project, repo := r.PathValue("project"), r.PathValue("repo")
+			var body struct {
+				Name   string `json:"name"`
+				DryRun bool   `json:"dryRun"`
+			}
+			_ = json.Unmarshal(readBody("branch-delete", r), &body)
+			name := strings.TrimPrefix(body.Name, "refs/heads/")
+			scanMu.Lock()
+			b := branchesOf(project, repo)
+			_, ok := b[name]
+			if ok && !body.DryRun {
+				delete(b, name)
+			}
+			scanMu.Unlock()
+			if !ok {
+				fail(w, r, http.StatusNotFound, "Branch "+name+" does not exist")
+				return
+			}
+			log.Printf("scan: branch deleted %s/%s %s dryRun=%t", project, repo, name, body.DryRun)
+			w.WriteHeader(http.StatusNoContent)
+		})
+
+	// Committing a file through the browse endpoint: multipart, the XSRF
+	// header, and sourceCommitId only for an edit of an existing file.
+	mux.HandleFunc("PUT "+repoBase+"/browse/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		project, repo, path := r.PathValue("project"), r.PathValue("repo"), r.PathValue("path")
+		if r.Header.Get("X-Atlassian-Token") != "no-check" {
+			fail(w, r, http.StatusForbidden, "XSRF check failed")
+			return
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			fail(w, r, http.StatusBadRequest, "not a multipart body: "+err.Error())
+			return
+		}
+		branch, source := r.FormValue("branch"), r.FormValue("sourceCommitId")
+		f, _, err := r.FormFile("content")
+		if err != nil {
+			fail(w, r, http.StatusBadRequest, "no content part")
+			return
+		}
+		content, _ := io.ReadAll(f)
+		_ = f.Close()
+		scanMu.Lock()
+		b := branchesOf(project, repo)
+		head, ok := b[branch]
+		status, msg := 0, ""
+		switch {
+		case !ok:
+			status, msg = http.StatusNotFound, "branch "+branch+" does not exist"
+		case source != "" && source != head:
+			status, msg = http.StatusConflict, "branch "+branch+" has moved past "+source
+		}
+		commit := ""
+		if status == 0 {
+			commitSeq++
+			commit = fmt.Sprintf("c0ffee%034x", commitSeq)
+			b[branch] = commit
+		}
+		scanMu.Unlock()
+		if status != 0 {
+			fail(w, r, status, msg)
+			return
+		}
+		log.Printf("scan: marker committed %s/%s %s on %s (%d bytes, sourceCommitId=%q) -> %s",
+			project, repo, path, branch, len(content), source, commit)
+		writeJSON(w, r, map[string]any{"id": commit, "displayId": commit[:11], "message": r.FormValue("message")})
+	})
+
+	// The default-reviewers plugin: a plain array, not a page.
+	mux.HandleFunc("GET /rest/default-reviewers/1.0/projects/{project}/repos/{repo}/reviewers",
+		func(w http.ResponseWriter, r *http.Request) {
+			project, repo, q := r.PathValue("project"), r.PathValue("repo"), r.URL.Query()
+			id := strconv.Itoa(repoJSON(project, repo)["id"].(int))
+			if q.Get("sourceRepoId") != id || q.Get("targetRepoId") != id ||
+				!strings.HasPrefix(q.Get("sourceRefId"), "refs/heads/") || !strings.HasPrefix(q.Get("targetRefId"), "refs/heads/") {
+				log.Printf("scan: default reviewers asked wrong: %s", r.URL.RawQuery)
+				fail(w, r, http.StatusBadRequest, "bad query")
+				return
+			}
+			log.Printf("scan: default reviewers read %s/%s %s -> %s", project, repo, q.Get("sourceRefId"), q.Get("targetRefId"))
+			writeJSON(w, r, fakeReviewers)
+		})
+
+	// Opening a PR. Refused as Bitbucket does: a source branch that does
+	// not exist, an open PR from it already, the author or an inactive
+	// user as a reviewer.
+	mux.HandleFunc("POST "+repoBase+"/pull-requests", func(w http.ResponseWriter, r *http.Request) {
+		project, repo := r.PathValue("project"), r.PathValue("repo")
+		var body struct {
+			Title       string
+			Description string
+			FromRef     struct{ ID string } `json:"fromRef"`
+			ToRef       struct{ ID string } `json:"toRef"`
+			Reviewers   []struct {
+				User struct{ Name string } `json:"user"`
+			} `json:"reviewers"`
+		}
+		if json.Unmarshal(readBody("pull-request", r), &body) != nil {
+			fail(w, r, http.StatusBadRequest, "bad body")
+			return
+		}
+		from := strings.TrimPrefix(body.FromRef.ID, "refs/heads/")
+		to := strings.TrimPrefix(body.ToRef.ID, "refs/heads/")
+		author := accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+		var names []string
+		for _, rv := range body.Reviewers {
+			names = append(names, rv.User.Name)
+		}
+		for _, n := range names {
+			if strings.EqualFold(n, author) {
+				fail(w, r, http.StatusBadRequest, "The author of a pull request cannot be a reviewer")
+				return
+			}
+			for _, u := range fakeReviewers {
+				if u["name"] == n && u["active"] == false {
+					fail(w, r, http.StatusBadRequest, n+" is not an active user")
+					return
+				}
+			}
+		}
+		scanMu.Lock()
+		b := branchesOf(project, repo)
+		_, fromOK := b[from]
+		_, toOK := b[to]
+		dup := false
+		for _, pr := range scanPRs {
+			if pr.project == project && pr.repo == repo && pr.fromBranch == from && pr.state == "OPEN" {
+				dup = true
+			}
+		}
+		var pr *fakePR
+		if fromOK && toOK && !dup {
+			scanPRSeq++
+			pr = &fakePR{id: scanPRSeq, project: project, repo: repo, fromBranch: from, toBranch: to, state: "OPEN"}
+			scanPRs[pr.id] = pr
+		}
+		scanMu.Unlock()
+		switch {
+		case !fromOK || !toOK:
+			fail(w, r, http.StatusBadRequest, "branch "+from+" or "+to+" does not exist")
+			return
+		case dup:
+			fail(w, r, http.StatusConflict, "Only one pull request may be open for a given source and target branch")
+			return
+		}
+		log.Printf("scan: PR created #%d %s/%s from=%s to=%s reviewers=[%s] title=%q",
+			pr.id, project, repo, from, to, strings.Join(names, " "), body.Title)
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, r, map[string]any{"id": pr.id, "version": 0, "state": pr.state})
+	})
+
+	// PRs by source branch, newest first.
+	mux.HandleFunc("GET "+repoBase+"/pull-requests", func(w http.ResponseWriter, r *http.Request) {
+		project, repo, q := r.PathValue("project"), r.PathValue("repo"), r.URL.Query()
+		if q.Get("direction") != "OUTGOING" || q.Get("at") == "" {
+			unhandled(w, r)
+			return
+		}
+		branch := strings.TrimPrefix(q.Get("at"), "refs/heads/")
+		scanMu.Lock()
+		var values []map[string]any
+		for id := scanPRSeq; id > 700; id-- {
+			if pr, ok := scanPRs[id]; ok && pr.project == project && pr.repo == repo && pr.fromBranch == branch &&
+				(q.Get("state") == "ALL" || q.Get("state") == pr.state || (q.Get("state") == "" && pr.state == "OPEN")) {
+				values = append(values, map[string]any{"id": pr.id, "state": pr.state})
+			}
+		}
+		scanMu.Unlock()
+		writePage(w, r, values)
+	})
+
+	// One PR, for its state. Only the scan's PRs: any other id answers as
+	// before these handlers existed.
+	mux.HandleFunc("GET "+repoBase+"/pull-requests/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		scanMu.Lock()
+		pr, ok := scanPRs[id]
+		var state string
+		if ok {
+			state = pr.state
+		}
+		scanMu.Unlock()
+		if !ok || pr.project != r.PathValue("project") || pr.repo != r.PathValue("repo") {
+			unhandled(w, r)
+			return
+		}
+		writeJSON(w, r, map[string]any{"id": id, "state": state, "version": 0})
+	})
+}
+
+// scanLine is line n (1-based) of a scanFiles file, verbatim.
+func scanLine(path string, n int) string {
+	return strings.Split(scanFiles[path], "\n")[n-1]
+}
+
+// cannedScan is the scan's answer: two findings whose evidence is quoted
+// from scanFiles at their lines, and one whose evidence is in no file, which
+// validation drops (evidence_not_found).
+func cannedScan() string {
+	finding := func(file string, line int, category, headline string, evidence ...string) map[string]any {
+		return map[string]any{
+			"file": file, "line": line, "end_line": line, "category": category, "headline": headline,
+			"explanation": "The value reaches the sink unchanged.", "attack": "Send a crafted request.",
+			"evidence": evidence,
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"findings": []any{
+		finding("app/users.py", 13, "injection", "SQL query built from a request parameter",
+			scanLine("app/users.py", 13)),
+		finding("app/settings.py", 3, "unsafe_config", "Debug mode switched on",
+			scanLine("app/settings.py", 3)),
+		finding("app/users.py", 14, "injection", "Shell command from user input",
+			"    os.system(\"rm -rf \" + name)"),
+	}})
+	return string(b)
+}
+
+// cannedJudge rates the candidates listed in the judge prompt (one JSON
+// object per line, each with an id): an injection is critical, proven by
+// the entry point and the sink in users.py; anything else not_critical.
+func cannedJudge(prompt string) (content string, critical, total int) {
+	var verdicts []any
+	for _, line := range strings.Split(prompt, "\n") {
+		if !strings.HasPrefix(line, `{"id":`) {
+			continue
+		}
+		var c struct {
+			ID       int    `json:"id"`
+			Category string `json:"category"`
+		}
+		if json.Unmarshal([]byte(line), &c) != nil {
+			continue
+		}
+		total++
+		if c.Category == "injection" {
+			critical++
+			verdicts = append(verdicts, map[string]any{"id": c.ID, "verdict": "critical", "reason": "critical",
+				"proof": []string{scanLine("app/users.py", 11), scanLine("app/users.py", 13), scanLine("app/users.py", 14)}})
+			continue
+		}
+		verdicts = append(verdicts, map[string]any{"id": c.ID, "verdict": "not_critical", "reason": "local_only",
+			"proof": []string{}})
+	}
+	if verdicts == nil {
+		verdicts = []any{}
+	}
+	b, _ := json.Marshal(map[string]any{"verdicts": verdicts})
+	return string(b), critical, total
+}
+
+// userText is the text of the request's user messages, joined.
+func userText(msgs []chatMessage) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		if m.Role != "user" {
+			continue
+		}
+		switch c := m.Content.(type) {
+		case string:
+			b.WriteString(c)
+		case []any:
+			for _, part := range c {
+				if p, ok := part.(map[string]any); ok {
+					if s, ok := p["text"].(string); ok {
+						b.WriteString(s)
+					}
+				}
+			}
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
