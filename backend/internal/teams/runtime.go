@@ -140,6 +140,17 @@ func (r *Runtime) OwnBot() (onboarding.BotClient, string) {
 	return r.accounts.bot, bb.Username
 }
 
+// ScanBitbucket is the team's Bitbucket client for the security scan: the
+// shared bot or the team's own, whichever is live at each call. Nil (a nil
+// interface) on a Runtime whose accounts are not set up yet, before
+// StartAccounts or in a route test; Start wires them before anything runs.
+func (r *Runtime) ScanBitbucket() ScanBitbucket {
+	if r.accounts == nil {
+		return nil
+	}
+	return r.accounts.bot
+}
+
 // BitbucketBlocked reports whether the team's own Bitbucket account cannot
 // be worked with (rejected, undecryptable, another account's username): its
 // webhooks are acknowledged and not processed until it pushes a working one.

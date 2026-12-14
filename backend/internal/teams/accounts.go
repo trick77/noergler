@@ -272,6 +272,66 @@ func (b *botSwitch) GetProject(ctx context.Context, project string) error {
 func (b *botSwitch) GetRepo(ctx context.Context, project, repo string) error {
 	return b.c().GetRepo(ctx, project, repo)
 }
+func (b *botSwitch) ListProjectRepos(ctx context.Context, project string) ([]bitbucket.Repo, error) {
+	return b.c().ListProjectRepos(ctx, project)
+}
+func (b *botSwitch) RepoInfo(ctx context.Context, project, repo string) (bitbucket.Repo, error) {
+	return b.c().RepoInfo(ctx, project, repo)
+}
+func (b *botSwitch) BranchHead(ctx context.Context, project, repo, branch string) (string, bool, error) {
+	return b.c().BranchHead(ctx, project, repo, branch)
+}
+func (b *botSwitch) ListFiles(ctx context.Context, project, repo, at string) ([]string, error) {
+	return b.c().ListFiles(ctx, project, repo, at)
+}
+func (b *botSwitch) CreateBranch(ctx context.Context, project, repo, name, startPoint string) error {
+	return b.c().CreateBranch(ctx, project, repo, name, startPoint)
+}
+func (b *botSwitch) DeleteBranch(ctx context.Context, project, repo, name string) error {
+	return b.c().DeleteBranch(ctx, project, repo, name)
+}
+func (b *botSwitch) DefaultReviewers(ctx context.Context, project, repo string, repoID int, fromBranch, toBranch string) ([]string, error) {
+	return b.c().DefaultReviewers(ctx, project, repo, repoID, fromBranch, toBranch)
+}
+func (b *botSwitch) CreatePR(ctx context.Context, project, repo string, pr bitbucket.NewPR) (int, error) {
+	return b.c().CreatePR(ctx, project, repo, pr)
+}
+func (b *botSwitch) PRState(ctx context.Context, project, repo string, prID int) (string, error) {
+	return b.c().PRState(ctx, project, repo, prID)
+}
+func (b *botSwitch) PRByBranch(ctx context.Context, project, repo, branch string) (int, string, bool, error) {
+	return b.c().PRByBranch(ctx, project, repo, branch)
+}
+func (b *botSwitch) BrowseURL(project, repo, path, at string, line int) string {
+	return b.c().BrowseURL(project, repo, path, at, line)
+}
+
+// ScanBitbucket is the team's Bitbucket client as the security scan sees it:
+// the same live switch the review posts through, so a scan PR and its
+// comments come from the team's own bot once it pushed one.
+type ScanBitbucket interface {
+	BotUsername() string
+	DefaultBranch(ctx context.Context, project, repo string) (string, error)
+	FetchFileContent(ctx context.Context, project, repo, commit, path string) (string, error)
+	EditFile(ctx context.Context, project, repo, branch, path, sourceCommitID, message string, content []byte) (string, error)
+	PostPRComment(ctx context.Context, project, repo string, prID int, text string) (int, int, error)
+	ReplyToComment(ctx context.Context, project, repo string, prID, parentCommentID int, text string) (int, error)
+	CommentURL(project, repo string, prID, commentID int) string
+
+	ListProjectRepos(ctx context.Context, project string) ([]bitbucket.Repo, error)
+	RepoInfo(ctx context.Context, project, repo string) (bitbucket.Repo, error)
+	BranchHead(ctx context.Context, project, repo, branch string) (commit string, found bool, err error)
+	ListFiles(ctx context.Context, project, repo, at string) ([]string, error)
+	CreateBranch(ctx context.Context, project, repo, name, startPoint string) error
+	DeleteBranch(ctx context.Context, project, repo, name string) error
+	DefaultReviewers(ctx context.Context, project, repo string, repoID int, fromBranch, toBranch string) ([]string, error)
+	CreatePR(ctx context.Context, project, repo string, pr bitbucket.NewPR) (int, error)
+	PRState(ctx context.Context, project, repo string, prID int) (string, error)
+	PRByBranch(ctx context.Context, project, repo, branch string) (prID int, state string, found bool, err error)
+	BrowseURL(project, repo, path, at string, line int) string
+}
+
+var _ ScanBitbucket = (*botSwitch)(nil)
 
 // jiraSwitch is the team's Jira client, swapped live like botSwitch.
 type jiraSwitch struct{ cur atomic.Pointer[jira.Client] }

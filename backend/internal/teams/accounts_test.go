@@ -587,3 +587,20 @@ func TestRuntime_UnreachableClaims(t *testing.T) {
 		t.Errorf("unreachable = %v, want PAY/ledger only (PLAT's 503 is no refusal)", got)
 	}
 }
+
+// The scan's client is the live switch: nil before accounts exist, then the
+// team's own bot once it has one.
+func TestRuntime_ScanBitbucket(t *testing.T) {
+	rt := NewRuntime(&config.Team{Slug: "alpha"}, nil, nil, nil)
+	if bb := rt.ScanBitbucket(); bb != nil {
+		t.Fatalf("without accounts = %v, want a nil interface", bb)
+	}
+	u := newUpstream(t, map[string]string{"shared-token": "rop", "tok": "a-bot", "shared-jira": "rop"})
+	a, _ := accountsFor(t, u, newCredStore(), testBox(t, 1), "alpha")
+	a.start(context.Background(), map[Kind]Opened{KindBitbucket: {Username: "a-bot", Token: "tok"}})
+	rt.accounts = a
+	bb := rt.ScanBitbucket()
+	if bb == nil || bb.BotUsername() != "a-bot" {
+		t.Fatalf("scan client = %v, want the team's own bot", bb)
+	}
+}

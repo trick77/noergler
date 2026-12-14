@@ -194,6 +194,19 @@ func (c *Client) CommitURL(project, repo, commit string) string {
 	return u.String()
 }
 
+// BrowseURL is a file's page at commit at, scrolled to line when line > 0,
+// for a permalink a human follows. url.URL escapes each path segment (a
+// space, a '#', a '?') and keeps the slashes.
+func (c *Client) BrowseURL(project, repo, path, at string, line int) string {
+	u := *c.base
+	u.Path = c.base.Path + fmt.Sprintf("/projects/%s/repos/%s/browse/%s", project, repo, strings.TrimPrefix(path, "/"))
+	u.RawQuery = url.Values{"at": {at}}.Encode()
+	if line > 0 {
+		u.Fragment = strconv.Itoa(line)
+	}
+	return u.String()
+}
+
 // WithToken returns a copy acting as a different user, for onboarding writes
 // made with a team admin's own token. The transport (and its pool) is shared.
 func (c *Client) WithToken(token string) *Client {

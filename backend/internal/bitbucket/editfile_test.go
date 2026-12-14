@@ -64,6 +64,27 @@ func TestEditFile(t *testing.T) {
 	}
 }
 
+// No source commit is a new file: the field is not sent at all, not sent
+// empty. With one it still goes out.
+func TestEditFileSourceCommitOnlyWhenSet(t *testing.T) {
+	for _, tc := range []struct {
+		src     string
+		present bool
+	}{{"", false}, {"src1", true}} {
+		c, _, fields := editServer(t, 200, `{"id":"abc123"}`)
+		if _, err := c.EditFile(context.Background(), "P", "r", "b", "new.md", tc.src, "m", []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := fields["sourceCommitId"]
+		if ok != tc.present || (ok && got != tc.src) {
+			t.Errorf("src %q: sourceCommitId = %q present=%v, want present=%v", tc.src, got, ok, tc.present)
+		}
+		if fields["branch"] != "b" || fields["message"] != "m" || fields["content"] != "x" {
+			t.Errorf("src %q: fields = %v", tc.src, fields)
+		}
+	}
+}
+
 func TestEditFileRefusals(t *testing.T) {
 	c, _, _ := editServer(t, 409, `{"errors":[{"message":"no"}]}`)
 	if _, err := c.EditFile(context.Background(), "P", "r", "b", "a.go", "s", "m", []byte("x")); Status(err) != 409 {
