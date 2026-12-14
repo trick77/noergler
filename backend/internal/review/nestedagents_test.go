@@ -379,6 +379,14 @@ func TestNestedLookupSearchOncePerCommit(t *testing.T) {
 	if len(h.bb.RulesSearches) != 3 {
 		t.Errorf("searches = %d, want 3: failed c1, c1 once, c2", len(h.bb.RulesSearches))
 	}
+	// A search holding more is remembered too: probed again, never
+	// searched again.
+	h.bb.rulesMore = true
+	look("c3")
+	look("c3")
+	if len(h.bb.RulesSearches) != 4 {
+		t.Errorf("searches = %d, want 4: c3 once", len(h.bb.RulesSearches))
+	}
 }
 
 func TestRulesQuery(t *testing.T) {

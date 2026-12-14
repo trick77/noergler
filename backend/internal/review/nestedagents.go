@@ -151,11 +151,10 @@ func rulesQuery(name, project, repo string) string {
 // probes every ancestor as before: the PR goes elsewhere than the default
 // branch (the search reads that branch alone), the default branch or the
 // search failed, or the search holds more files than it returned. A failed
-// search is not remembered.
+// search is not remembered; one holding more is (a nil entry), so lookups
+// at the commit do not search again.
 func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target, prTag, name string) (dirs map[string]bool, why string) {
-	if target == "" {
-		return nil, "the PR's target branch is unknown"
-	}
+	over := fmt.Sprintf("the search holds over %d files", rulesSearchFiles)
 	def, err := r.defaultBranch(ctx, project, repo)
 	if err != nil {
 		return nil, fmt.Sprintf("default branch unread: %v", err)
@@ -165,6 +164,9 @@ func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target,
 	}
 	key := project + "/" + repo + "@" + commit + ":" + name
 	if dirs, held := r.nestedMemo.getDirs(key); held {
+		if dirs == nil {
+			return nil, over
+		}
 		return dirs, ""
 	}
 	hits, more, err := r.bitbucket.SearchCode(ctx, rulesQuery(name, project, repo), rulesSearchFiles)
@@ -172,7 +174,8 @@ func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target,
 	case err != nil:
 		return nil, fmt.Sprintf("search failed: %v", err)
 	case more || len(hits) >= rulesSearchFiles:
-		return nil, fmt.Sprintf("the search holds over %d files", rulesSearchFiles)
+		r.nestedMemo.putDirs(key, nil)
+		return nil, over
 	}
 	dirs = map[string]bool{}
 	for _, h := range hits {
@@ -195,7 +198,16 @@ func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target,
 // or where the PR itself adds or changes it (the search does not see the
 // PR), uncut; without it, nestedCandidates. A file the PR deletes reads as
 // absent at the head.
+//
+// target "" is a lookup for a file or two (a task check, a finding reply):
+// it probes, never searches. Its paths do not name a rules file the PR
+// adds elsewhere, and the index can lag or skip a file (over 512 KiB); a
+// task resolved on such an answer would be missing information taken for
+// a removal. Its ancestors stay under the probe cap.
 func (r *Reviewer) nestedDirs(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string, quiet bool) (dirs []string, cut int) {
+	if target == "" {
+		return nestedCandidates(paths)
+	}
 	held, why := r.rulesDirs(ctx, project, repo, commit, target, prTag, name)
 	if why != "" {
 		if !quiet && ctx.Err() == nil {
@@ -324,8 +336,9 @@ func (r *Reviewer) probeNested(ctx context.Context, project, repo, commit, prTag
 // rules still hold, and the next run may read the rest.
 // name is the rules file name the run took once (repoInstructions.name), so
 // the root and the nested files of one run never differ in name.
-// target is the PR's target ref id (refID): the search answers for the
-// default branch only.
+// target is the PR's target ref id (refID) for a lookup over the whole
+// PR's paths: the search answers for the default branch only. "" probes
+// (nestedDirs).
 func (r *Reviewer) fetchNestedAgentsMD(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
 	return r.lookupNested(ctx, project, repo, commit, target, prTag, name, paths, false)
 }

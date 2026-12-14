@@ -112,7 +112,10 @@ probed instead: at most 50, shallow first, then the ones covering most
 changed files, so a cut drops deep package directories before any module
 root. The first read that fails for a reason other than a 404 ends the
 lookup. The search's answer and each read are remembered per commit (a
-commit never changes; a failed search or read is never remembered). Every file found, none over 32 KiB, applies: a changed file
+commit never changes; a failed search or read is never remembered). A
+file the index has not caught up with, or one over 512 KiB, is missed by
+the search. Lookups for a single file (a blocking task's check, a finding
+reply) never search: they probe that file's ancestors. Every file found, none over 32 KiB, applies: a changed file
 gets the whole chain from the root down, the deeper file winning where they
 differ. They follow the root rules in path order, a parent before its
 children, each under a heading naming its directory. One that would take the whole over
