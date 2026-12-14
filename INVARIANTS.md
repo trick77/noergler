@@ -295,9 +295,14 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   decides skips, user 2026-11-22: "auf keinen fall optional"); its
   `[blocking]` rules block (see Blocking rules). Every ancestor of a changed file at any depth, the whole
   chain applies (user, 2026-11-22: a depth cap missed module files below
-  `src/`, nearest-only dropped shared parent rules). Probes capped by count
-  (each a Bitbucket call on the worker), shallow first so a cut drops deep
-  dirs, never a module root; the first failed read ends the lookup. Files
+  `src/`, nearest-only dropped shared parent rules). One code search for
+  the name first (stem + `ext:`, a term matches file names; modifiers alone
+  find nothing): read only ancestors it names or the PR's own file (the
+  search sees the default branch only). No answer (target not the default
+  branch, search failed, more than 100 files) = probe every ancestor,
+  capped by count (each a Bitbucket call on the worker), shallow first so a
+  cut drops deep dirs, never a module root; the first failed read ends the
+  lookup. Search answer memoized per commit like the probes. Files
   kept only by the token limit; limit off (0) still caps nested alone at
   7000 (a wide PR overflowed the context otherwise). Memo key is the commit, never a
   TTL or the last reviewed commit (a file added in an unseen commit is a new
@@ -742,8 +747,9 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   never unify.
 - Line splitting differs per call site on purpose (`\n` vs `splitlines()`).
 - Unchanged-caller search (user, 2026-11-20: never a burst of searches from
-  one review): at most one code search per review, on the worker, never
-  retried, never paged; only for a PR into the default branch (the search
+  one review): at most one code search per review for callers, plus the
+  one for nested rules files (user, 2026-12-14; memoized per commit), on
+  the worker, never retried, never paged; only for a PR into the default branch (the search
   indexes that branch alone); the PR's own files are left out, old paths
   of moved files included (the default branch holds their old version);
   unknown PR files (incremental, whole-PR diff unread) = no search, never

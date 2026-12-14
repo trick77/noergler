@@ -222,7 +222,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// Unreadable: the answer goes on without it.
 	md := r.fetchRepoInstructions(ctx, project, repo, pr.FromRef.LatestCommit, pr.ToRef.Branch())
 	// The nested ones for the PR's paths, as a review reads them.
-	nested, _, _ := r.fetchNestedAgentsMD(ctx, project, repo, pr.FromRef.LatestCommit, prTag, md.name, prPaths(rawDiff))
+	nested, _, _ := r.fetchNestedAgentsMD(ctx, project, repo, pr.FromRef.LatestCommit, refID(pr.ToRef), prTag, md.name, prPaths(rawDiff))
 	repoInstructions, _, left := withNested(md.text, nested, r.cfg.AgentsMDMaxTokens, r.tokens.Count)
 	if len(left) > 0 {
 		r.log.WarnContext(ctx, fmt.Sprintf("%s: left out over the %s limit: %s", prTag, md.name, strings.Join(left, ", ")))

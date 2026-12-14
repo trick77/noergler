@@ -417,6 +417,15 @@ an incident or an eval run: read the reason before relaxing a rule.
   stands as the PR sees it, when the PR goes there. One OR query for all
   names (the syntax takes 9 expressions, 250 characters), not one per name:
   the user asked for no burst of searches from one review (2026-11-20).
+- Nested rules files by one code search, not by probing each ancestor: a
+  Java PR's package dirs (`src/main/java/com/...`) passed the 50-probe cap
+  and the footer said "not every directory checked" on most such PRs,
+  though those dirs never hold one (user, 2026-12-14: "einfach eine Suche
+  absetzen"). Measured on Data Center 10.2 (2026-12-14): `path:` or other
+  modifiers alone return nothing; a term returns the file with
+  `pathMatches` on the name, so stem + `ext:` works, content matches are
+  filtered by base name. Over 100 hits or `isLastPage` false = fall back
+  to probing, not paging: one request stays one request.
 - No `Client.Timeout`: Go's spans the body read and cut a 10 MiB diff.
 - No redirects: a 3xx would replay the bearer token at the new host.
 - Status before the cap: otherwise a big error page reports as an oversized

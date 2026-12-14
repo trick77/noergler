@@ -26,19 +26,22 @@ type CodeLine struct {
 	Text string
 }
 
-// SearchCode runs one code search and returns up to limit files. The search
-// indexes each repository's default branch only, files under 512 KiB, and
-// what the token may read (Atlassian: "Search for code in Bitbucket Data
-// Center"). One request, never paged: a caller that needs more asks a
-// narrower query.
-func (c *Client) SearchCode(ctx context.Context, query string, limit int) ([]CodeHit, error) {
+// SearchCode runs one code search and returns up to limit files; more is
+// true when the search holds further files (isLastPage false: the instance
+// may cap the page below limit). The search indexes each repository's
+// default branch only, files under 512 KiB, and what the token may read
+// (Atlassian: "Search for code in Bitbucket Data Center"). A term matches
+// file names too (pathMatches; Data Center 10.2, 2026-12-14). One request,
+// never paged: a caller that needs more asks a narrower query.
+func (c *Client) SearchCode(ctx context.Context, query string, limit int) (hits []CodeHit, more bool, err error) {
 	body := map[string]any{
 		"query":    query,
 		"entities": map[string]any{"code": map[string]any{"start": 0, "limit": limit}},
 	}
 	var resp struct {
 		Code struct {
-			Values []struct {
+			IsLastPage *bool `json:"isLastPage"`
+			Values     []struct {
 				Repository struct {
 					Slug    string `json:"slug"`
 					Project struct {
@@ -56,7 +59,7 @@ func (c *Client) SearchCode(ctx context.Context, query string, limit int) ([]Cod
 	// The search resource sits beside apiBase: a path of its own, sent
 	// through the same client so it carries the team's token and observer.
 	if err := c.do(ctx, http.MethodPost, searchPath, nil, body, &resp); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	out := make([]CodeHit, 0, len(resp.Code.Values))
 	for _, v := range resp.Code.Values {
@@ -68,7 +71,8 @@ func (c *Client) SearchCode(ctx context.Context, query string, limit int) ([]Cod
 		}
 		out = append(out, hit)
 	}
-	return out, nil
+	// Without the field the answer is all there is, as for paged listings.
+	return out, resp.Code.IsLastPage != nil && !*resp.Code.IsLastPage, nil
 }
 
 // highlightTags are the markup the search wraps matches in. They come in

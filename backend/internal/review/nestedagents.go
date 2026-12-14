@@ -22,9 +22,11 @@ import (
 // The root file alone made such a rule apply to everything or nothing.
 //
 // Only an ancestor directory of a changed file can hold a file that applies
-// to it, so those are probed, at any depth: a cap on depth missed a
-// module's file below services/x/src/ (user, 2026-11-22). Bounded by count
-// instead, because every probe is a Bitbucket call on the single worker:
+// to it, at any depth: a cap on depth missed a module's file below
+// services/x/src/ (user, 2026-11-22). One code search names the
+// directories that hold the file at all (rulesDirs), and only the
+// ancestors among them are read. Without the search every ancestor is
+// probed, each a Bitbucket call on the single worker, so bounded by count:
 // at most nestedAgentsProbes per lookup, of the order a review already
 // spends on thread checks (maxThreadChecks). None over nestedAgentsMaxBytes
 // is used (it is tokenized on the worker, and a rules file that size is
@@ -33,6 +35,10 @@ const (
 	nestedAgentsProbes   = 50
 	nestedAgentsMaxBytes = 32 << 10
 )
+
+// rulesSearchFiles is how many files the rules file search may return: a
+// search holding more is no answer, the lookup probes instead.
+const rulesSearchFiles = 100
 
 // nestedMemoMax and nestedMemoMaxBytes bound nestedMemo by commits held and
 // by file content held (each commit keeps its own copy): past either the
@@ -84,6 +90,17 @@ func prPaths(diffs ...string) []string {
 // only, never content: the same PR probes the same directories. cut is how
 // many did not fit.
 func nestedCandidates(paths []string) (dirs []string, cut int) {
+	dirs = nestedAncestors(paths)
+	if len(dirs) > nestedAgentsProbes {
+		return dirs[:nestedAgentsProbes], len(dirs) - nestedAgentsProbes
+	}
+	return dirs, 0
+}
+
+// nestedAncestors are the candidate directories in nestedCandidates' order,
+// uncut.
+func nestedAncestors(paths []string) []string {
+	var dirs []string
 	under := map[string]int{}
 	for _, p := range paths {
 		parts := strings.Split(path.Dir(p), "/")
@@ -106,8 +123,96 @@ func nestedCandidates(paths []string) (dirs []string, cut int) {
 		}
 		return strings.Compare(a, b)
 	})
-	if len(dirs) > nestedAgentsProbes {
-		return dirs[:nestedAgentsProbes], len(dirs) - nestedAgentsProbes
+	return dirs
+}
+
+// rulesQuery is the search for a rules file name: its stem as the term (a
+// term matches file names: pathMatches, Data Center 10.2, 2026-12-14; a
+// query of modifiers alone finds nothing), its extension as ext:. A stem
+// that is an operator word goes as a phrase.
+func rulesQuery(name, project, repo string) string {
+	stem, ext := name, ""
+	if i := strings.LastIndex(name, "."); i > 0 {
+		stem, ext = name[:i], name[i+1:]
+	}
+	if stem == "AND" || stem == "OR" || stem == "NOT" {
+		stem = `"` + stem + `"`
+	}
+	q := stem
+	if ext != "" {
+		q += " ext:" + ext
+	}
+	return q + " project:" + project + " repo:" + repo
+}
+
+// rulesDirs are the directories below the root that hold the rules file
+// (name) on the default branch, by one code search, remembered per commit
+// like the probes. why says why there is no answer, and then the lookup
+// probes every ancestor as before: the PR goes elsewhere than the default
+// branch (the search reads that branch alone), the default branch or the
+// search failed, or the search holds more files than it returned. A failed
+// search is not remembered.
+func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target, prTag, name string) (dirs map[string]bool, why string) {
+	if target == "" {
+		return nil, "the PR's target branch is unknown"
+	}
+	def, err := r.defaultBranch(ctx, project, repo)
+	if err != nil {
+		return nil, fmt.Sprintf("default branch unread: %v", err)
+	}
+	if target != def {
+		return nil, fmt.Sprintf("the PR goes to %s, the search reads %s only", target, def)
+	}
+	key := project + "/" + repo + "@" + commit + ":" + name
+	if dirs, held := r.nestedMemo.getDirs(key); held {
+		return dirs, ""
+	}
+	hits, more, err := r.bitbucket.SearchCode(ctx, rulesQuery(name, project, repo), rulesSearchFiles)
+	switch {
+	case err != nil:
+		return nil, fmt.Sprintf("search failed: %v", err)
+	case more || len(hits) >= rulesSearchFiles:
+		return nil, fmt.Sprintf("the search holds over %d files", rulesSearchFiles)
+	}
+	dirs = map[string]bool{}
+	for _, h := range hits {
+		// A content match, another repository's file (the search ignoring
+		// the query's scope) or the root's file is none of these.
+		if !strings.EqualFold(h.Project, project) || !strings.EqualFold(h.Repo, repo) || path.Base(h.File) != name {
+			continue
+		}
+		if d := path.Dir(h.File); d != "." {
+			dirs[d+"/"] = true
+		}
+	}
+	r.log.InfoContext(ctx, fmt.Sprintf("%s: nested %s lookup: 1 search, %d file(s) below the root", prTag, name, len(dirs)))
+	r.nestedMemo.putDirs(key, dirs)
+	return dirs, ""
+}
+
+// nestedDirs are the directories a lookup reads: with the search's answer,
+// the changed files' ancestors that hold the file on the default branch
+// or where the PR itself adds or changes it (the search does not see the
+// PR), uncut; without it, nestedCandidates. A file the PR deletes reads as
+// absent at the head.
+func (r *Reviewer) nestedDirs(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string, quiet bool) (dirs []string, cut int) {
+	held, why := r.rulesDirs(ctx, project, repo, commit, target, prTag, name)
+	if why != "" {
+		if !quiet && ctx.Err() == nil {
+			r.log.InfoContext(ctx, fmt.Sprintf("%s: nested %s looked up directory by directory: %s", prTag, name, why))
+		}
+		return nestedCandidates(paths)
+	}
+	own := map[string]bool{}
+	for _, p := range paths {
+		if path.Base(p) == name {
+			own[path.Dir(p)+"/"] = true
+		}
+	}
+	for _, d := range nestedAncestors(paths) {
+		if held[d] || own[d] {
+			dirs = append(dirs, d)
+		}
 	}
 	return dirs, 0
 }
@@ -130,6 +235,25 @@ type nestedMemo struct {
 	mu    sync.Mutex
 	m     map[string]map[string]nestedProbe
 	bytes int
+	// dirs is rulesDirs' answer by the same key, capped by nestedMemoMax
+	// on its own.
+	dirs map[string]map[string]bool
+}
+
+func (c *nestedMemo) getDirs(key string) (map[string]bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d, ok := c.dirs[key]
+	return d, ok
+}
+
+func (c *nestedMemo) putDirs(key string, dirs map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dirs == nil || len(c.dirs) >= nestedMemoMax {
+		c.dirs = map[string]map[string]bool{}
+	}
+	c.dirs[key] = dirs
 }
 
 func (c *nestedMemo) get(key, dir string) (nestedProbe, bool) {
@@ -200,19 +324,21 @@ func (r *Reviewer) probeNested(ctx context.Context, project, repo, commit, prTag
 // rules still hold, and the next run may read the rest.
 // name is the rules file name the run took once (repoInstructions.name), so
 // the root and the nested files of one run never differ in name.
-func (r *Reviewer) fetchNestedAgentsMD(ctx context.Context, project, repo, commit, prTag, name string, paths []string) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
-	return r.lookupNested(ctx, project, repo, commit, prTag, name, paths, false)
+// target is the PR's target ref id (refID): the search answers for the
+// default branch only.
+func (r *Reviewer) fetchNestedAgentsMD(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
+	return r.lookupNested(ctx, project, repo, commit, target, prTag, name, paths, false)
 }
 
 // lookupNested is fetchNestedAgentsMD; quiet leaves out the lines about
 // what was found, cut or left out, for a lookup that only checks a rule
 // (stillMarked): they would repeat the prompt's per task and read as if
 // the files went to the model. A failed read is logged either way.
-func (r *Reviewer) lookupNested(ctx context.Context, project, repo, commit, prTag, name string, paths []string, quiet bool) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
+func (r *Reviewer) lookupNested(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string, quiet bool) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
 	if commit == "" {
 		return nil, nil, ""
 	}
-	dirs, cut := nestedCandidates(paths)
+	dirs, cut := r.nestedDirs(ctx, project, repo, commit, target, prTag, name, paths, quiet)
 	if cut > 0 {
 		if !quiet {
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: %d director(ies) not probed for a %s (cap %d)", prTag, cut, name, nestedAgentsProbes))

@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -120,6 +121,7 @@ func TestReviewCarriesTheNestedChain(t *testing.T) {
 		h.bb.files["src1:services/pay/AGENTS.md"] = "Money is integer cents."
 		h.bb.files["src1:services/AGENTS.md"] = "Every service logs with team=."
 		h.bb.files["src1:web/AGENTS.md"] = "Never used: no changed file below."
+		h.bb.rulesFiles("services/pay/AGENTS.md", "services/AGENTS.md", "web/AGENTS.md")
 	})
 
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
@@ -159,6 +161,7 @@ func TestReviewReadsTheTeamsFileName(t *testing.T) {
 		h.bb.files["src1:REVIEW.md"] = "Root review rules."
 		h.bb.files["src1:services/REVIEW.md"] = "Every service logs with team=."
 		h.bb.files["src1:services/pay/AGENTS.md"] = "Agent rules, not the team's review file."
+		h.bb.rulesFiles("REVIEW.md", "services/REVIEW.md", "services/pay/AGENTS.md")
 	})
 	h.r.SetAgentsMDName("REVIEW.md")
 
@@ -208,10 +211,10 @@ func TestFetchNestedMemoByName(t *testing.T) {
 	})
 	ctx := context.Background()
 	paths := []string{"services/a.go"}
-	if got, _, _ := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "t", "AGENTS.md", paths); len(got) != 1 || got[0].Content != "agents" {
+	if got, _, _ := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "", "t", "AGENTS.md", paths); len(got) != 1 || got[0].Content != "agents" {
 		t.Fatalf("AGENTS.md lookup: %+v", got)
 	}
-	got, _, _ := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "t", "REVIEW.md", paths)
+	got, _, _ := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "", "t", "REVIEW.md", paths)
 	if len(got) != 1 || got[0].Content != "review" || got[0].Path() != "services/REVIEW.md" {
 		t.Errorf("REVIEW.md lookup at the same commit: %+v", got)
 	}
@@ -233,7 +236,7 @@ func TestWithNestedUnlimitedStillCapsNested(t *testing.T) {
 func TestFetchNestedMemoByCommit(t *testing.T) {
 	h := newHarness(t, nil)
 	look := func(commit string) int {
-		found, _, _ := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", commit, "t", "AGENTS.md", []string{"services/pay/a.go"})
+		found, _, _ := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", commit, "", "t", "AGENTS.md", []string{"services/pay/a.go"})
 		return len(found)
 	}
 	h.bb.files["c1:services/pay/AGENTS.md"] = "pay rules"
@@ -249,12 +252,12 @@ func TestFetchNestedStopsOnFirstError(t *testing.T) {
 	h := newHarness(t, nil)
 	h.bb.fileErr["c1:services/AGENTS.md"] = &bitbucket.StatusError{Method: "GET", Path: "/raw/services/AGENTS.md", Status: 503}
 	h.bb.files["c1:services/pay/AGENTS.md"] = "pay rules"
-	got, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c1", "t", "AGENTS.md", []string{"services/pay/api/a.go"})
+	got, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c1", "", "t", "AGENTS.md", []string{"services/pay/api/a.go"})
 	if len(got) != 0 || incomplete == "" {
 		t.Errorf("found %v, incomplete %q after a failed read", got, incomplete)
 	}
 	deep := strings.Repeat("d/", nestedAgentsProbes+1) + "x.go"
-	if _, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c2", "t", "AGENTS.md", []string{deep}); incomplete != render.LookupProbeCap {
+	if _, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "P", "R", "c2", "", "t", "AGENTS.md", []string{deep}); incomplete != render.LookupProbeCap {
 		t.Errorf("incomplete %q, want probe_cap", incomplete)
 	}
 }
@@ -266,13 +269,127 @@ func TestFetchNestedErrorNotRemembered(t *testing.T) {
 	ctx := context.Background()
 	key := "c1:services/AGENTS.md"
 	h.bb.fileErr[key] = &bitbucket.StatusError{Method: "GET", Path: "/raw/services/AGENTS.md", Status: 500}
-	got, left, incomplete := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "t", "AGENTS.md", []string{"services/a.go"})
+	got, left, incomplete := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "", "t", "AGENTS.md", []string{"services/a.go"})
 	if len(got) != 0 || len(left) != 0 || incomplete != render.LookupUnreadable {
 		t.Fatalf("first lookup: %v, left %v, incomplete %q: want none, no path named, the lookup unreadable", got, left, incomplete)
 	}
 	delete(h.bb.fileErr, key)
 	h.bb.files[key] = "shared"
-	if got, _, incomplete := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "t", "AGENTS.md", []string{"services/a.go"}); len(got) != 1 || incomplete != "" {
+	if got, _, incomplete := h.r.fetchNestedAgentsMD(ctx, "P", "R", "c1", "", "t", "AGENTS.md", []string{"services/a.go"}); len(got) != 1 || incomplete != "" {
 		t.Errorf("second lookup: %v, incomplete %q, want the file", got, incomplete)
+	}
+}
+
+const master = "refs/heads/master"
+
+// deepJavaPaths are 120 files in 60 packages below services/x/: over the
+// probe cap.
+func deepJavaPaths() []string {
+	var paths []string
+	for i := range 60 {
+		pkg := fmt.Sprintf("services/x/src/main/java/com/acme/pkg%d/", i)
+		paths = append(paths, pkg+"A.java", pkg+"B.java")
+	}
+	return paths
+}
+
+// With the search, only the ancestors that hold the file are read: one
+// search, one read, no cut, whatever the depth. Content matches, look-alike
+// names, other repositories and the root's file are no candidates.
+func TestNestedLookupBySearch(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.files["c1:services/x/AGENTS.md"] = "x rules"
+	h.bb.rulesFiles("AGENTS.md", "services/x/AGENTS.md", "services/x/XAGENTS.md", "docs/agents-notes.md", "web/AGENTS.md")
+	h.bb.rulesHits = append(h.bb.rulesHits, bitbucket.CodeHit{Project: "OTHER", Repo: "my-repo", File: "services/AGENTS.md"})
+
+	got, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "PROJ", "my-repo", "c1", master, "t", "AGENTS.md", deepJavaPaths())
+
+	if len(got) != 1 || got[0].Path() != "services/x/AGENTS.md" || incomplete != "" {
+		t.Errorf("found %+v, incomplete %q: want services/x/AGENTS.md, complete", got, incomplete)
+	}
+	if !slices.Equal(h.bb.RulesSearches, []string{"AGENTS ext:md project:PROJ repo:my-repo"}) {
+		t.Errorf("searches = %q", h.bb.RulesSearches)
+	}
+	if !slices.Equal(h.bb.FileReads, []string{"c1:services/x/AGENTS.md"}) {
+		t.Errorf("reads = %q, want the one file", h.bb.FileReads)
+	}
+}
+
+// The search reads the default branch: a file the PR itself adds is read
+// from the PR's paths, one it deletes reads as absent at the head.
+func TestNestedLookupReadsThePRsOwnFile(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.files["c1:lib/y/AGENTS.md"] = "y rules"
+	h.bb.rulesFiles("lib/z/AGENTS.md")
+	paths := []string{"lib/y/AGENTS.md", "lib/y/a.go", "lib/z/AGENTS.md", "lib/z/b.go"}
+
+	got, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "PROJ", "my-repo", "c1", master, "t", "AGENTS.md", paths)
+
+	if len(got) != 1 || got[0].Path() != "lib/y/AGENTS.md" || incomplete != "" {
+		t.Errorf("found %+v, incomplete %q: want the PR's lib/y/AGENTS.md only", got, incomplete)
+	}
+}
+
+// No answer from the search is a lookup directory by directory, as without
+// it: capped, the cut said.
+func TestNestedLookupFallsBackToProbing(t *testing.T) {
+	full := make([]bitbucket.CodeHit, rulesSearchFiles)
+	for i := range full {
+		full[i] = bitbucket.CodeHit{Project: "PROJ", Repo: "my-repo", File: fmt.Sprintf("m%d/AGENTS.md", i)}
+	}
+	for name, c := range map[string]struct {
+		tweak    func(*harness)
+		target   string
+		searches int
+	}{
+		"search failed":         {func(h *harness) { h.bb.rulesErr = errors.New("search is unavailable") }, master, 1},
+		"more files":            {func(h *harness) { h.bb.rulesMore = true }, master, 1},
+		"limit reached":         {func(h *harness) { h.bb.rulesHits = full }, master, 1},
+		"not the default":       {func(*harness) {}, "refs/heads/release", 0},
+		"target unknown":        {func(*harness) {}, "", 0},
+		"default branch unread": {func(h *harness) { h.bb.defaultBranchErr = errors.New("down") }, master, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			c.tweak(h)
+			_, _, incomplete := h.r.fetchNestedAgentsMD(context.Background(), "PROJ", "my-repo", "c1", c.target, "t", "AGENTS.md", deepJavaPaths())
+			if incomplete != render.LookupProbeCap || len(h.bb.FileReads) != nestedAgentsProbes {
+				t.Errorf("incomplete %q, %d reads: want probe_cap after %d", incomplete, len(h.bb.FileReads), nestedAgentsProbes)
+			}
+			if len(h.bb.RulesSearches) != c.searches {
+				t.Errorf("searches = %q, want %d", h.bb.RulesSearches, c.searches)
+			}
+		})
+	}
+}
+
+// The search's answer holds for the commit: a later lookup at it (a reply,
+// a task check) searches again never; a failed search is not remembered.
+func TestNestedLookupSearchOncePerCommit(t *testing.T) {
+	h := newHarness(t, nil)
+	h.bb.rulesErr = errors.New("search is unavailable")
+	look := func(commit string) {
+		h.r.fetchNestedAgentsMD(context.Background(), "PROJ", "my-repo", commit, master, "t", "AGENTS.md", []string{"services/a.go"})
+	}
+	look("c1")
+	h.bb.rulesErr = nil
+	look("c1")
+	look("c1")
+	look("c2")
+	if len(h.bb.RulesSearches) != 3 {
+		t.Errorf("searches = %d, want 3: failed c1, c1 once, c2", len(h.bb.RulesSearches))
+	}
+}
+
+func TestRulesQuery(t *testing.T) {
+	for name, want := range map[string]string{
+		"AGENTS.md": "AGENTS ext:md project:P repo:R",
+		"REVIEW.md": "REVIEW ext:md project:P repo:R",
+		"RULES":     "RULES project:P repo:R",
+		"NOT.md":    `"NOT" ext:md project:P repo:R`,
+	} {
+		if got := rulesQuery(name, "P", "R"); got != want {
+			t.Errorf("rulesQuery(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
