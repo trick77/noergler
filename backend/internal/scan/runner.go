@@ -119,7 +119,8 @@ type Options struct {
 // reviews run in between.
 //
 // One chain per team in this process: Pick refuses while one runs. A
-// restart starts with none, and Pick resumes the running scan.
+// restart starts with none, and Pick resumes the running scan. The
+// scheduler keeps it to one chain process-wide through PickJob and Busy.
 type Runner struct {
 	store         Store
 	queue         Submitter
@@ -134,6 +135,16 @@ type Runner struct {
 
 	mu     sync.Mutex
 	active map[string]bool
+	// slot is the process-wide scan slot a queued pick holds until it has
+	// run; nil = free. slots numbers them.
+	slot  *pickSlot
+	slots uint64
+}
+
+// pickSlot is one queued pick's hold on the process-wide scan slot.
+type pickSlot struct {
+	token uint64
+	day   time.Time
 }
 
 // New builds a Runner.
@@ -183,6 +194,49 @@ func (r *Runner) release(team string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.active, team)
+}
+
+// Busy reports whether a scan chain runs (any team) or a pick for day is
+// queued and has not run yet: the scheduler then queues nothing. A pick
+// queued for another day counts as lost (its job never ran) and does not
+// keep the slot, so a dropped job cannot block scans past its day.
+func (r *Runner) Busy(day time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.busyLocked(day)
+}
+
+func (r *Runner) busyLocked(day time.Time) bool {
+	return len(r.active) > 0 || (r.slot != nil && r.slot.day.Equal(day))
+}
+
+// PickJob takes the process-wide scan slot for team's pick of day and
+// returns the job to queue under store.ScanKey(team); false when Busy. The
+// job gives the slot back when it returns or panics, by which time Pick
+// holds the team's chain if it continues.
+func (r *Runner) PickJob(team string, day time.Time) (queue.JobFunc, bool) {
+	r.mu.Lock()
+	if r.busyLocked(day) {
+		r.mu.Unlock()
+		return nil, false
+	}
+	r.slots++
+	token := r.slots
+	r.slot = &pickSlot{token: token, day: day}
+	r.mu.Unlock()
+	return func(ctx context.Context, _ queue.Scheduler) bool {
+		defer r.freeSlot(token)
+		return r.Pick(ctx, team, day)
+	}, true
+}
+
+// freeSlot gives the slot back unless a later pick took it over.
+func (r *Runner) freeSlot(token uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.slot != nil && r.slot.token == token {
+		r.slot = nil
+	}
 }
 
 // hold runs one stage of the team's chain and releases the chain unless

@@ -12,12 +12,13 @@ import (
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/teams"
+	"github.com/trick77/noergler/internal/webhook"
 	"github.com/trick77/ship/kit/logging"
 )
 
 // BranchPrefix starts the name of every scan PR's branch; the report
 // day's date completes it.
-const BranchPrefix = "noergler/security-scan-"
+const BranchPrefix = webhook.ScanBranchPrefix
 
 // DayReportFailed: a report step failed for another reason than
 // permission; what is left is reported on the next pick.

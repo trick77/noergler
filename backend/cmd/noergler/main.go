@@ -34,6 +34,7 @@ import (
 	"github.com/trick77/noergler/internal/httpapi"
 	"github.com/trick77/noergler/internal/jira"
 	"github.com/trick77/noergler/internal/queue"
+	"github.com/trick77/noergler/internal/scan"
 	"github.com/trick77/noergler/internal/secretbox"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/teams"
@@ -247,6 +248,32 @@ func serve(log *slog.Logger) error {
 	q := queue.New(reg.Review, app.Queue.InferenceConcurrency, app.Queue.InferenceConcurrencyPerTeam, log)
 	q.Start(queueCtx)
 
+	// The daily security scan. The scheduler runs on the signal-cancelled
+	// ctx: once a signal arrives it queues no further pick, and the runner
+	// no further chunk.
+	var sched *scan.Scheduler
+	runner := scan.New(scan.Options{
+		Store:    db,
+		Queue:    q,
+		Teams:    scan.RunnerTeams(reg),
+		Count:    counter.Count,
+		Config:   app.SecurityScan,
+		Log:      log,
+		Stopping: func() bool { return sched.Stopping() },
+	})
+	sched = scan.NewScheduler(scan.SchedulerOptions{
+		Runner:  runner,
+		Queue:   q,
+		Store:   db,
+		Teams:   scan.EnabledTeams(reg),
+		Runtime: scan.SchedulerTeams(reg),
+		Config:  app.SecurityScan,
+		Log:     log,
+	})
+	schedCtx, stopSched := context.WithCancel(ctx)
+	defer stopSched()
+	sched.Start(schedCtx)
+
 	srv := httpapi.New(reg.Status, log)
 	api.Register(srv, api.Deps{
 		Teams:             reg,
@@ -284,6 +311,13 @@ func serve(log *slog.Logger) error {
 	// the inference pool that budget is now prepare + pool wait + the
 	// gateway call timeout (REVIEW_INFERENCE_CALL_TIMEOUT) + posting, for
 	// every review still in flight.
+	//
+	// The scheduler ends first: a pick it queued after Stop began would be
+	// dropped. Chunks already queued or staged are drained by Stop and
+	// queue no successor, Stopping being true by now. Cancelled here too,
+	// for a Serve that returned on an error and not a signal.
+	stopSched()
+	sched.Wait()
 	q.Stop()
 	if runErr != nil {
 		return runErr
