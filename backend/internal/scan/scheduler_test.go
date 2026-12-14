@@ -508,8 +508,8 @@ func TestScheduler_shutdown(t *testing.T) {
 		if !w.s.Stopping() {
 			t.Fatal("Stopping false after the ctx ended")
 		}
-		w.runOne() // the chunk is scanned, its successor not queued
-		if w.scanCalls() != 1 {
+		w.runOne() // the queued chunk makes no call and queues nothing
+		if w.scanCalls() != 0 {
 			t.Fatalf("scan calls = %d", w.scanCalls())
 		}
 		if w.jobs() != 0 {

@@ -294,6 +294,33 @@ func (s *Store) MarkScanFindingReported(ctx context.Context, id, scanPRID int64,
 	return err
 }
 
+// DropScanReport gives up reporting on a repo that is gone (deleted or
+// moved): its unreported critical and repeat rows are stamped reported_at
+// with no scan PR and no comment, so ReportableScanFindings never returns
+// them again, and a live scan PR row is closed as deleted. Returns how many
+// findings were stamped.
+func (s *Store) DropScanReport(ctx context.Context, project, repo string) (int64, error) {
+	var n int64
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE security_scan_findings SET reported_at = now(), scan_pr_id = NULL, comment_id = NULL
+			 WHERE project_key = $1 AND repo_slug = $2 AND reported_at IS NULL AND status IN ('critical', 'repeat')`,
+			project, repo)
+		if err != nil {
+			return err
+		}
+		n = tag.RowsAffected()
+		_, err = tx.Exec(ctx, `
+			UPDATE security_scan_prs SET state = 'deleted', closed_at = now()
+			 WHERE project_key = $1 AND repo_slug = $2 AND state IN ('opening', 'open')`, project, repo)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 const scanPRColumns = `id, team_slug, project_key, repo_slug, branch, commit_id, pr_id, state, created_at, closed_at`
 
 func scanPRTargets(p *ScanPR) []any {

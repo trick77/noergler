@@ -461,6 +461,67 @@ func TestReport_twoRepos(t *testing.T) {
 	})
 }
 
+// A repo gone from Bitbucket is given up: its findings are no longer
+// reportable, its live scan PR row closed, and no later report asks for it.
+func TestReport_repoGone(t *testing.T) {
+	setup := func(t *testing.T) *harness {
+		repos := reportRepos()
+		repos["lib"] = &fakeRepo{id: 8, branch: "main", commit: "c1", files: map[string]string{"a.go": lines("a", 5)}}
+		h := newHarness(t, repos)
+		h.addCritical(h.addScan("app", "c1"), "a.go", 2, 2, "fpa")
+		if o := h.report(day1); o != "" {
+			t.Fatalf("first report: %q", o)
+		}
+		h.addCritical(h.addScan("app", "c1"), "a.go", 3, 3, "fpb")
+		h.addCritical(h.addScan("lib", "c1"), "a.go", 2, 2, "fpl")
+		return h
+	}
+
+	t.Run("gone", func(t *testing.T) {
+		h := setup(t)
+		h.bb.repos["app"].gone = true
+		if o := h.report(day2); o != "" {
+			t.Fatalf("outcome = %q, want a gone repo not to fail the report", o)
+		}
+		if !slices.Contains(h.events, "DropScanReport P/app 1") {
+			t.Errorf("app not dropped: %q", h.events)
+		}
+		for _, p := range h.st.prs {
+			if p.Repo == "app" && p.State != store.ScanPRDeleted {
+				t.Errorf("app's row = %+v, want deleted", p)
+			}
+		}
+		if f := h.st.findings[1]; f.ReportedAt == nil || f.ScanPRID != nil || f.CommentID != nil {
+			t.Errorf("app's finding = %+v, want stamped with no PR", f)
+		}
+		if f := h.st.findings[2]; f.ReportedAt == nil || f.ScanPRID == nil {
+			t.Errorf("lib's finding = %+v, want reported", f)
+		}
+
+		// Nothing left for app: no call for it.
+		h.addCritical(h.addScan("lib", "c1"), "a.go", 4, 4, "fpl2")
+		if o := h.report(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)); o != "" {
+			t.Fatalf("next report: %q", o)
+		}
+		eq(t, "calls", h.events, []string{"PRState #1", "FetchFileContent a.go@c1", "PostPRComment #1", "Mark 4"})
+	})
+
+	t.Run("branch missing, repo there", func(t *testing.T) {
+		h := setup(t)
+		h.bb.repos["app"].prs[0].state = "DECLINED"
+		h.bb.errs = map[string][]error{"BranchHead": {status(404)}}
+		if o := h.report(day2); o != DayReportFailed {
+			t.Fatalf("outcome = %q", o)
+		}
+		if slices.ContainsFunc(h.events, func(e string) bool { return strings.HasPrefix(e, "DropScanReport") }) {
+			t.Errorf("repo there but dropped: %q", h.events)
+		}
+		if f := h.st.findings[1]; f.ReportedAt != nil {
+			t.Errorf("app's finding stamped: %+v", f)
+		}
+	})
+}
+
 func TestReport_noBitbucket(t *testing.T) {
 	h := newHarness(t, reportRepos())
 	h.addCritical(h.addScan("app", "c1"), "a.go", 2, 2, "fp1")

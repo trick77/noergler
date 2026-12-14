@@ -20,8 +20,8 @@ import (
 // day's date completes it.
 const BranchPrefix = webhook.ScanBranchPrefix
 
-// DayReportFailed: a report step failed for another reason than
-// permission; what is left is reported on the next pick.
+// DayReportFailed is the day outcome when a report step failed for another
+// reason than permission; what is left is reported on the next pick.
 const DayReportFailed = "report_failed"
 
 const (
@@ -66,9 +66,13 @@ func (r *Runner) reportPending(ctx context.Context, team string, day time.Time) 
 		tag := store.RepoKey(g[0].Project, g[0].Repo).Tag()
 		rctx, cancel := context.WithTimeout(ctx, reportRepoTimeout)
 		step, err := r.reportRepo(rctx, bb, team, day, g)
+		gone := false
+		if bitbucket.Status(err) == http.StatusNotFound {
+			gone = r.dropIfGone(rctx, bb, tag, g[0].Project, g[0].Repo)
+		}
 		cancel()
 		switch {
-		case err == nil:
+		case err == nil, gone:
 		case noPermission(err):
 			noPerm = true
 			r.log.WarnContext(ctx, fmt.Sprintf("%s: no permission to %s, findings stay unreported until the next day", tag, step),
@@ -85,6 +89,23 @@ func (r *Runner) reportPending(ctx context.Context, team string, day time.Time) 
 		return DayReportFailed
 	}
 	return ""
+}
+
+// dropIfGone follows a report step's 404: when the repo itself answers
+// 404 (deleted or moved, not merely a missing branch, PR or file), its
+// findings are given up and its live scan PR row closed, so a gone repo
+// does not fail every day's report forever. True when dropped.
+func (r *Runner) dropIfGone(ctx context.Context, bb teams.ScanBitbucket, tag, project, repo string) bool {
+	if _, err := bb.RepoInfo(ctx, project, repo); bitbucket.Status(err) != http.StatusNotFound {
+		return false
+	}
+	n, err := r.store.DropScanReport(ctx, project, repo)
+	if err != nil {
+		r.warn(ctx, tag+": repository gone, drop its findings failed", err)
+		return false
+	}
+	r.log.InfoContext(ctx, fmt.Sprintf("%s: repository gone, %d findings no longer reportable", tag, n))
+	return true
 }
 
 func noPermission(err error) bool {

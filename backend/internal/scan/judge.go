@@ -162,7 +162,7 @@ func (r *Runner) startJudge(ctx, sctx context.Context, sched queue.Scheduler, lt
 			st.res = st.llm.SecurityJudge(ctx, inference.SecurityJudgeRequest{Prompt: st.prompt, PromptTokens: st.promptTokens})
 			st.prompt = ""
 		},
-		func(ctx context.Context, sched queue.Scheduler) bool {
+		func(ctx context.Context, _ queue.Scheduler) bool {
 			ctx = logging.With(ctx, "team", team)
 			return r.hold(team, func() step { return r.postJudge(ctx, st) }) == stepStaged
 		})

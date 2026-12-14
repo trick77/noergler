@@ -138,6 +138,28 @@ func (s *fakeStore) CloseScanPR(_ context.Context, project, repo string, prID in
 	return store.ScanPR{}, false, nil
 }
 
+// DropScanReport is the store's: unreported critical and repeat rows of
+// the repo stamped with no PR and no comment, a live scan PR row deleted.
+func (s *fakeStore) DropScanReport(_ context.Context, project, repo string) (int64, error) {
+	var n int64
+	for _, f := range s.findings {
+		if f.Project == project && f.Repo == repo && f.ReportedAt == nil &&
+			(f.Status == store.ScanFindingCritical || f.Status == store.ScanFindingRepeat) {
+			at := s.tick()
+			f.ReportedAt, f.ScanPRID, f.CommentID = &at, nil, nil
+			n++
+		}
+	}
+	for _, p := range s.prs {
+		if p.Project == project && p.Repo == repo && s.live(p.ID) {
+			at := s.tick()
+			p.State, p.ClosedAt = store.ScanPRDeleted, &at
+		}
+	}
+	s.record(fmt.Sprintf("DropScanReport %s/%s %d", project, repo, n))
+	return n, nil
+}
+
 func newFakeStore() *fakeStore {
 	return &fakeStore{days: map[string]*store.ScanDay{}, clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 }
@@ -1100,9 +1122,9 @@ func TestRunner_unparseableAdvances(t *testing.T) {
 
 func TestRunner_abandoned(t *testing.T) {
 	tests := []struct {
-		name   string
-		break_ func(r *fakeRepo, h *harness)
-		reason string
+		name    string
+		breakIt func(r *fakeRepo, h *harness)
+		reason  string
 	}{
 		{"archived", func(r *fakeRepo, _ *harness) { r.archived = true }, EndArchived},
 		{"repo gone", func(r *fakeRepo, _ *harness) { r.gone = true }, EndRepoGone},
@@ -1118,7 +1140,7 @@ func TestRunner_abandoned(t *testing.T) {
 			h := newHarness(t, repos)
 			h.pick(day1)
 			h.runOne() // the first chunk of aaa
-			tt.break_(repos["aaa"], h)
+			tt.breakIt(repos["aaa"], h)
 			h.drain()
 
 			first := h.scan(0)
@@ -1212,9 +1234,15 @@ func TestRunner_switchOffBetweenChunks(t *testing.T) {
 
 func TestRunner_stopping(t *testing.T) {
 	h := newHarness(t, oneRepo("a.go", "b.go"))
+	// Shutdown begins while the first chunk's call runs: nothing queued
+	// after it.
+	h.llm.scanFunc = func(string) inference.SecurityScanResult {
+		h.stopping = true
+		return scanOK()
+	}
 	h.pick(day1)
-	h.stopping = true
 	h.drain()
+	h.llm.scanFunc = nil
 	if len(h.llm.scanned) != 1 || len(h.q.jobs) != 0 {
 		t.Errorf("calls = %d jobs %d", len(h.llm.scanned), len(h.q.jobs))
 	}
@@ -1229,6 +1257,37 @@ func TestRunner_stopping(t *testing.T) {
 	h.drain()
 	if len(h.llm.scanned) != 2 || h.outcome(day1) != DayCompleted {
 		t.Errorf("calls = %d outcome %q", len(h.llm.scanned), h.outcome(day1))
+	}
+}
+
+// A chunk already queued when shutdown begins makes no call while the
+// queue drains.
+func TestRunner_stoppingQueuedChunk(t *testing.T) {
+	h := newHarness(t, oneRepo("a.go", "b.go"))
+	h.pick(day1)
+	if len(h.q.jobs) != 1 {
+		t.Fatalf("jobs = %d, want the first chunk queued", len(h.q.jobs))
+	}
+	h.stopping = true
+	bb := h.bbCalls
+	h.drain()
+	if h.bbCalls != bb {
+		t.Errorf("Bitbucket calls during the drain = %d", h.bbCalls-bb)
+	}
+	if len(h.llm.scanned) != 0 || len(h.llm.judged) != 0 || h.day(day1).CallsUsed != 0 {
+		t.Errorf("scan calls %d, judge calls %d, taken %d", len(h.llm.scanned), len(h.llm.judged), h.day(day1).CallsUsed)
+	}
+	if sc := h.scan(0); sc.Status != store.ScanRunning || sc.NextPath != "" || h.outcome(day1) != "" {
+		t.Errorf("scan = %+v outcome %q, want both untouched", sc, h.outcome(day1))
+	}
+
+	// The chain is released: a fresh process resumes.
+	h.stopping = false
+	h.newRunner()
+	h.pick(day1)
+	h.drain()
+	if got, want := chunkHeads(h.llm.scanned), []string{"a.go", "b.go"}; !slices.Equal(got, want) {
+		t.Errorf("chunks = %v, want %v", got, want)
 	}
 }
 

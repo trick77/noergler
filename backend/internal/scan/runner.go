@@ -70,6 +70,7 @@ type Store interface {
 	InsertScanPR(ctx context.Context, p store.ScanPR) (int64, error)
 	SetScanPROpen(ctx context.Context, id int64, prID int) error
 	CloseScanPR(ctx context.Context, project, repo string, prID int, state string) (store.ScanPR, bool, error)
+	DropScanReport(ctx context.Context, project, repo string) (int64, error)
 }
 
 // LLM is the team's gateway client as the scan uses it.
@@ -510,6 +511,12 @@ type chunkCall struct {
 
 // prepare cuts the running scan's next chunk and stages its scan call.
 func (r *Runner) prepare(ctx context.Context, sched queue.Scheduler, team string, day time.Time) step {
+	// A chunk queued before shutdown began makes no call while the queue
+	// drains: cursor and day stay, the next start resumes.
+	if r.stopping() {
+		r.log.InfoContext(ctx, teamTag(team)+": shutdown began, scan paused")
+		return stepEnd
+	}
 	lt, why := r.liveTeam(team)
 	if why != "" {
 		r.log.InfoContext(ctx, teamTag(team)+": "+why+", scan paused")

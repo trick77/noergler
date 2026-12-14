@@ -407,6 +407,85 @@ func TestReportableScanFindings(t *testing.T) {
 	}
 }
 
+func TestDropScanReport(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	ids := insertFindings(t, s,
+		scanFindingFor(1, "a", "crit", ScanFindingCritical),
+		scanFindingFor(1, "a", "minor", ScanFindingNotCritical),
+		scanFindingFor(1, "a", "done", ScanFindingCritical),
+		scanFindingFor(1, "b", "crit", ScanFindingCritical),
+	)
+	critA, minorA, doneA, critB := ids[0], ids[1], ids[2], ids[3]
+	repeat := scanFindingFor(2, "a", "crit2", ScanFindingRepeat)
+	repeat.RepeatOf = &critA
+	repeatID := insertFindings(t, s, repeat)[0]
+
+	prID, err := s.InsertScanPR(ctx, ScanPR{TeamSlug: "platform", Project: "PROJ", Repo: "a", Branch: "x", CommitID: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetScanPROpen(ctx, prID, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkScanFindingReported(ctx, doneA, prID, 99); err != nil {
+		t.Fatal(err)
+	}
+	bRow, err := s.InsertScanPR(ctx, ScanPR{TeamSlug: "platform", Project: "PROJ", Repo: "b", Branch: "x", CommitID: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.DropScanReport(ctx, "PROJ", "a")
+	if err != nil || n != 2 {
+		t.Fatalf("DropScanReport = %d, %v, want 2 (critA, its repeat)", n, err)
+	}
+	type stamp struct {
+		reported        bool
+		scanPR, comment *int64
+	}
+	read := func(id int64) stamp {
+		t.Helper()
+		var st stamp
+		if err := s.pool.QueryRow(ctx, `SELECT reported_at IS NOT NULL, scan_pr_id, comment_id
+			FROM security_scan_findings WHERE id = $1`, id).Scan(&st.reported, &st.scanPR, &st.comment); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	for _, id := range []int64{critA, repeatID} {
+		if st := read(id); !st.reported || st.scanPR != nil || st.comment != nil {
+			t.Errorf("finding %d = %+v, want stamped with no PR", id, st)
+		}
+	}
+	if st := read(minorA); st.reported {
+		t.Error("a not critical finding stamped")
+	}
+	if st := read(doneA); st.scanPR == nil || *st.scanPR != prID || st.comment == nil || *st.comment != 99 {
+		t.Errorf("reported finding rewritten: %+v", st)
+	}
+	if _, ok, _ := s.OpenScanPR(ctx, "PROJ", "a"); ok {
+		t.Error("repo a's scan PR still live")
+	}
+	var state string
+	if err := s.pool.QueryRow(ctx, `SELECT state FROM security_scan_prs WHERE id = $1`, prID).Scan(&state); err != nil || state != ScanPRDeleted {
+		t.Errorf("repo a's row state = %q, %v", state, err)
+	}
+	if p, ok, _ := s.OpenScanPR(ctx, "PROJ", "b"); !ok || p.ID != bRow {
+		t.Error("repo b's scan PR closed")
+	}
+	fs, err := s.ReportableScanFindings(ctx, "platform")
+	if err != nil || len(fs) != 1 || fs[0].ID != critB {
+		t.Fatalf("reportable = %+v, %v, want repo b's only", fs, err)
+	}
+
+	// Nothing left: a second drop stamps nothing.
+	if n, err := s.DropScanReport(ctx, "PROJ", "a"); err != nil || n != 0 {
+		t.Errorf("second DropScanReport = %d, %v", n, err)
+	}
+}
+
 func equalIDs(a, b []int64) bool {
 	if len(a) != len(b) {
 		return false
