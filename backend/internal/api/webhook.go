@@ -210,11 +210,14 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	// 12b. noergler's own security-scan PR. After every refusal above, so an
 	// excluded repo or a blocked account still answers as it did; before
 	// dispatch, so the PR never reaches a review, a rollup or the model.
+	// The current bot's authorship is the fast path; a scan branch by
+	// another author is one when the store knows the PR (opened under the
+	// team's earlier bot), so an ordinary PR costs no DB call.
 	bot := d.BotUsername
 	if _, own := rt.OwnBot(); own != "" {
 		bot = own
 	}
-	if webhook.IsScanPR(payload, bot) {
+	if webhook.IsScanPR(payload, bot) || d.knownScanPR(ctx, payload, project, repo) {
 		d.scanPR(ctx, w, rt, slug, project, repo, bot, payload)
 		return
 	}

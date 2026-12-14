@@ -33,11 +33,11 @@ func DayOf(now time.Time, startHour, startMinute int) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
-// SchedTeam is an enabled team as the scheduler reads it.
+// SchedTeam is an enabled team as the scheduler reads it: its settings
+// only. Whether its own Bitbucket account is blocked is the pick's to ask,
+// on the worker: the check may call Bitbucket.
 type SchedTeam interface {
 	Config() *config.Team
-	// BitbucketBlocked: the team's own account cannot be worked with.
-	BitbucketBlocked(ctx context.Context) bool
 }
 
 // DayStore is the part of the store the scheduler reads.
@@ -181,9 +181,10 @@ func (s *Scheduler) tick(ctx context.Context) {
 	}
 }
 
-// eligible: the team's scan is on, its day is not finished, and its
-// Bitbucket account is not blocked (a blocked team is skipped unclaimed and
-// runs on a later tick of the same day once unblocked).
+// eligible: the team's scan is on and its day is not finished. A blocked
+// own account is the pick's to find: it leaves the day unclaimed, the
+// walk's turn moves on to the next team, and a later tick the same day
+// tries again.
 func (s *Scheduler) eligible(ctx context.Context, slug string, day time.Time) (bool, error) {
 	t, ok := s.o.Runtime(slug)
 	if !ok || t == nil {
@@ -199,8 +200,5 @@ func (s *Scheduler) eligible(ctx context.Context, slug string, day time.Time) (b
 	if err != nil {
 		return false, err
 	}
-	if found && d.FinishedAt != nil {
-		return false, nil
-	}
-	return !t.BitbucketBlocked(ctx), nil
+	return !found || d.FinishedAt == nil, nil
 }

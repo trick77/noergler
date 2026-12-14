@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/trick77/noergler/internal/bitbucket"
+	"github.com/trick77/noergler/internal/diff"
+	"github.com/trick77/noergler/internal/inference"
 )
 
 // bytesCount is the token count the tests use: one token per byte.
@@ -220,7 +222,7 @@ func TestBuild(t *testing.T) {
 				paths = append(paths, p)
 			}
 			paths = Paths(paths)
-			ch, err := Build(context.Background(), paths, tt.cur, tt.budget, bytesCount, mapReader(tt.files, tt.errs), tt.maxFiles)
+			ch, err := Build(context.Background(), paths, tt.cur, tt.budget, RawCost(bytesCount), mapReader(tt.files, tt.errs), tt.maxFiles)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +247,7 @@ func TestBuild_errors(t *testing.T) {
 	paths := sortedKeys(files)
 
 	boom := &bitbucket.StatusError{Status: 500}
-	_, err := Build(context.Background(), paths, Cursor{}, 100, bytesCount,
+	_, err := Build(context.Background(), paths, Cursor{}, 100, RawCost(bytesCount),
 		mapReader(files, map[string]error{"b.go": boom}), 0)
 	if !errors.Is(err, boom) {
 		t.Errorf("err = %v, want %v", err, boom)
@@ -253,12 +255,12 @@ func TestBuild_errors(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = Build(ctx, paths, Cursor{}, 100, bytesCount, mapReader(files, nil), 0)
+	_, err = Build(ctx, paths, Cursor{}, 100, RawCost(bytesCount), mapReader(files, nil), 0)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 
-	_, err = Build(context.Background(), paths, Cursor{}, 100, bytesCount,
+	_, err = Build(context.Background(), paths, Cursor{}, 100, RawCost(bytesCount),
 		mapReader(files, map[string]error{"a.go": context.DeadlineExceeded}), 0)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want context.DeadlineExceeded", err)
@@ -273,7 +275,7 @@ func TestBuild_countIsLinear(t *testing.T) {
 	calls := 0
 	count := func(s string) int { calls++; return len(s) }
 	read := mapReader(map[string]string{"big.go": content}, nil)
-	ch, err := Build(context.Background(), []string{"big.go"}, Cursor{"big.go", 500}, 4096, count, read, 0)
+	ch, err := Build(context.Background(), []string{"big.go"}, Cursor{"big.go", 500}, 4096, RawCost(count), read, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +284,55 @@ func TestBuild_countIsLinear(t *testing.T) {
 	}
 	if len(ch.Files) != 1 || ch.Files[0].StartLine != 500 {
 		t.Errorf("files = %+v", view(ch))
+	}
+}
+
+// RenderedCost's pieces are what RenderScanFiles writes: a window's heading
+// and lines add up to its block, the blank line before it included.
+func TestRenderedCost_matchesRender(t *testing.T) {
+	content := "a\r\n" + strings.Repeat("b\n", 99_998) + "last"
+	ls := splitLines(content)
+	start := 99_990
+	var b strings.Builder
+	b.WriteString(renderedHead("x/y.go"))
+	for k := start; k <= len(ls); k++ {
+		b.WriteString(renderedLine(k, ls[k-1]))
+	}
+	window := strings.Join(ls[start-1:], "")
+	if want := "\n" + inference.RenderScanFiles([]diff.WholeFile{{Path: "x/y.go", Content: window, StartLine: start}}); b.String() != want {
+		t.Errorf("pieces:\n%q\nwant\n%q", b.String(), want)
+	}
+	first := renderedHead("x/y.go") + renderedLine(1, ls[0])
+	if want := "\n" + inference.RenderScanFiles([]diff.WholeFile{{Path: "x/y.go", Content: ls[0], StartLine: 1}}); first != want {
+		t.Errorf("first line = %q, want %q", first, want)
+	}
+}
+
+// With RenderedCost a chunk's rendered block never passes the budget, even
+// with one-character lines, where the gutter outweighs the code.
+func TestBuild_renderedFitsBudget(t *testing.T) {
+	files, errs, paths := repoFixture()
+	files["src/short.go"] = strings.Repeat("x\n", 3000)
+	paths = Paths(append(paths, "src/short.go"))
+	read := mapReader(files, errs)
+	for _, budget := range []int{200, 1000, 5000} {
+		cur := Cursor{}
+		for range 10_000 {
+			ch, err := Build(context.Background(), paths, cur, budget, RenderedCost(bytesCount), read, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ch.Files) > 0 {
+				rendered := len(inference.RenderScanFiles(ch.Files))
+				if rendered >= ch.Tokens || ch.Tokens > budget {
+					t.Fatalf("budget %d at %+v: rendered %d bytes, counted %d", budget, cur, rendered, ch.Tokens)
+				}
+			}
+			if ch.Done {
+				break
+			}
+			cur = ch.Next
+		}
 	}
 }
 
@@ -308,7 +359,7 @@ func walk(t *testing.T, paths []string, budget, maxFiles int, read Reader) []Chu
 	var out []Chunk
 	cur := Cursor{}
 	for range 10_000 {
-		ch, err := Build(context.Background(), paths, cur, budget, bytesCount, read, maxFiles)
+		ch, err := Build(context.Background(), paths, cur, budget, RawCost(bytesCount), read, maxFiles)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,8 +399,8 @@ func TestBuild_resume(t *testing.T) {
 						return read(ctx, p)
 					}
 					// Fails unless the chunk needs fewer than two reads.
-					_, _ = Build(context.Background(), paths, cur, budget, bytesCount, flaky, maxFiles)
-					ch, err := Build(context.Background(), paths, cur, budget, bytesCount, read, maxFiles)
+					_, _ = Build(context.Background(), paths, cur, budget, RawCost(bytesCount), flaky, maxFiles)
+					ch, err := Build(context.Background(), paths, cur, budget, RawCost(bytesCount), read, maxFiles)
 					if err != nil {
 						t.Fatal(err)
 					}

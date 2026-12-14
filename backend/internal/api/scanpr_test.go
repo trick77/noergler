@@ -24,10 +24,31 @@ type fakeScanPRs struct {
 	live    map[int]store.ScanPR
 	closed  []string // "<prID>:<state>"
 	claimed map[string]bool
+	// lookups counts IsScanPR calls; lookupErr fails them.
+	lookups   int
+	lookupErr error
 }
 
 func newFakeScanPRs() *fakeScanPRs {
 	return &fakeScanPRs{live: map[int]store.ScanPR{}, claimed: map[string]bool{}}
+}
+
+// IsScanPR: a live row is a scan PR (closed ones are not kept here).
+func (f *fakeScanPRs) IsScanPR(_ context.Context, project, repo string, prID int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookups++
+	if f.lookupErr != nil {
+		return false, f.lookupErr
+	}
+	row, ok := f.live[prID]
+	return ok && row.Project == project && row.Repo == repo, nil
+}
+
+func (f *fakeScanPRs) lookupCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lookups
 }
 
 func (f *fakeScanPRs) CloseScanPR(_ context.Context, project, repo string, prID int, state string) (store.ScanPR, bool, error) {
@@ -199,13 +220,17 @@ func TestWebhook_ScanPRStepComesAfterTheRefusals(t *testing.T) {
 }
 
 // A human's PR from a scan-named branch, and the bot's PR on another
-// branch, are no scan PRs: dispatched as always.
+// branch, are no scan PRs: dispatched as always. Only the scan branch by
+// another author is looked up; a look-up fault is no scan PR.
 func TestWebhook_OnlyTheBotsScanBranchIsAScanPR(t *testing.T) {
 	h := newHarness(t, nil)
 	wantBody(t, h.signedPost(t, scanPayloadBy(webhook.EventOpened, "alice", "noergler/security-scan-x", "svc", "")),
 		http.StatusOK, map[string]any{"status": "accepted", "pr_id": float64(42), "queue": "queued"})
 	if len(h.q.keys) != 1 {
 		t.Errorf("Submit keys = %v, want the review", h.q.keys)
+	}
+	if n := h.scans.lookupCount(); n != 1 {
+		t.Errorf("look-ups = %d, want 1", n)
 	}
 
 	h = newHarness(t, nil)
@@ -214,6 +239,73 @@ func TestWebhook_OnlyTheBotsScanBranchIsAScanPR(t *testing.T) {
 	h.q.runAll()
 	if got := h.rv.String(); got != "merged" {
 		t.Errorf("reviewer calls = %q, want the rollup", got)
+	}
+	if n := h.scans.lookupCount(); n != 0 {
+		t.Errorf("an ordinary PR looked up %d times", n)
+	}
+
+	h = newHarness(t, nil)
+	h.scans.live[42] = store.ScanPR{Project: "PLAT", Repo: "svc", Branch: scanBranch}
+	h.scans.lookupErr = fmt.Errorf("db down")
+	wantBody(t, h.signedPost(t, scanPayloadBy(webhook.EventOpened, "alice", scanBranch, "svc", "")),
+		http.StatusOK, map[string]any{"status": "accepted", "pr_id": float64(42), "queue": "queued"})
+	if !strings.Contains(h.logs.String(), "scan PR look-up failed") {
+		t.Errorf("fault not logged: %s", h.logs.String())
+	}
+}
+
+// A scan PR opened under the shared bot stays one after the team switched
+// to its own bot: the store row recognises it at 12b. A mention of the new
+// bot gets the notice, a decline stamps the row and deletes the branch,
+// nothing is reviewed.
+func TestWebhook_ScanPRAfterBotSwitch(t *testing.T) {
+	newH := func(t *testing.T) *harness {
+		h := newHarness(t, nil)
+		h.withAccounts(t, map[teams.Kind]teams.Opened{teams.KindBitbucket: {Username: "plat-bot", Token: "plat-tok"}})
+		h.scans.live[42] = store.ScanPR{Project: "PLAT", Repo: "svc", Branch: scanBranch}
+		return h
+	}
+	for _, c := range []struct {
+		name, event, extra, job string
+	}{
+		{"opened", webhook.EventOpened, "", ""},
+		{"push", webhook.EventFromRefUpdated, "", ""},
+		{"mention", webhook.EventCommentAdded, comment(7, 0, "bob", "@plat-bot why?"), "scan-pr-notice"},
+		{"declined", webhook.EventDeclined, "", "scan-pr-closed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newH(t)
+			// Authored by the shared bot, the team's bot before the switch.
+			w := h.signedPost(t, scanPayloadBy(c.event, testBot, scanBranch, "svc", c.extra))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d", w.Code)
+			}
+			if len(h.q.keys) != 0 {
+				t.Errorf("Submit keys = %v, want none", h.q.keys)
+			}
+			var want []string
+			if c.job != "" {
+				want = []string{c.job}
+			}
+			if !slices.Equal(h.q.names, want) {
+				t.Errorf("jobs = %v, want %v", h.q.names, want)
+			}
+			h.q.runAll()
+			if got := h.rv.String(); got != "" {
+				t.Errorf("reviewer calls = %q, want none", got)
+			}
+			if c.event == webhook.EventDeclined {
+				if want := []string{"42:" + store.ScanPRDeclined}; !slices.Equal(h.scans.closed, want) {
+					t.Errorf("closed = %v, want %v", h.scans.closed, want)
+				}
+				if !strings.Contains(h.logs.String(), "scan PR declined, branch deleted") {
+					t.Errorf("branch not deleted: %s", h.logs.String())
+				}
+			}
+			if c.event == webhook.EventCommentAdded && len(h.scans.claimed) != 1 {
+				t.Errorf("notice threads claimed = %v, want one", h.scans.claimed)
+			}
+		})
 	}
 }
 

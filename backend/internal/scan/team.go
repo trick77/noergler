@@ -33,7 +33,8 @@ func (t RuntimeTeam) LLM() LLM {
 }
 
 // BitbucketBlocked reports whether the team's own Bitbucket account cannot
-// be worked with (it may recheck a rejected token, rate-limited there).
+// be worked with (it may recheck a rejected token against Bitbucket,
+// rate-limited there): the pick asks it on the worker.
 func (t RuntimeTeam) BitbucketBlocked(ctx context.Context) bool {
 	_, blocked := t.rt.BitbucketBlocked(ctx)
 	return blocked

@@ -395,15 +395,152 @@ func TestReportableScanFindings(t *testing.T) {
 		t.Fatalf("reportable with a live scan PR = %v, want %v", got, want)
 	}
 
-	// Closed, the fingerprint is reportable again.
+	// Closed: the row found while the PR was live is stamped in it with no
+	// comment, never reported; another fingerprint stays reportable.
 	if err := s.SetScanPROpen(ctx, prID, 5); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := s.CloseScanPR(ctx, "PROJ", "a", 5, ScanPRMerged); !ok {
 		t.Fatal("close failed")
 	}
-	if got, want := report(), []int64{repeatCritID, again, critB}; !equalIDs(got, want) {
+	if got, want := report(), []int64{repeatCritID, critB}; !equalIDs(got, want) {
 		t.Fatalf("reportable after close = %v, want %v", got, want)
+	}
+	var stampedPR *int64
+	var comment *int64
+	var reported bool
+	if err := s.pool.QueryRow(ctx, `SELECT reported_at IS NOT NULL, scan_pr_id, comment_id
+		FROM security_scan_findings WHERE id = $1`, again).Scan(&reported, &stampedPR, &comment); err != nil {
+		t.Fatal(err)
+	}
+	if !reported || stampedPR == nil || *stampedPR != prID || comment != nil {
+		t.Errorf("row found while live = reported %v, PR %v, comment %v; want stamped in the closed PR", reported, stampedPR, comment)
+	}
+
+	// Found again by a scan after the close: reported.
+	after := insertFindings(t, s, scanFindingFor(5, "a", "crit", ScanFindingCritical))[0]
+	if got, want := report(), []int64{repeatCritID, after, critB}; !equalIDs(got, want) {
+		t.Fatalf("reportable after a later scan = %v, want %v", got, want)
+	}
+}
+
+// Day-2 and day-3 repeats found while the scan PR is open stay unreported;
+// the decline stamps them, and the next report has nothing of them.
+func TestCloseScanPR_StampsRepeatsFoundWhileLive(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	crit := insertFindings(t, s, scanFindingFor(1, "a", "fp", ScanFindingCritical))[0]
+	row, err := s.InsertScanPR(ctx, ScanPR{TeamSlug: "platform", Project: "PROJ", Repo: "a", Branch: "x", CommitID: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetScanPROpen(ctx, row, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkScanFindingReported(ctx, crit, row, 77); err != nil {
+		t.Fatal(err)
+	}
+	rep := scanFindingFor(2, "a", "fp", ScanFindingRepeat)
+	rep.RepeatOf = &crit
+	other := scanFindingFor(2, "b", "fp", ScanFindingCritical) // another repo, same fingerprint
+	ids := insertFindings(t, s, rep, rep, other)
+	if _, ok, err := s.CloseScanPR(ctx, "PROJ", "a", 1, ScanPRDeclined); err != nil || !ok {
+		t.Fatalf("close = %v, %v", ok, err)
+	}
+	fs, err := s.ReportableScanFindings(ctx, "platform")
+	if err != nil || len(fs) != 1 || fs[0].ID != ids[2] {
+		t.Fatalf("reportable = %+v, %v; want repo b's row only", fs, err)
+	}
+	var c *int64
+	if err := s.pool.QueryRow(ctx, `SELECT comment_id FROM security_scan_findings WHERE id = $1`, crit).Scan(&c); err != nil ||
+		c == nil || *c != 77 {
+		t.Errorf("reported row rewritten: comment %v, %v", c, err)
+	}
+	// A close of no live PR stamps nothing.
+	later := insertFindings(t, s, rep)[0]
+	if _, ok, _ := s.CloseScanPR(ctx, "PROJ", "a", 1, ScanPRMerged); ok {
+		t.Error("closed twice")
+	}
+	fs, _ = s.ReportableScanFindings(ctx, "platform")
+	if len(fs) != 2 || fs[0].ID != later {
+		t.Errorf("reportable = %+v, want the later repeat and repo b's", fs)
+	}
+}
+
+func TestScan_FailedAttempts(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	id, err := s.StartScan(ctx, Scan{TeamSlug: "platform", Project: "PROJ", Repo: "a", Branch: "m", CommitID: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want := 1; want <= 2; want++ {
+		if n, err := s.FailScan(ctx, id); err != nil || n != want {
+			t.Fatalf("FailScan = %d, %v, want %d", n, err, want)
+		}
+	}
+	if sc, _, _ := s.RunningScan(ctx, "platform"); sc.FailedAttempts != 2 {
+		t.Errorf("FailedAttempts = %d, want 2", sc.FailedAttempts)
+	}
+	if err := s.AdvanceScan(ctx, id, "b.go", 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if sc, _, _ := s.RunningScan(ctx, "platform"); sc.FailedAttempts != 0 {
+		t.Errorf("FailedAttempts after advance = %d, want 0", sc.FailedAttempts)
+	}
+	if n, _ := s.FailScan(ctx, id); n != 1 {
+		t.Errorf("FailScan after advance = %d, want 1", n)
+	}
+	latest, ok, err := s.LatestScan(ctx, "platform")
+	if err != nil || !ok || latest.ID != id || latest.FailedAttempts != 1 {
+		t.Fatalf("LatestScan = %+v, %v, %v", latest, ok, err)
+	}
+	if err := s.EndScan(ctx, id, ScanAbandoned, "read_failed"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.FailScan(ctx, id); err != nil || n != 0 {
+		t.Errorf("FailScan of an ended scan = %d, %v", n, err)
+	}
+	if latest, ok, _ := s.LatestScan(ctx, "platform"); !ok || latest.ID != id || latest.Status != ScanAbandoned {
+		t.Errorf("LatestScan of an ended scan = %+v, %v", latest, ok)
+	}
+	id2, err := s.StartScan(ctx, Scan{TeamSlug: "platform", Project: "PROJ", Repo: "b", Branch: "m", CommitID: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest, _, _ := s.LatestScan(ctx, "platform"); latest.ID != id2 {
+		t.Errorf("LatestScan = %d, want %d", latest.ID, id2)
+	}
+	if _, ok, err := s.LatestScan(ctx, "nobody"); ok || err != nil {
+		t.Errorf("LatestScan of a team with none = %v, %v", ok, err)
+	}
+}
+
+func TestRefreshScanPR_OpeningOnly(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	id, err := s.InsertScanPR(ctx, ScanPR{TeamSlug: "platform", Project: "PROJ", Repo: "a", Branch: "b1", CommitID: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshScanPR(ctx, id, "b2", "c2"); err != nil {
+		t.Fatal(err)
+	}
+	p, _, _ := s.OpenScanPR(ctx, "PROJ", "a")
+	if p.Branch != "b2" || p.CommitID != "c2" {
+		t.Errorf("refreshed row = %+v", p)
+	}
+	if err := s.SetScanPROpen(ctx, id, 9); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshScanPR(ctx, id, "b3", "c3"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _, _ := s.OpenScanPR(ctx, "PROJ", "a"); p.Branch != "b2" || p.CommitID != "c2" {
+		t.Errorf("open row refreshed: %+v", p)
 	}
 }
 

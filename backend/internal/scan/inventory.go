@@ -30,9 +30,10 @@ func Eligible(team *config.Team, r bitbucket.Repo) bool {
 // Eligible. The result is sorted by (project, slug) bytewise and
 // de-duplicated.
 //
-// A claim Bitbucket answers 404 for is skipped and returned in gone
-// ("PROJ" or "PROJ/repo"); the caller logs it. Any other error aborts: a
-// half inventory would restart the rotation.
+// A claim Bitbucket answers 404 for, and a repo claim the bot may not read
+// (401/403), is skipped and returned in gone ("PROJ" or "PROJ/repo"); the
+// caller logs it. Any other error aborts, a project listing's 401/403
+// too: a half inventory would restart the rotation.
 func Inventory(ctx context.Context, bb Lister, team *config.Team) (repos []bitbucket.Repo, gone []string, err error) {
 	seen := map[store.PRKey]bool{}
 	keep := func(r bitbucket.Repo) {
@@ -60,7 +61,7 @@ func Inventory(ctx context.Context, bb Lister, team *config.Team) (repos []bitbu
 		}
 		for _, slug := range p.Repos {
 			r, err := bb.RepoInfo(ctx, p.Key, slug)
-			if bitbucket.Status(err) == http.StatusNotFound {
+			if s := bitbucket.Status(err); s == http.StatusNotFound || s == http.StatusUnauthorized || s == http.StatusForbidden {
 				gone = append(gone, p.Key+"/"+slug)
 				continue
 			}

@@ -28,6 +28,29 @@ func scanPRNoticeText(l lang.Lang) string {
 			"If a finding is handled or not relevant, decline the pull request; a finding that is still in the code will be reported again by a later scan.")
 }
 
+// scanPRLookupTimeout bounds the webhook's store look-up of a scan PR.
+const scanPRLookupTimeout = 5 * time.Second
+
+// knownScanPR reports whether a PR from a scan branch is one the store
+// recorded as a scan PR: one opened under the team's earlier bot (shared
+// before its own, or the other way round). Only for a scan branch, so an
+// ordinary PR costs no DB call; a human's scan-named branch has no row. A
+// store fault reads as no scan PR, logged: the PR is then handled as any.
+func (d Deps) knownScanPR(ctx context.Context, p *webhook.Payload, project, repo string) bool {
+	if d.ScanPRs == nil || p == nil || !strings.HasPrefix(p.PullRequest.FromRef.Branch(), webhook.ScanBranchPrefix) {
+		return false
+	}
+	lctx, cancel := context.WithTimeout(ctx, scanPRLookupTimeout)
+	defer cancel()
+	ok, err := d.ScanPRs.IsScanPR(lctx, project, repo, p.PullRequest.ID)
+	if err != nil {
+		d.Log.WarnContext(ctx, store.PRKey{Project: project, Repo: repo, PRID: p.PullRequest.ID}.Tag()+
+			": scan PR look-up failed, handled as an ordinary PR", logging.Err(err))
+		return false
+	}
+	return ok
+}
+
 // scanPRClosed stamps a merged, declined or deleted scan PR and deletes its
 // branch. bb is the team's scan client, nil when it has none. Never
 // retried: a branch left behind is harmless, and the next scan opens a new

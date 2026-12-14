@@ -288,11 +288,42 @@ func TestScanPRIsNeverReviewed(t *testing.T) {
 		t.Error("a scan PR reached the model")
 	}
 
+	if h.st.ScanPRLookups != 0 {
+		t.Errorf("the bot's own scan PR looked up %d times", h.st.ScanPRLookups)
+	}
+
 	h = newHarness(t, nil)
 	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
 	h.r.reviewInline(context.Background(), scanPR("alice"), false)
 	if len(h.llm.Reviews) != 1 {
 		t.Errorf("a human's PR from a scan-named branch: %d reviews, want 1", len(h.llm.Reviews))
+	}
+
+	// Opened under the team's earlier bot: the store knows it.
+	h = newHarness(t, nil)
+	p := scanPR("shared-bot")
+	h.st.scanPRs = map[int]bool{p.PullRequest.ID: true}
+	h.r.reviewInline(context.Background(), p, false)
+	if len(h.llm.Reviews) != 0 || len(h.st.Upserts) != 0 || len(h.st.Attempts) != 0 {
+		t.Errorf("a scan PR of the earlier bot: reviews %d, upserts %d, attempts %d",
+			len(h.llm.Reviews), len(h.st.Upserts), len(h.st.Attempts))
+	}
+
+	// A store fault: reviewed like any PR.
+	h = newHarness(t, nil)
+	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
+	h.st.scanPRErr = errors.New("db down")
+	h.r.reviewInline(context.Background(), scanPR("shared-bot"), false)
+	if len(h.llm.Reviews) != 1 {
+		t.Errorf("look-up fault: %d reviews, want 1", len(h.llm.Reviews))
+	}
+
+	// An ordinary PR: no look-up.
+	h = newHarness(t, nil)
+	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+	if h.st.ScanPRLookups != 0 {
+		t.Errorf("ordinary PR looked up %d times", h.st.ScanPRLookups)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/diff"
+	"github.com/trick77/noergler/internal/inference"
 )
 
 // Cursor is the first position not yet scanned: Path "" = start; Line 0
@@ -64,23 +65,65 @@ func Paths(all []string) []string {
 // Reader returns a file's content at the scanned commit.
 type Reader func(ctx context.Context, path string) (string, error)
 
+// Cost is what a chunk's parts cost in tokens; Build sums it against the
+// budget.
+type Cost struct {
+	// File is a whole file.
+	File func(path, content string) int
+	// Head is a window's heading.
+	Head func(path string) int
+	// Line is line n of a file, its newline included.
+	Line func(n int, line string) int
+}
+
+// RawCost counts the content alone: no heading, no line numbers.
+func RawCost(count func(string) int) Cost {
+	return Cost{
+		File: func(_, content string) int { return count(content) },
+		Head: func(string) int { return 0 },
+		Line: func(_ int, line string) int { return count(line) },
+	}
+}
+
+// RenderedCost counts what the prompt shows (inference.RenderScanFiles):
+// each file's block with the blank line before it, its heading and every
+// line behind its number gutter, which costs about as much as a short
+// line's code.
+func RenderedCost(count func(string) int) Cost {
+	return Cost{
+		File: func(path, content string) int {
+			return count("\n" + inference.RenderScanFiles([]diff.WholeFile{{Path: path, Content: content, StartLine: 1}}))
+		},
+		Head: func(path string) int { return count(renderedHead(path)) },
+		Line: func(n int, line string) int { return count(renderedLine(n, line)) },
+	}
+}
+
+// renderedHead and renderedLine are RenderScanFiles' heading (with the
+// blank line before a file's block) and line; a test pins them to it.
+func renderedHead(path string) string { return "\n## File: " + path + "\n" }
+
+func renderedLine(n int, line string) string {
+	return fmt.Sprintf("%5d  %s\n", n, strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"))
+}
+
 // Build cuts the next chunk from sorted paths (Paths), starting at cur.
 // The same paths, contents, budget and cursor always give the same chunk,
 // so resuming from Next after a restart reproduces exactly the chunks an
 // uninterrupted run cuts.
 //
-// Whole files are added greedily while count's sum stays within budget; a
+// Whole files are added greedily while cost's sum stays within budget; a
 // file that does not fit the rest of a non-empty chunk closes it. A file
 // over the whole budget is cut on line boundaries into windows that
 // repeat the previous window's last Overlap lines; a window chunk holds
 // only that window, unless the window is the whole file. Window tokens are
-// the sum of count over its lines. A file with a single line over budget
-// is skipped whole.
+// its heading plus the sum over its lines, each counted once per call. A
+// file with a single line over budget is skipped whole.
 //
 // At most maxFiles files are read per call (skipped ones count; <= 0 = no
 // cap). A read error other than too large (*bitbucket.ContentTooLarge) or
 // 404 is returned as is: the caller retries the same cursor later.
-func Build(ctx context.Context, paths []string, cur Cursor, budget int, count func(string) int, read Reader, maxFiles int) (Chunk, error) {
+func Build(ctx context.Context, paths []string, cur Cursor, budget int, cost Cost, read Reader, maxFiles int) (Chunk, error) {
 	var ch Chunk
 	i := sort.SearchStrings(paths, cur.Path)
 	line := 1
@@ -123,7 +166,7 @@ func Build(ctx context.Context, paths []string, cur Cursor, budget int, count fu
 			continue
 		}
 		if line == 1 {
-			t := count(content)
+			t := cost.File(p, content)
 			if ch.Tokens+t <= budget {
 				ch.Files = append(ch.Files, diff.WholeFile{Path: p, Content: content, StartLine: 1})
 				ch.Tokens += t
@@ -139,11 +182,12 @@ func Build(ctx context.Context, paths []string, cur Cursor, budget int, count fu
 
 		// Window: the chunk holds no file yet.
 		lines := splitLines(content)
+		head := cost.Head(p)
 		costs := make([]int, len(lines))
 		tooLong := false
 		for k, l := range lines {
-			costs[k] = count(l)
-			if costs[k] > budget {
+			costs[k] = cost.Line(k+1, l)
+			if head+costs[k] > budget {
 				tooLong = true
 				break
 			}
@@ -159,7 +203,7 @@ func Build(ctx context.Context, paths []string, cur Cursor, budget int, count fu
 			i, line = i+1, 1
 			continue
 		}
-		start, sum, last := line, 0, line-1
+		start, sum, last := line, head, line-1
 		for last < len(lines) && sum+costs[last] <= budget {
 			sum += costs[last]
 			last++

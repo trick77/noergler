@@ -406,24 +406,45 @@ func TestScheduler_noCatchUp(t *testing.T) {
 	})
 }
 
-func TestScheduler_blockedTeamSkipped(t *testing.T) {
+// The scheduler never asks whether an account is blocked (that may call
+// Bitbucket): it queues the pick, and the pick, on the worker, claims
+// nothing for a blocked team. The turn moves on, so b is not starved; a
+// runs once unblocked the same day.
+func TestScheduler_blockedTeamPickClaimsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSchedWorld(t, time.Date(2026, 12, 14, 3, 0, 0, 0, time.UTC), "a", "b")
 		w.teams["a"].blocked.Store(true)
 		w.start()
 		defer w.stop()
-		wantPicks(t, w.rec.got(), "b")
+		wantPicks(t, w.rec.got(), "a")
+		w.mu.Lock()
+		bb := w.h.bbCalls
+		w.mu.Unlock()
 		w.drain()
+		w.mu.Lock()
+		if w.h.bbCalls != bb {
+			t.Errorf("blocked team's pick made %d Bitbucket calls", w.h.bbCalls-bb)
+		}
+		w.mu.Unlock()
+		if got := w.outcome("a", date(2026, 12, 14)); got != "<no row>" {
+			t.Fatalf("blocked team's day = %s, want unclaimed", got)
+		}
 		w.tick()
+		wantPicks(t, w.rec.got(), "a", "b")
+		w.drain()
+		if got := w.outcome("b", date(2026, 12, 14)); got != DayCompleted {
+			t.Fatalf("b's day = %s", got)
+		}
 		w.tick()
-		wantPicks(t, w.rec.got(), "b")
+		w.drain()
+		wantPicks(t, w.rec.got(), "a", "b", "a")
 		if got := w.outcome("a", date(2026, 12, 14)); got != "<no row>" {
 			t.Fatalf("blocked team's day = %s, want unclaimed", got)
 		}
 
 		w.teams["a"].blocked.Store(false)
 		w.tick()
-		wantPicks(t, w.rec.got(), "b", "a")
+		wantPicks(t, w.rec.got(), "a", "b", "a", "a")
 		w.drain()
 		if got := w.outcome("a", date(2026, 12, 14)); got != DayCompleted {
 			t.Errorf("a's day = %s", got)

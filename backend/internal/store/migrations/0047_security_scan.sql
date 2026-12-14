@@ -41,6 +41,9 @@ CREATE TABLE security_scans (
     files_total INTEGER NOT NULL DEFAULT 0,
     files_scanned INTEGER NOT NULL DEFAULT 0,
     files_skipped INTEGER NOT NULL DEFAULT 0,
+    -- Failures in a row at the cursor (a repo read or the scan call); an
+    -- advanced cursor resets it.
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
     started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at TIMESTAMPTZ

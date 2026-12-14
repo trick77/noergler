@@ -526,6 +526,18 @@ an incident or an eval run: read the reason before relaxing a rule.
 - Fixed chunks, no agent with tools: bounded cost per call, resumable,
   deterministic. Cost: a flaw whose path spans files in different chunks
   is not seen (the prompt bars speculating about unshown code).
+- Chunk budget counted as rendered, gutter included: a raw-content budget
+  with a fixed margin either wastes the window or, for short lines (the
+  gutter outweighs `x`), passes the ceiling and the chunk is skipped
+  unscanned. The ceiling check before the call stays the last guard.
+- Failure counter per scan: a repo whose reads keep failing or a chunk the
+  model never answers would otherwise end every day `scan_failed`, and the
+  team's scan would never reach another repo. Three in a row (a day each)
+  tells a broken one from a bad day. Cost: a chunk passed after three
+  failures is not scanned this round.
+- 401/403 on a repo read = no access, given up like a gone repo: the
+  grant is the repo admin's, and retrying a refused read every day would
+  hold the rotation.
 - `PathIsReviewable` filter shared with reviews: `.json`, dotfiles
   (`.env`), lockfiles and the other skipped files are not scanned, so a
   secret in a JSON config is missed. Decided, not an oversight.
@@ -542,8 +554,15 @@ an incident or an eval run: read the reason before relaxing a rule.
   marker diff has no line to anchor on), no code fixes. A secret gets the
   link only: comments are mailed out.
 - Re-reported after a declined PR: declining is no proof of a fix, the code
-  is. Cost: a risk consciously accepted comes back every round; there is
-  no suppress list.
+  is. Only a scan after the close counts: the repeats found while the PR
+  was live were the reason it was declined, and reporting them at once
+  would answer a decline with a new PR the next morning. Cost: a risk
+  consciously accepted comes back every round; there is no suppress list.
+- Leftover judging once per team and day, at the pick: the cursor moves
+  past a chunk before its judge, so a failed judge would otherwise lose
+  its candidates for good; once a day, so a judge failing for hours makes
+  no loop. Latest scan only, at most 7 days old: an older commit may be
+  gone and the finding rescanned since.
 - Missing write permission keeps the team active: the permission is the
   repo admin's to grant, reviews do not need it, and the findings wait in
   the DB for the next day, sent without a model call.
@@ -553,8 +572,13 @@ an incident or an eval run: read the reason before relaxing a rule.
 - Scan-PR guard (webhook 12b) after every refusal, so an excluded repo or a
   blocked account answers as before; before dispatch, so the PR never
   reaches a review, a rollup or the model. Branch prefix AND bot author:
-  the branch alone is anyone's to create. One notice per thread: no
-  ping-pong.
+  the branch alone is anyone's to create. Or the store's row: a team that
+  switches bots keeps its open scan PRs, which the author check alone
+  would hand to a review. The author check stays the fast path, so an
+  ordinary PR costs no DB call. One notice per thread: no ping-pong.
+- Blocked check in the pick, not the scheduler: it may recheck a rejected
+  token against Bitbucket, and every Bitbucket call is the worker's. The
+  turn moves on after a blocked team's pick, so it starves no one.
 - Bitbucket endpoint shapes of the scan are from knowledge of the DC REST
   API, not yet probed against a 10.2 sandbox: the `archived=ALL` filter and
   the `archived` field, paging of `/files`, a branch's `startPoint` as a

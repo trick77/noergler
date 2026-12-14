@@ -37,6 +37,76 @@ type judgeCall struct {
 	promptTokens int
 	idx          diff.AnchorIndex
 	res          inference.SecurityJudgeResult
+	// cont is what follows the judge, called or not; nil = the chunk's
+	// nextStep.
+	cont func(context.Context) step
+}
+
+// judgeNext continues the chain after the judge.
+func (r *Runner) judgeNext(ctx context.Context, jc *judgeCall) step {
+	if jc.cont != nil {
+		return jc.cont(ctx)
+	}
+	return r.nextStep(ctx, jc.team, jc.day, jc.scan, jc.done)
+}
+
+// judgeLeftovers stages the judge call for what the team's latest scan
+// left unjudged (a failed judge call, shutdown between scan and judge),
+// once per team and day: a judge failing again does not loop, the rows
+// wait for the next day's pick. Rows older than leftoverMaxAge days are
+// left. Its post queues the pick again, which then goes on. ok false:
+// nothing staged or queued, the pick goes on.
+func (r *Runner) judgeLeftovers(ctx context.Context, sched queue.Scheduler, lt live, team string, day time.Time) (step, bool) {
+	r.mu.Lock()
+	if d, ok := r.leftover[team]; ok && d.Equal(day) {
+		r.mu.Unlock()
+		return stepEnd, false
+	}
+	r.leftover[team] = day
+	r.mu.Unlock()
+
+	tag := teamTag(team)
+	sctx, cancel := context.WithTimeout(ctx, stageTimeout)
+	defer cancel()
+	sc, ok, err := r.store.LatestScan(sctx, team)
+	if err != nil {
+		r.warn(ctx, tag+": read latest scan failed, leftovers not judged", err)
+		return stepEnd, false
+	}
+	if !ok {
+		return stepEnd, false
+	}
+	rows, err := r.store.UnjudgedScanFindings(sctx, sc.ID)
+	if err != nil {
+		r.warn(ctx, scanTag(sc)+": read unjudged findings failed, leftovers not judged", err)
+		return stepEnd, false
+	}
+	cutoff := day.AddDate(0, 0, -leftoverMaxAge)
+	var cands []inference.ScanCandidate
+	var rowIDs []int64
+	old := 0
+	for _, f := range rows {
+		if f.Day.Before(cutoff) {
+			old++
+			continue
+		}
+		cands = append(cands, inference.ScanCandidate{ID: len(cands) + 1, Finding: inference.ScanFinding{
+			File: f.File, Line: f.Line, EndLine: f.EndLine, Category: f.Category,
+			Headline: f.Headline, Explanation: f.Explanation, Attack: f.Attack, Evidence: f.Evidence,
+		}})
+		rowIDs = append(rowIDs, f.ID)
+	}
+	if old > 0 {
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d unjudged findings older than %d days stay unjudged", scanTag(sc), old, leftoverMaxAge))
+	}
+	if len(cands) == 0 {
+		return stepEnd, false
+	}
+	r.log.InfoContext(ctx, fmt.Sprintf("%s: %d unjudged findings of scan %d, judged before the pick goes on", scanTag(sc), len(cands), sc.ID))
+	return r.startJudge(ctx, sctx, sched, lt, judgeCall{
+		team: team, day: day, scan: sc, llm: lt.llm, cands: cands, rowIDs: rowIDs,
+		cont: func(ctx context.Context) step { return r.requeuePick(ctx, team, day) },
+	}), true
 }
 
 // judgePaths is the distinct files of the candidates in candidate order,
@@ -90,11 +160,17 @@ func judgeWindows(path, content string, spans [][2]int, n int) []diff.WholeFile 
 }
 
 // startJudge fetches the candidates' files again at the scan's commit (on
-// the worker, inside postScan's stage) and stages the judge call. Not
-// counted against MaxCallsPerDay: at most one per chunk on top.
+// the worker, inside postScan's or the pick's stage) and stages the judge
+// call. Not counted against MaxCallsPerDay: at most one per chunk on top,
+// and one per team and day for leftovers. Once shutdown began it stages
+// nothing: the candidates stay unjudged for a later pick.
 func (r *Runner) startJudge(ctx, sctx context.Context, sched queue.Scheduler, lt live, jc judgeCall) step {
 	sc := jc.scan
 	tag := scanTag(sc)
+	if r.stopping() {
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: shutdown began, %d candidates stay unjudged", tag, len(jc.cands)))
+		return stepEnd
+	}
 	paths, cands, left := judgePaths(jc.cands, maxJudgeFiles)
 	if left > 0 {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d candidates in files beyond the first %d stay unjudged", tag, left, maxJudgeFiles))
@@ -116,7 +192,7 @@ func (r *Runner) startJudge(ctx, sctx context.Context, sched queue.Scheduler, lt
 		return !ok
 	})
 	if len(cands) == 0 {
-		return r.nextStep(ctx, jc.team, jc.day, sc, jc.done)
+		return r.judgeNext(ctx, &jc)
 	}
 
 	var files []diff.WholeFile
@@ -144,7 +220,7 @@ func (r *Runner) startJudge(ctx, sctx context.Context, sched queue.Scheduler, lt
 	if ceiling := lt.llm.FitCeiling(); promptTokens > ceiling {
 		r.log.WarnContext(ctx, fmt.Sprintf("%s: judge prompt %d tokens over the ceiling %d, %d candidates stay unjudged",
 			tag, promptTokens, ceiling, len(cands)))
-		return r.nextStep(ctx, jc.team, jc.day, sc, jc.done)
+		return r.judgeNext(ctx, &jc)
 	}
 	jc.cands, jc.prompt, jc.promptTokens, jc.idx = cands, prompt, promptTokens, diff.IndexFiles(files)
 	jc.llm = lt.llm
@@ -188,7 +264,7 @@ func (r *Runner) postJudge(ctx context.Context, st *judgeCall) step {
 	if res.Outcome != inference.OutcomeOK {
 		r.log.WarnContext(ctx, fmt.Sprintf("%s: judge call %s, %d candidates stay unjudged", tag, res.Outcome, len(st.cands)),
 			logging.Err(res.Err))
-		return r.nextStep(ctx, st.team, st.day, sc, st.done)
+		return r.judgeNext(ctx, st)
 	}
 
 	asked := map[int]bool{}
@@ -226,5 +302,5 @@ func (r *Runner) postJudge(ctx context.Context, st *judgeCall) step {
 		}
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: finding #%d %s:%d %s: %s (%s)", tag, id, f.File, f.Line, f.Category, status, j.Reason))
 	}
-	return r.nextStep(ctx, st.team, st.day, sc, st.done)
+	return r.judgeNext(ctx, st)
 }

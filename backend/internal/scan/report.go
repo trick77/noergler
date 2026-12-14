@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/trick77/noergler/internal/bitbucket"
+	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/teams"
@@ -227,7 +228,7 @@ func (r *Runner) reportRepo(ctx context.Context, bb teams.ScanBitbucket, team st
 	}
 	if prID == 0 {
 		var step string
-		prID, step, err = r.openPR(ctx, bb, tag, row, base.Branch, day)
+		prID, step, err = r.openPR(ctx, bb, tag, row, base.Branch, day, base.CommitID)
 		if err != nil {
 			return step, err
 		}
@@ -237,12 +238,28 @@ func (r *Runner) reportRepo(ctx context.Context, bb teams.ScanBitbucket, team st
 
 // openPR brings the scan PR row (opening, or open with no PR id) to an
 // open PR: branch, marker commit, PR, each only when it is not there yet.
-func (r *Runner) openPR(ctx context.Context, bb teams.ScanBitbucket, tag string, row store.ScanPR, target string, day time.Time) (int, string, error) {
+// An opening row whose branch Bitbucket never got (nothing written yet) is
+// moved to today's branch and the newest finding's commit first, so a row
+// that failed on an earlier day does not open that day's branch at that
+// day's commit.
+func (r *Runner) openPR(ctx context.Context, bb teams.ScanBitbucket, tag string, row store.ScanPR, target string, day time.Time,
+	commit string) (int, string, error) {
 	project, repo := row.Project, row.Repo
 	date := day.Format("2006-01-02")
 	head, found, err := bb.BranchHead(ctx, project, repo, row.Branch)
 	if err != nil {
 		return 0, "read branch", err
+	}
+	if branch := BranchPrefix + date; !found && row.State == store.ScanPROpening && (row.Branch != branch || row.CommitID != commit) {
+		if err := r.store.RefreshScanPR(ctx, row.ID, branch, commit); err != nil {
+			return 0, "record scan PR", err
+		}
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: scan PR row moved from branch %s to %s @ %s", tag, row.Branch, branch, commit))
+		row.Branch, row.CommitID = branch, commit
+		head, found, err = bb.BranchHead(ctx, project, repo, row.Branch)
+		if err != nil {
+			return 0, "read branch", err
+		}
 	}
 	if !found {
 		if err := bb.CreateBranch(ctx, project, repo, row.Branch, row.CommitID); err != nil {
@@ -346,6 +363,11 @@ func (r *Runner) postFindings(ctx context.Context, bb teams.ScanBitbucket, tag s
 			}
 			if c != nil {
 				excerpt = excerptOf(*c, f.Line, f.EndLine)
+			}
+			// The span may hold a secret the evidence does not quote.
+			if excerpt != "" && inference.AnySecret(strings.Split(excerpt, "\n")...) {
+				r.log.InfoContext(ctx, fmt.Sprintf("%s: finding %d: excerpt may carry a secret, comment without excerpt", tag, f.ID))
+				excerpt = ""
 			}
 		}
 		commentID, _, err := bb.PostPRComment(ctx, f.Project, f.Repo, prID, renderFinding(f, link, excerpt))

@@ -97,12 +97,27 @@ func (s *Store) StartScan(ctx context.Context, sc Scan) (int64, error) {
 }
 
 const scanColumns = `id, team_slug, project_key, repo_slug, branch, commit_id, status, end_reason,
-		next_path, next_line, files_total, files_scanned, files_skipped, started_at, updated_at, finished_at`
+		next_path, next_line, files_total, files_scanned, files_skipped, failed_attempts, started_at, updated_at, finished_at`
 
 func scanTargets(sc *Scan) []any {
 	return []any{&sc.ID, &sc.TeamSlug, &sc.Project, &sc.Repo, &sc.Branch, &sc.CommitID, &sc.Status, &sc.EndReason,
-		&sc.NextPath, &sc.NextLine, &sc.FilesTotal, &sc.FilesScanned, &sc.FilesSkipped,
+		&sc.NextPath, &sc.NextLine, &sc.FilesTotal, &sc.FilesScanned, &sc.FilesSkipped, &sc.FailedAttempts,
 		&sc.StartedAt, &sc.UpdatedAt, &sc.FinishedAt}
+}
+
+// LatestScan is the team's most recently started scan in any status; ok
+// false when it has none.
+func (s *Store) LatestScan(ctx context.Context, team string) (Scan, bool, error) {
+	var sc Scan
+	err := s.pool.QueryRow(ctx, `SELECT `+scanColumns+` FROM security_scans WHERE team_slug = $1
+		 ORDER BY started_at DESC, id DESC LIMIT 1`, team).Scan(scanTargets(&sc)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Scan{}, false, nil
+	}
+	if err != nil {
+		return Scan{}, false, err
+	}
+	return sc, true, nil
 }
 
 // RunningScan is the team's running scan; ok false when there is none.
@@ -133,14 +148,28 @@ func (s *Store) ScanByID(ctx context.Context, id int64) (Scan, bool, error) {
 	return sc, true, nil
 }
 
-// AdvanceScan moves a running scan's cursor to where the next chunk starts
-// and adds the chunk's file counts.
+// AdvanceScan moves a running scan's cursor to where the next chunk starts,
+// adds the chunk's file counts and resets the failure count.
 func (s *Store) AdvanceScan(ctx context.Context, id int64, nextPath string, nextLine, scannedDelta, skippedDelta int) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE security_scans SET next_path = $2, next_line = $3,
-		       files_scanned = files_scanned + $4, files_skipped = files_skipped + $5, updated_at = now()
+		       files_scanned = files_scanned + $4, files_skipped = files_skipped + $5,
+		       failed_attempts = 0, updated_at = now()
 		 WHERE id = $1 AND status = 'running'`, id, nextPath, nextLine, scannedDelta, skippedDelta)
 	return err
+}
+
+// FailScan counts one more failure at a running scan's cursor and returns
+// the count; 0 when the scan is not running.
+func (s *Store) FailScan(ctx context.Context, id int64) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `
+		UPDATE security_scans SET failed_attempts = failed_attempts + 1, updated_at = now()
+		 WHERE id = $1 AND status = 'running' RETURNING failed_attempts`, id).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
 }
 
 // EndScan ends a running scan as completed or abandoned; an ended scan is
@@ -270,7 +299,9 @@ func (s *Store) UnjudgedScanFindings(ctx context.Context, scanID int64) ([]ScanF
 // ReportableScanFindings are the team's critical findings not reported yet:
 // status critical, or a repeat of a critical row, and no row with the same
 // fingerprint of the repo already in a live (opening, open) scan PR. Also
-// what is reported again the day after a report_no_permission.
+// what is reported again the day after a report_no_permission. A row found
+// while its fingerprint sat in a live scan PR is stamped by CloseScanPR, so
+// only a scan after the close reports that fingerprint again.
 func (s *Store) ReportableScanFindings(ctx context.Context, team string) ([]ScanFinding, error) {
 	return queryAll(ctx, s.pool, `
 		SELECT `+scanFindingColumns+` FROM security_scan_findings f
@@ -362,20 +393,50 @@ func (s *Store) SetScanPROpen(ctx context.Context, id int64, prID int) error {
 	return err
 }
 
+// RefreshScanPR points an opening scan PR row at another branch and commit:
+// a row whose branch Bitbucket never got is reused on a later day with that
+// day's branch and newest commit. Rows past opening are left alone.
+func (s *Store) RefreshScanPR(ctx context.Context, id int64, branch, commit string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE security_scan_prs SET branch = $2, commit_id = $3 WHERE id = $1 AND state = 'opening'`,
+		id, branch, commit)
+	return err
+}
+
 // CloseScanPR stamps the repo's live scan PR prID declined, merged or
 // deleted and returns it, so the caller can delete its branch; ok false
-// when prID is no live scan PR.
+// when prID is no live scan PR. In the same transaction every unreported
+// critical or repeat row of the repo whose fingerprint is in that PR is
+// stamped reported in it (no comment): it was found while the PR was live,
+// and only a scan after the close reports the fingerprint again.
 func (s *Store) CloseScanPR(ctx context.Context, project, repo string, prID int, state string) (ScanPR, bool, error) {
 	var p ScanPR
-	err := s.pool.QueryRow(ctx, `
-		UPDATE security_scan_prs SET state = $4, closed_at = now()
-		 WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3 AND state IN ('opening', 'open')
-		RETURNING `+scanPRColumns, project, repo, prID, state).Scan(scanPRTargets(&p)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ScanPR{}, false, nil
-	}
+	found := false
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE security_scan_prs SET state = $4, closed_at = now()
+			 WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3 AND state IN ('opening', 'open')
+			RETURNING `+scanPRColumns, project, repo, prID, state).Scan(scanPRTargets(&p)...)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		_, err = tx.Exec(ctx, `
+			UPDATE security_scan_findings f SET reported_at = now(), scan_pr_id = $3, comment_id = NULL
+			 WHERE f.project_key = $1 AND f.repo_slug = $2 AND f.reported_at IS NULL
+			   AND f.status IN ('critical', 'repeat')
+			   AND f.fingerprint IN (SELECT x.fingerprint FROM security_scan_findings x WHERE x.scan_pr_id = $3)`,
+			project, repo, p.ID)
+		return err
+	})
 	if err != nil {
 		return ScanPR{}, false, err
+	}
+	if !found {
+		return ScanPR{}, false, nil
 	}
 	return p, true, nil
 }

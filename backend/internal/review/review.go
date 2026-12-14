@@ -64,8 +64,10 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// 1a. noergler's own security-scan PR is never reviewed. The webhook
 	// keeps it away already; this holds for any other way in. Before the
 	// HTTP scope and every store write: a scan PR gets no pull_requests row
-	// and no attempt.
-	if webhook.IsScanPR(payload, r.bitbucket.BotUsername()) {
+	// and no attempt. The bot's authorship is the fast path; a scan branch
+	// by another author is one when the store knows it (opened under the
+	// team's earlier bot). A store fault reads as no scan PR (safeDB).
+	if webhook.IsScanPR(payload, r.bitbucket.BotUsername()) || r.knownScanPR(ctx, payload, key) {
 		r.log.InfoContext(ctx, prTag+": noergler's security-scan PR, skipping")
 		return nil, ctx, false
 	}

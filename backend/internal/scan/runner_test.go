@@ -126,16 +126,42 @@ func (s *fakeStore) SetScanPROpen(_ context.Context, id int64, prID int) error {
 	return nil
 }
 
+// CloseScanPR is the store's: the row closed, and every unreported
+// critical or repeat row of the repo whose fingerprint is in the PR
+// stamped in it with no comment.
 func (s *fakeStore) CloseScanPR(_ context.Context, project, repo string, prID int, state string) (store.ScanPR, bool, error) {
 	for _, p := range s.prs {
 		if p.Project == project && p.Repo == repo && p.PRID != nil && *p.PRID == prID && s.live(p.ID) {
 			at := s.tick()
 			p.State, p.ClosedAt = state, &at
+			inPR := map[string]bool{}
+			for _, f := range s.findings {
+				if f.ScanPRID != nil && *f.ScanPRID == p.ID {
+					inPR[f.Fingerprint] = true
+				}
+			}
+			for _, f := range s.findings {
+				if f.Project == project && f.Repo == repo && f.ReportedAt == nil && inPR[f.Fingerprint] &&
+					(f.Status == store.ScanFindingCritical || f.Status == store.ScanFindingRepeat) {
+					id := p.ID
+					f.ReportedAt, f.ScanPRID, f.CommentID = &at, &id, nil
+				}
+			}
 			s.record(fmt.Sprintf("CloseScanPR #%d %s", prID, state))
 			return *p, true, nil
 		}
 	}
 	return store.ScanPR{}, false, nil
+}
+
+// RefreshScanPR is the store's: an opening row only.
+func (s *fakeStore) RefreshScanPR(_ context.Context, id int64, branch, commit string) error {
+	p := s.prs[id-1]
+	if p.State == store.ScanPROpening {
+		p.Branch, p.CommitID = branch, commit
+	}
+	s.record("RefreshScanPR " + branch + "@" + commit)
+	return nil
 }
 
 // DropScanReport is the store's: unreported critical and repeat rows of
@@ -237,8 +263,37 @@ func (s *fakeStore) AdvanceScan(_ context.Context, id int64, path string, line, 
 		x.NextPath, x.NextLine = path, line
 		x.FilesScanned += scanned
 		x.FilesSkipped += skipped
+		x.FailedAttempts = 0
 	}
 	return nil
+}
+
+func (s *fakeStore) FailScan(_ context.Context, id int64) (int, error) {
+	x := s.scans[id-1]
+	if x.Status != store.ScanRunning {
+		return 0, nil
+	}
+	x.FailedAttempts++
+	return x.FailedAttempts, nil
+}
+
+func (s *fakeStore) LatestScan(_ context.Context, team string) (store.Scan, bool, error) {
+	for i := len(s.scans) - 1; i >= 0; i-- {
+		if s.scans[i].TeamSlug == team {
+			return *s.scans[i], true, nil
+		}
+	}
+	return store.Scan{}, false, nil
+}
+
+func (s *fakeStore) UnjudgedScanFindings(_ context.Context, scanID int64) ([]store.ScanFinding, error) {
+	var out []store.ScanFinding
+	for _, f := range s.findings {
+		if f.ScanID == scanID && f.Status == store.ScanFindingUnjudged {
+			out = append(out, *f)
+		}
+	}
+	return out, nil
 }
 
 func (s *fakeStore) EndScan(_ context.Context, id int64, status, reason string) error {
@@ -644,14 +699,21 @@ func (l *fakeLLM) SecurityJudge(_ context.Context, req inference.SecurityJudgeRe
 // ---- fake team, queue, scheduler ----
 
 type fakeTeam struct {
-	cfg *config.Team
-	bb  *fakeBB
-	llm *fakeLLM
+	cfg     *config.Team
+	bb      *fakeBB
+	llm     *fakeLLM
+	blocked bool
+	// blockedAsked counts BitbucketBlocked calls.
+	blockedAsked int
 }
 
 func (t *fakeTeam) Config() *config.Team           { return t.cfg }
 func (t *fakeTeam) Bitbucket() teams.ScanBitbucket { return t.bb }
 func (t *fakeTeam) LLM() LLM                       { return t.llm }
+func (t *fakeTeam) BitbucketBlocked(context.Context) bool {
+	t.blockedAsked++
+	return t.blocked
+}
 
 type queuedJob struct {
 	key  store.PRKey
@@ -714,6 +776,7 @@ type harness struct {
 	stopping bool
 	max      int
 	chunk    int
+	count    func(string) int // nil = one token per byte
 	r        *Runner
 	inInfer  bool
 	bbCalls  int
@@ -722,7 +785,7 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, repos map[string]*fakeRepo) *harness {
-	h := &harness{t: t, st: newFakeStore(), q: &fakeQueue{}, known: true, max: 100, chunk: 100}
+	h := &harness{t: t, st: newFakeStore(), q: &fakeQueue{}, known: true, max: 100, chunk: 200}
 	h.st.event = func(e string) { h.events = append(h.events, e) }
 	h.bb = &fakeBB{h: h, project: "P", repos: repos}
 	h.llm = &fakeLLM{h: h, ceiling: 100_000}
@@ -736,6 +799,10 @@ func newHarness(t *testing.T, repos map[string]*fakeRepo) *harness {
 
 // newRunner builds a fresh Runner on the same store: a restart.
 func (h *harness) newRunner() {
+	count := h.count
+	if count == nil {
+		count = func(s string) int { return len(s) }
+	}
 	h.r = New(Options{
 		Store: h.st, Queue: h.q,
 		Teams: func(slug string) (Team, bool) {
@@ -744,7 +811,7 @@ func (h *harness) newRunner() {
 			}
 			return h.team, true
 		},
-		Count:         func(s string) int { return len(s) },
+		Count:         count,
 		Config:        config.SecurityScan{MaxCallsPerDay: h.max, ChunkTokens: h.chunk},
 		Log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ScanTemplate:  "{scan_repo}\n{scan_files}",
@@ -755,9 +822,8 @@ func (h *harness) newRunner() {
 
 func (h *harness) pick(day time.Time) {
 	h.t.Helper()
-	if h.r.Pick(context.Background(), testTeamSlug, day) {
-		h.t.Error("Pick reported a handoff")
-	}
+	// fakeSched runs a staged call and its post inline: a handoff is fine.
+	h.r.Pick(context.Background(), h.sched, testTeamSlug, day)
 }
 
 // runOne runs the first queued job.
@@ -828,7 +894,8 @@ func lines(tag string, n int) string {
 }
 
 // oneRepo is repo "app" whose files are one per chunk at the default
-// budget of 100 (10 lines, 60 bytes each for a one-letter name).
+// budget of 200 (10 lines, 60 bytes each for a one-letter name, 145 as
+// rendered: heading and gutter).
 func oneRepo(files ...string) map[string]*fakeRepo {
 	fs := map[string]string{}
 	for _, f := range files {
@@ -1130,6 +1197,11 @@ func TestRunner_abandoned(t *testing.T) {
 		{"repo gone", func(r *fakeRepo, _ *harness) { r.gone = true }, EndRepoGone},
 		{"not claimed", func(_ *fakeRepo, h *harness) { h.team.cfg.Review.ExcludeRepos = []string{"aaa"} }, EndNotClaimed},
 		{"commit gone", func(r *fakeRepo, _ *harness) { r.commit, r.commits = "c2", map[string]bool{"c2": true} }, EndCommitGone},
+		{"repo unreadable", func(_ *fakeRepo, h *harness) { h.bb.errs = map[string][]error{"RepoInfo": {status(403)}} }, EndNoAccess},
+		{"file list unreadable", func(r *fakeRepo, _ *harness) { r.listErr = status(401) }, EndNoAccess},
+		{"file unreadable", func(_ *fakeRepo, h *harness) {
+			h.bb.errs = map[string][]error{"FetchFileContent": {status(403)}}
+		}, EndNoAccess},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1291,9 +1363,18 @@ func TestRunner_stoppingQueuedChunk(t *testing.T) {
 	}
 }
 
+// The ceiling check before the call stays the last guard: a prompt the
+// pieces' count misjudges is skipped, no call.
 func TestRunner_promptOverCeiling(t *testing.T) {
 	h := newHarness(t, oneRepo("a.go", "b.go"))
-	h.llm.ceiling = 150 // budget (150-24)*8/10 = 100: a.go fits, its rendered prompt does not
+	h.llm.ceiling = 500 // budget 500-24-256 = 220: each file fits, alone
+	// The whole prompt counts ten times its pieces.
+	h.count = func(s string) int {
+		if strings.HasPrefix(s, "P/app @") {
+			return 10 * len(s)
+		}
+		return len(s)
+	}
 	h.newRunner()
 	h.pick(day1)
 	h.drain()
@@ -1363,10 +1444,12 @@ func TestRunner_judgeFileCap(t *testing.T) {
 }
 
 func TestRunner_judgeWindowsMode(t *testing.T) {
-	big := lines("big", 1000) // 8 KB, over half of a 10 KB budget once the small file is added
+	// 8 KB, 15 KB as rendered: one chunk, but over half the budget for the
+	// judge.
+	big := lines("big", 1000)
 	repos := map[string]*fakeRepo{"app": {branch: "main", commit: "c1", files: map[string]string{"big.go": big}}}
 	h := newHarness(t, repos)
-	h.chunk = 9000
+	h.chunk = 15_500
 	h.llm.ceiling = 100_000
 	h.newRunner()
 	h.llm.scan = []inference.SecurityScanResult{scanOK(finding("big.go", 500, "big-500"))}

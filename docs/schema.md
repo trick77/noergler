@@ -666,6 +666,7 @@ Go types:
 | `files_total` | integer | no | `0` |  |
 | `files_scanned` | integer | no | `0` |  |
 | `files_skipped` | integer | no | `0` |  |
+| `failed_attempts` | integer | no | `0` |  |
 | `started_at` | timestamp with time zone | no | `now()` |  |
 | `updated_at` | timestamp with time zone | no | `now()` |  |
 | `finished_at` | timestamp with time zone | yes |  |  |
@@ -1346,6 +1347,7 @@ erDiagram
         integer files_total
         integer files_scanned
         integer files_skipped
+        integer failed_attempts
         timestamp_with_time_zone started_at
         timestamp_with_time_zone updated_at
         timestamp_with_time_zone finished_at

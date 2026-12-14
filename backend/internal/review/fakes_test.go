@@ -514,6 +514,21 @@ type fakeStore struct {
 	EmittedRuns   []int64
 	AlmanachCalls []store.AlmanachCall
 	NoteDeletes   int
+	// scanPRs is the PR ids security_scan_prs knows, scanPRErr fails the
+	// look-up; ScanPRLookups counts IsScanPR calls.
+	scanPRs       map[int]bool
+	scanPRErr     error
+	ScanPRLookups int
+}
+
+func (f *fakeStore) IsScanPR(_ context.Context, _, _ string, prID int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ScanPRLookups++
+	if f.scanPRErr != nil {
+		return false, f.scanPRErr
+	}
+	return f.scanPRs[prID], nil
 }
 
 type repliedCall struct {

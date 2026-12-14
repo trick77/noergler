@@ -98,8 +98,10 @@ type Deps struct {
 }
 
 // ScanPRStore is the store as noergler's own security-scan PRs need it on
-// the webhook: closing one, and the one notice per comment thread.
+// the webhook: recognising one opened under an earlier bot, closing one,
+// and the one notice per comment thread.
 type ScanPRStore interface {
+	IsScanPR(ctx context.Context, project, repo string, prID int) (bool, error)
 	CloseScanPR(ctx context.Context, project, repo string, prID int, state string) (store.ScanPR, bool, error)
 	ClaimScanNotice(ctx context.Context, project, repo string, prID, rootCommentID int) (bool, error)
 }

@@ -774,9 +774,12 @@ type Scan struct {
 	FilesTotal   int
 	FilesScanned int
 	FilesSkipped int
-	StartedAt    time.Time
-	UpdatedAt    time.Time
-	FinishedAt   *time.Time
+	// FailedAttempts counts failures in a row at the cursor; AdvanceScan
+	// resets it.
+	FailedAttempts int
+	StartedAt      time.Time
+	UpdatedAt      time.Time
+	FinishedAt     *time.Time
 }
 
 // ScanCall is one scan or judge gateway call, the only ledger of its cost.

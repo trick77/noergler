@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/trick77/noergler/internal/bitbucket"
@@ -19,6 +20,7 @@ import (
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/riptide"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/noergler/internal/webhook"
 	"github.com/trick77/ship/kit/logging"
 )
 
@@ -196,6 +198,9 @@ type Store interface {
 	// changes section stays the PR's without re-sending images.
 	VisualChanges(ctx context.Context, k store.PRKey) (map[store.VisualPair]string, error)
 	InsertVisualChange(ctx context.Context, k store.PRKey, p store.VisualPair, text, model string) error
+	// IsScanPR: the PR was ever one of the security scan's (a scan branch
+	// opened under the team's earlier bot is one too).
+	IsScanPR(ctx context.Context, project, repo string, prID int) (bool, error)
 }
 
 // TokenCounter counts tokens in a string.
@@ -220,6 +225,18 @@ func safeDB[T any](ctx context.Context, log *slog.Logger, what string, fn func()
 		return zero
 	}
 	return v
+}
+
+// knownScanPR reports whether a PR from a scan branch is one the store
+// recorded as a scan PR. Only for a scan branch: an ordinary PR costs no
+// DB call. A store fault is no scan PR, logged by safeDB.
+func (r *Reviewer) knownScanPR(ctx context.Context, p *webhook.Payload, k store.PRKey) bool {
+	if r.store == nil || !strings.HasPrefix(p.PullRequest.FromRef.Branch(), webhook.ScanBranchPrefix) {
+		return false
+	}
+	return safeDB(ctx, r.log, "IsScanPR", func() (bool, error) {
+		return r.store.IsScanPR(ctx, k.Project, k.Repo, k.PRID)
+	})
 }
 
 // safeDBErr is safeDB for a call that returns only an error.

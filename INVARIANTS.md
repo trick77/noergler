@@ -726,24 +726,35 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - The day row (`security_scan_days`, team + scan day) is the limit: claimed
   once, each scan call taken against `SECURITY_SCAN_MAX_CALLS_PER_DAY` in
   one conditional UPDATE, finished once. A restart never runs a day twice
-  and never passes N. At most one judge call per chunk on top, uncounted.
-  Only the current day is claimed: a day missed while down is lost, no
-  catch-up.
+  and never passes N. At most one judge call per chunk on top, and one
+  leftover judge call per team and day, uncounted. Only the current day is
+  claimed: a day missed while down is lost, no catch-up.
 - The scheduler reads day rows and queues the pick job, nothing else: never
-  Bitbucket, never the model. One scan chain process-wide; teams take turns
-  after the last picked. A blocked own account is skipped unclaimed. Every
-  Bitbucket call on the single worker; only the scan and judge calls are
-  staged. Each chunk goes to the back of the queue: reviews run between.
+  Bitbucket (not even the blocked check), never the model. One scan chain
+  process-wide; teams take turns after the last picked. The pick asks
+  whether the own account is blocked, on the worker, first: blocked =
+  nothing claimed, a later tick retries. Every Bitbucket call on the single
+  worker; only the scan and judge calls are staged. Each chunk goes to the
+  back of the queue: reviews run between.
 - Repos listed live per pick: not archived, `ReviewsRepo` (`exclude_repos`
-  applies, an explicit repo claim wins). Rotation: never scanned first, then
-  oldest last scan, ties by (project, slug). A running scan is resumed
-  before any new repo starts; a completed scan ends the day. Gone,
-  archived, no longer claimed or commit gone = abandoned, the next repo
-  the same day.
+  applies, an explicit repo claim wins); a repo claim answering 401/403 is
+  left out like a 404, a project listing's error aborts. Rotation: never
+  scanned first, then oldest last scan, ties by (project, slug); a repo
+  whose branch or files answer 401/403 or 404 is skipped for the day. A
+  running scan is resumed before any new repo starts; a completed scan
+  ends the day. Gone, archived, no longer claimed, unreadable (401/403,
+  `no_access`) or commit gone = abandoned, the next repo the same day.
+- `failed_attempts` counts failures in a row at the cursor; an advanced
+  cursor resets it. A transient repo read failure or a failed scan call
+  ends the day `scan_failed` (no retry the same day). The third in a row:
+  a read gives the repo up (`read_failed`, next repo the same day); a scan
+  call passes the chunk, its files skipped (`scan_failed`). One bad repo
+  or chunk never holds the team's scan for good.
 - No agent, no tools, no clone: code cuts the repo at the commit pinned at
   scan start, read over REST, into chunks of whole files (windows with
-  overlap for a large one) under a token budget; `PathIsReviewable` files
-  only. Same inputs, same chunk: a resume reproduces the cut.
+  overlap for a large one) under a token budget counted as rendered
+  (heading and line-number gutter); `PathIsReviewable` files only. Same
+  inputs, same chunk: a resume reproduces the cut.
 - `ValidateScanFindings` before anything else (blunt, the review's matcher);
   the scan schema has no severity. Fingerprint = project, repo, category,
   file, evidence line hashes; never the line. A fingerprint already judged
@@ -752,7 +763,10 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   rates only (dropped, not_critical, critical). `CheckVerdicts` after it:
   it cannot add, a forbidden verdict/reason pair is no verdict, critical
   whose proof quotes no shown line is lowered (`proof_not_found`). A failed
-  judge call leaves its candidates unjudged: nothing reported. PR reviews
+  judge call leaves its candidates unjudged: nothing reported. No judge is
+  staged once shutdown began. The pick judges the latest scan's unjudged
+  rows once per team and day (same path, rows up to 7 days old), before
+  the next chunk; failing again, they wait for the next day. PR reviews
   have no judge.
 - Scan and judge: one `ChatStream` call each, strict schema, no retry;
   prompts compiled in, filled in one pass (a file holding a placeholder
@@ -761,11 +775,14 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   `noergler/security-scan-<date>` with one marker commit
   (`.noergler/security-scan.md`, no finding text) to the default reviewers
   (the bot left out); one general comment per finding: no task, no inline
-  anchor, no code fix. Secret (category or evidence) = link only, no
-  excerpt: comments are mailed out. No critical finding = no branch, no PR.
-  An open scan PR is reused; a declined, merged or deleted one is closed out
-  and a later round opens a new one, where a critical fingerprint still
-  found comes back.
+  anchor, no code fix. Secret (category, evidence or any excerpt line) =
+  link only, no excerpt: comments are mailed out. No critical finding = no
+  branch, no PR. An open scan PR is reused; a declined, merged or deleted
+  one is closed out, its fingerprint's rows found while it was live stamped
+  in it (same transaction), and a later round opens a new one: a critical
+  fingerprint comes back only when a scan after the close finds it. An
+  opening row whose branch Bitbucket never got takes the day's branch and
+  newest commit.
 - Every report write looks at what is there first (scan PR row before the
   first Bitbucket write, branch, head, PR): a crash resumes, never redoes a
   step. Post and stamp are two steps: one comment may double (accepted).
@@ -777,8 +794,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   `/readyz`. The dashboard shows counts and repo names only.
 - A scan error never disables a team: it is a log line, the chain pauses or
   the day ends with an outcome.
-- Scan PR = scan branch prefix AND authored by the team's bot; a human's
-  branch of that name is reviewed like any PR. Lifecycle stamps the row and
+- Scan PR = scan branch prefix AND (authored by the team's bot, or a
+  `security_scan_prs` row: opened under its earlier bot); a human's branch
+  of that name has no row and is reviewed like any PR. Only a scan branch
+  by another author costs a look-up; a store fault = no scan PR, logged.
+  Lifecycle stamps the row and
   deletes the branch; a person addressing noergler there gets one fixed
   notice per thread (`security_scan_notices`), no model call.
 

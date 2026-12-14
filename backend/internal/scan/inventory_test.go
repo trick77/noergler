@@ -112,6 +112,35 @@ func TestInventory(t *testing.T) {
 	}
 }
 
+// A repo claim the bot may not read is passed over like a gone one: the
+// rest of the team's repos are still scanned.
+func TestInventory_unreadableRepoClaim(t *testing.T) {
+	for _, code := range []int{401, 403} {
+		bb := fakeLister{
+			repos: map[string]bitbucket.Repo{"A/x": repo("A", "x"), "A/y": repo("A", "y")},
+			errs:  map[string]error{"A/locked": &bitbucket.StatusError{Status: code}},
+		}
+		team := testTeam(config.ProjectScope{Key: "A", Repos: []string{"x", "locked", "y"}})
+		repos, gone, err := Inventory(context.Background(), bb, team)
+		if err != nil {
+			t.Fatalf("%d: %v", code, err)
+		}
+		if got := slugs(repos); !slices.Equal(got, []string{"A/x", "A/y"}) {
+			t.Errorf("%d: repos = %v", code, got)
+		}
+		if !slices.Equal(gone, []string{"A/locked"}) {
+			t.Errorf("%d: gone = %v", code, gone)
+		}
+	}
+
+	// A refused project listing still aborts.
+	refused := &bitbucket.StatusError{Status: 403}
+	bb := fakeLister{errs: map[string]error{"P": refused}}
+	if _, _, err := Inventory(context.Background(), bb, testTeam(config.ProjectScope{Key: "P"})); !errors.Is(err, refused) {
+		t.Errorf("project listing 403: err = %v, want it", err)
+	}
+}
+
 func TestInventory_errorAborts(t *testing.T) {
 	boom := &bitbucket.StatusError{Status: 500}
 	for _, tt := range []struct {

@@ -1088,36 +1088,44 @@ switches it on with `security_scan: true` on `PUT /teams/{team}/settings`
 and how large a chunk is: `SECURITY_SCAN_*` in
 [CONFIGURATION.md](CONFIGURATION.md#instance-only).
 
-**Tick.** Every five minutes a scheduler looks for a team whose scan is on,
-whose day is not finished and whose own Bitbucket account is not blocked,
-and queues that team's pick job on the worker. It never calls Bitbucket or
-the model itself. One scan chain runs at a time across the instance; teams
-take turns. Only the current scan day is ever claimed: a day missed while
-noergler was down is not caught up.
+**Tick.** Every five minutes a scheduler looks for a team whose scan is on
+and whose day is not finished, and queues that team's pick job on the
+worker. It never calls Bitbucket or the model itself. One scan chain runs
+at a time across the instance; teams take turns. Only the current scan day
+is ever claimed: a day missed while noergler was down is not caught up.
 
-**The day row.** The first pick of a day claims the team's row in
+**The day row.** The pick first asks whether the team's own Bitbucket
+account is blocked; if so it claims nothing and a later tick tries again.
+Otherwise the first pick of a day claims the team's row in
 `security_scan_days`. Each scan call takes one of
 `SECURITY_SCAN_MAX_CALLS_PER_DAY` from it in a single conditional update;
-each chunk may add one judge call on top. The day is stamped finished once,
+each chunk may add one judge call on top, and the pick one for leftovers.
+The day is stamped finished once,
 with an outcome (`completed`, `budget_spent`, `scan_failed`, `no_repo`, or a
 report outcome). A restart resumes the day, never runs it twice and never
 passes the limit.
 
 **Pick.** Before anything is scanned, findings an earlier day could not
-report go out (no model call). Then a scan still running from an earlier day
-continues where it stopped; otherwise the repositories are listed live from
-Bitbucket: every repo of a whole-project claim, every explicitly claimed
-repo, archived ones and `exclude_repos` left out (an explicit repo claim
-wins, as for reviews). The repo never scanned, or else scanned longest ago,
-is next. Its default branch head is pinned: the whole scan reads that
+report go out (no model call). Then, once per day, findings the team's
+latest scan left unjudged (a failed judge call, a shutdown between scan
+and judge; up to 7 days old) go to the judge in one call, before the next
+chunk; if that fails too, they wait for the next day. Then a scan still
+running from an earlier day continues where it stopped; otherwise the
+repositories are listed live from Bitbucket: every repo of a whole-project
+claim, every explicitly claimed repo, archived ones and `exclude_repos`
+left out (an explicit repo claim wins, as for reviews; one the bot may not
+read is left out too). The repo never scanned, or else scanned longest
+ago, is next. Its default branch head is pinned: the whole scan reads that
 commit, over REST, however many days it takes. A repo without a default
-branch is skipped for the day and the next one tried.
+branch, or one the bot may not read, is skipped for the day and the next
+one tried.
 
 **Chunks.** Code, not an agent with tools, cuts the repo: the reviewable
 files (the same path filter as reviews, so `.json`, dotfiles and lockfiles
-are out), sorted by path, packed whole into a chunk while their tokens fit
-the budget (`SECURITY_SCAN_CHUNK_TOKENS`, capped at 80 % of what the team's
-model takes). A file larger than the budget is cut into windows of lines
+are out), sorted by path, packed whole into a chunk while their tokens, as
+the prompt shows them (heading and line numbers included), fit the budget
+(`SECURITY_SCAN_CHUNK_TOKENS`, capped at what the team's model takes beside
+the prompt and a small reserve). A file larger than the budget is cut into windows of lines
 that repeat the previous window's last 40 lines. Binary, non-UTF-8 and
 oversized files are skipped and logged. A cursor (path and line) is stored
 after each chunk, and the same inputs always cut the same chunk, so a resume
@@ -1125,14 +1133,18 @@ picks up exactly where the scan stopped. Each chunk is its own job at the
 back of the queue, so reviews run in between. When the day's calls are used
 up the scan pauses and continues the next day before any other repo starts;
 the day a scan completes ends there. A repo deleted, archived, no longer the
-team's, or whose pinned commit is gone is abandoned and the next repo picked
-the same day.
+team's, no longer readable by the bot, or whose pinned commit is gone is
+abandoned and the next repo picked the same day. Any other read failure
+(timeout, server error) ends the day as `scan_failed` and the scan resumes
+the next; the third failure in a row gives the repo up (`read_failed`) and
+the next repo is picked.
 
 **Scan call.** One streamed call per chunk on the pool, strict schema, no
 retry (`security_scan.txt`): category, file, line span, headline,
 explanation, attack and quoted evidence; no severity. An unparseable answer
 passes the chunk with no findings; a failed call ends the day and the chunk
-is scanned again the next.
+is scanned again the next. The third failure in a row passes the chunk: its
+files are logged and counted as skipped. A chunk handled resets the count.
 
 **Validation.** `ValidateScanFindings` applies blunt rules with the review's
 matcher: a shown file, a known category, no secret-like token in the prose,
@@ -1152,7 +1164,8 @@ It cannot add a finding. Code then applies
 the verdicts bluntly (`CheckVerdicts`): a verdict for an id it was not asked
 about is ignored, an invalid one counts as none, a critical verdict whose
 proof quotes no shown line is lowered to not critical. A failed judge call
-leaves its candidates unjudged, so nothing of them is reported.
+leaves its candidates unjudged, so nothing of them is reported until the
+next day's pick judges them. No judge call starts once shutdown began.
 
 **Report.** At the end of each day's pass, critical findings not yet
 reported go into the repo's scan PR: an open one is reused, else noergler
@@ -1162,18 +1175,23 @@ commit, no finding) and opens the PR to the default branch with the repo's
 default reviewers. Each finding is one general comment: headline, category,
 explanation, attack, a link to the lines at the scanned commit and a short
 code excerpt; no task, no inline anchor, no suggested fix. A finding that
-may carry a secret gets the link only, no excerpt: PR comments are mailed
-out. No critical finding, no branch and no PR. Every step checks what is
-already there first, so a crash resumes without repeating one; only a crash
-between posting a comment and stamping it can post that comment twice. A
-declined or merged scan PR closes the round; a critical finding still in the
-code is reported again in a new PR by a later round. Without write
+may carry a secret, in its evidence or anywhere in the excerpt's lines,
+gets the link only, no excerpt: PR comments are mailed out. No critical
+finding, no branch and no PR. Every step checks what is already there
+first, so a crash resumes without repeating one; only a crash between
+posting a comment and stamping it can post that comment twice. A PR not
+opened by an earlier day (its branch never created) moves to the current
+day's branch and commit. A declined or merged scan PR closes the round:
+what was found again while it was open is settled with it, and a critical
+finding still in the code is reported again in a new PR only when a scan
+after the close finds it. Without write
 permission the team stays active, the day ends `report_no_permission`, the
 Teams page shows the fixed status "no permission", and the findings go out
 at the next day's pick, without a model call.
 
 **On the scan PR.** The webhook recognises noergler's own scan PR (scan
-branch and authored by the team's bot) after every other check and before
+branch, and authored by the team's bot or recorded as a scan PR, which
+keeps one opened before the team switched bots) after every other check and before
 dispatch (§1): it is never reviewed, never rolled up, never sent to the
 model. Merge, decline and delete close its row and delete its branch. A
 person who mentions noergler there, or replies under one of its comments,

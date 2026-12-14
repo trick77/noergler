@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -274,7 +275,9 @@ func TestReport_resume(t *testing.T) {
 				rowID, cid, at := int64(1), int64(1), h.st.tick()
 				done.ScanPRID, done.CommentID, done.ReportedAt = &rowID, &cid, &at
 			}
-			if o := h.report(day2); o != "" {
+			// The same day: a row from an earlier day whose branch was
+			// never made moves to that day's (TestReport_openingRowRefreshed).
+			if o := h.report(day1); o != "" {
 				t.Fatalf("outcome = %q", o)
 			}
 			eq(t, "calls", until(h.events, "FetchFileContent a.go@c1"), tc.calls)
@@ -440,14 +443,14 @@ func TestReport_twoRepos(t *testing.T) {
 		if p := h.st.prs[0]; p.Repo != "app" || p.State != store.ScanPROpening {
 			t.Errorf("app's row = %+v", p)
 		}
-		// Resumed next time.
+		// Resumed next time, on that day's branch: nothing was written.
 		if o := h.report(day2); o != "" {
 			t.Fatalf("resume: %q", o)
 		}
 		if got := h.stamped(); !slices.Equal(got, []int64{1, 2}) {
 			t.Errorf("stamped = %v", got)
 		}
-		if h.st.prs[0].State != store.ScanPROpen || h.st.prs[0].Branch != branch1 {
+		if h.st.prs[0].State != store.ScanPROpen || h.st.prs[0].Branch != branch2 {
 			t.Errorf("app's row = %+v", h.st.prs[0])
 		}
 	})
@@ -528,6 +531,137 @@ func TestReport_noBitbucket(t *testing.T) {
 	h.known = false
 	if o := h.report(day1); o != "" || len(h.events) != 0 {
 		t.Errorf("unknown team: %q, calls %q", o, h.events)
+	}
+}
+
+// A secret in the excerpt's span that the evidence does not quote: link
+// only, comments are mailed out.
+func TestReport_secretInExcerptSpan(t *testing.T) {
+	repos := reportRepos()
+	repos["app"].files["a.go"] = "package a\nq := \"SELECT \" + in\npassword = \"hunter2\"\ndb.Exec(q)\n"
+	h := newHarness(t, repos)
+	f := h.addCritical(h.addScan("app", "c1"), "a.go", 2, 4, "fp1")
+	f.Evidence = []string{"q := \"SELECT \" + in"}
+	if o := h.report(day1); o != "" {
+		t.Fatalf("outcome = %q", o)
+	}
+	c := h.comments()
+	if len(c) != 1 || strings.Contains(c[0], "```") || strings.Contains(c[0], "hunter2") || !strings.Contains(c[0], "browse/a.go?at=c1#2") {
+		t.Errorf("comment = %q", c)
+	}
+}
+
+// Repeats found while the scan PR is open are not reported when it closes
+// (declined by webhook, or found declined by the report): only a scan
+// after the close reports the fingerprint again.
+func TestReport_noReReportWithoutNewScan(t *testing.T) {
+	setup := func(t *testing.T) (*harness, *store.ScanFinding) {
+		h := newHarness(t, reportRepos())
+		crit := h.addCritical(h.addScan("app", "c1"), "a.go", 2, 2, "fp1")
+		if o := h.report(day1); o != "" || len(h.comments()) != 1 {
+			t.Fatalf("day 1: %q, comments %d", o, len(h.comments()))
+		}
+		for _, d := range []time.Time{day2, day3} {
+			h.addRepeat(crit, d)
+			if o := h.report(d); o != "" || len(h.comments()) != 1 {
+				t.Fatalf("%s: %q, comments %d", d.Format(time.DateOnly), o, len(h.comments()))
+			}
+		}
+		h.bb.repos["app"].prs[0].state = "DECLINED"
+		return h, crit
+	}
+
+	t.Run("declined by webhook", func(t *testing.T) {
+		h, crit := setup(t)
+		if _, ok, _ := h.st.CloseScanPR(context.Background(), "P", "app", 1, store.ScanPRDeclined); !ok {
+			t.Fatal("close failed")
+		}
+		if o := h.report(day4); o != "" || len(h.events) != 0 {
+			t.Fatalf("after the decline: %q, calls %q", o, h.events)
+		}
+		// Found by a scan after the close: reported in a new PR.
+		h.addRepeat(crit, day4)
+		if o := h.report(day4); o != "" {
+			t.Fatalf("outcome = %q", o)
+		}
+		if prs := h.bb.repos["app"].prs; len(prs) != 2 || len(prs[1].comments) != 1 {
+			t.Errorf("PRs = %d, want the repeat in a new one", len(prs))
+		}
+		if got := h.stamped(); !slices.Equal(got, []int64{1, 2, 3, 4}) {
+			t.Errorf("stamped = %v", got)
+		}
+	})
+
+	t.Run("found declined by the report", func(t *testing.T) {
+		h, _ := setup(t)
+		other := h.addCritical(h.addScan("app", "c1"), "a.go", 9, 9, "fp2")
+		if o := h.report(day4); o != "" {
+			t.Fatalf("outcome = %q", o)
+		}
+		if !slices.Contains(h.events, "CloseScanPR #1 declined") {
+			t.Fatalf("calls %q", h.events)
+		}
+		prs := h.bb.repos["app"].prs
+		if len(prs) != 2 || len(prs[1].comments) != 1 || !strings.Contains(prs[1].comments[0], "Headline fp2") {
+			t.Fatalf("new PR comments = %v", prs[len(prs)-1].comments)
+		}
+		for _, f := range h.st.findings[1:3] {
+			if f.ReportedAt == nil || f.ScanPRID == nil || *f.ScanPRID != 1 || f.CommentID != nil {
+				t.Errorf("repeat %d = %v %v %v, want stamped in the closed PR", f.ID, f.ReportedAt, f.ScanPRID, f.CommentID)
+			}
+		}
+		if other.ReportedAt == nil {
+			t.Error("fp2 not reported")
+		}
+		if o := h.report(date(2026, 12, 5)); o != "" || len(h.comments()) != 2 {
+			t.Errorf("next report: %q, comments %d", o, len(h.comments()))
+		}
+	})
+}
+
+// addRepeat adds a repeat of crit from a scan on d at the same commit.
+func (h *harness) addRepeat(crit *store.ScanFinding, d time.Time) *store.ScanFinding {
+	f := h.addCritical(h.addScan(crit.Repo, "c1"), crit.File, crit.Line, crit.EndLine, crit.Fingerprint)
+	f.Status, f.Day = store.ScanFindingRepeat, d
+	id := crit.ID
+	f.RepeatOf = &id
+	return f
+}
+
+// An opening row whose branch Bitbucket never got moves to the day's
+// branch and the newest finding's commit before anything is written.
+func TestReport_openingRowRefreshed(t *testing.T) {
+	for _, code := range []int{409, 500} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			repos := reportRepos()
+			repos["app"].commits = map[string]bool{"c1": true, "c2": true}
+			h := newHarness(t, repos)
+			h.addCritical(h.addScan("app", "c1"), "a.go", 2, 2, "fp1")
+			h.bb.errs = map[string][]error{"CreateBranch": {status(code)}}
+			if o := h.report(day1); o != DayReportFailed {
+				t.Fatalf("day 1 = %q", o)
+			}
+			if p := h.st.prs[0]; p.State != store.ScanPROpening || p.Branch != branch1 || p.CommitID != "c1" {
+				t.Fatalf("row = %+v", p)
+			}
+			h.addCritical(h.addScan("app", "c2"), "a.go", 5, 5, "fp2")
+			if o := h.report(day2); o != "" {
+				t.Fatalf("day 2 = %q", o)
+			}
+			if len(h.st.prs) != 1 {
+				t.Fatalf("rows = %d, want the one reused", len(h.st.prs))
+			}
+			if p := h.st.prs[0]; p.State != store.ScanPROpen || p.Branch != branch2 || p.CommitID != "c2" {
+				t.Errorf("row = %+v, want day 2's branch at c2", p)
+			}
+			if !slices.Contains(h.events, "CreateBranch "+branch2+"@c2") ||
+				!slices.Contains(h.events, "CreatePR "+branch2+"->main reviewers=alice,bob") {
+				t.Errorf("calls %q", h.events)
+			}
+			if slices.ContainsFunc(h.events, func(e string) bool { return strings.Contains(e, branch1) && e != "BranchHead "+branch1 }) {
+				t.Errorf("day 1's branch used beyond the look-up: %q", h.events)
+			}
+		})
 	}
 }
 
