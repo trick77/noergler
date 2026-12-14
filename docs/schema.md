@@ -2,7 +2,7 @@
 
 # Database schema
 
-20 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+26 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## activity_events
 
@@ -496,6 +496,189 @@ Checks:
 
 - `CONSTRAINT secrets_key_check_id_check CHECK (id)`
 
+## security_scan_calls
+
+Go types:
+
+- `store.ScanCall` (internal/store): ScanCall is one scan or judge gateway call, the only ledger of its cost.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | bigint | no | `nextval('security_scan_calls_id_seq'::regclass)` | 1 |
+| `team_slug` | text | no |  |  |
+| `project_key` | text | no |  |  |
+| `repo_slug` | text | no |  |  |
+| `scan_id` | bigint | yes |  |  |
+| `day` | date | no |  |  |
+| `kind` | text | no |  |  |
+| `outcome` | text | no |  |  |
+| `profile` | text | yes |  |  |
+| `model` | text | yes |  |  |
+| `deployment` | text | yes |  |  |
+| `reasoning_sent` | text | yes |  |  |
+| `finish_reason` | text | yes |  |  |
+| `call_id` | text | yes |  |  |
+| `litellm_version` | text | yes |  |  |
+| `input_tokens` | bigint | yes |  |  |
+| `input_uncached_tokens` | bigint | yes |  |  |
+| `cache_read_tokens` | bigint | yes |  |  |
+| `cache_write_tokens` | bigint | yes |  |  |
+| `output_tokens` | bigint | yes |  |  |
+| `reasoning_tokens` | bigint | yes |  |  |
+| `cost_nano_usd` | bigint | yes |  |  |
+| `cost_input_nano_usd` | bigint | yes |  |  |
+| `cost_cache_read_nano_usd` | bigint | yes |  |  |
+| `cost_cache_write_nano_usd` | bigint | yes |  |  |
+| `cost_output_nano_usd` | bigint | yes |  |  |
+| `cost_reasoning_nano_usd` | bigint | yes |  |  |
+| `cost_tool_usage_nano_usd` | bigint | yes |  |  |
+| `key_spend_nano_usd` | bigint | yes |  |  |
+| `headers_ms` | bigint | yes |  |  |
+| `total_ms` | bigint | yes |  |  |
+| `warnings` | text[] | no | `'{}'::text[]` |  |
+| `created_at` | timestamp with time zone | no | `now()` |  |
+
+Indexes:
+
+- `security_scan_calls_created_idx` (`created_at`)
+- `security_scan_calls_team_idx` (`team_slug`, `created_at`)
+
+Checks:
+
+- `CONSTRAINT security_scan_calls_kind_check CHECK (kind = ANY (ARRAY['scan'::text, 'judge'::text]))`
+
+## security_scan_days
+
+Go types:
+
+- `store.ScanDay` (internal/store): ScanDay is one team's security scan day; the row is the daily limit.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `team_slug` | text | no |  | 1 |
+| `day` | date | no |  | 2 |
+| `claimed_at` | timestamp with time zone | no | `now()` |  |
+| `finished_at` | timestamp with time zone | yes |  |  |
+| `calls_used` | integer | no | `0` |  |
+| `outcome` | text | yes |  |  |
+| `scan_id` | bigint | yes |  |  |
+
+## security_scan_findings
+
+Go types:
+
+- `store.ScanFinding` (internal/store): ScanFinding is one finding a scan chunk returned, whatever became of it.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | bigint | no | `nextval('security_scan_findings_id_seq'::regclass)` | 1 |
+| `scan_id` | bigint | no |  |  |
+| `team_slug` | text | no |  |  |
+| `project_key` | text | no |  |  |
+| `repo_slug` | text | no |  |  |
+| `day` | date | no |  |  |
+| `file` | text | no |  |  |
+| `line` | integer | no |  |  |
+| `end_line` | integer | no |  |  |
+| `category` | text | no |  |  |
+| `headline` | text | no |  |  |
+| `explanation` | text | no |  |  |
+| `attack` | text | no |  |  |
+| `evidence` | text[] | no | `'{}'::text[]` |  |
+| `fingerprint` | text | no |  |  |
+| `has_secret` | boolean | no | `false` |  |
+| `status` | text | no |  |  |
+| `drop_reason` | text | yes |  |  |
+| `judge_reason` | text | yes |  |  |
+| `proof` | text[] | no | `'{}'::text[]` |  |
+| `repeat_of` | bigint | yes |  |  |
+| `scan_pr_id` | bigint | yes |  |  |
+| `comment_id` | bigint | yes |  |  |
+| `reported_at` | timestamp with time zone | yes |  |  |
+| `created_at` | timestamp with time zone | no | `now()` |  |
+
+Indexes:
+
+- `security_scan_findings_fingerprint_idx` (`project_key`, `repo_slug`, `fingerprint`)
+- `security_scan_findings_scan_idx` (`scan_id`)
+- `security_scan_findings_team_idx` (`team_slug`, `created_at`)
+
+Checks:
+
+- `CONSTRAINT security_scan_findings_status_check CHECK (status = ANY (ARRAY['dropped_validation'::text, 'repeat'::text, 'unjudged'::text, 'judged_dropped'::text, 'not_critical'::text, 'critical'::text]))`
+
+## security_scan_notices
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `project_key` | text | no |  | 1 |
+| `repo_slug` | text | no |  | 2 |
+| `pr_id` | integer | no |  | 3 |
+| `root_comment_id` | bigint | no |  | 4 |
+| `created_at` | timestamp with time zone | no | `now()` |  |
+
+## security_scan_prs
+
+Go types:
+
+- `store.ScanPR` (internal/store): ScanPR is the PR a scan reports its critical findings in. PRID is nil while opening.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | bigint | no | `nextval('security_scan_prs_id_seq'::regclass)` | 1 |
+| `team_slug` | text | no |  |  |
+| `project_key` | text | no |  |  |
+| `repo_slug` | text | no |  |  |
+| `branch` | text | no |  |  |
+| `commit_id` | text | no |  |  |
+| `pr_id` | integer | yes |  |  |
+| `state` | text | no |  |  |
+| `created_at` | timestamp with time zone | no | `now()` |  |
+| `closed_at` | timestamp with time zone | yes |  |  |
+
+Indexes:
+
+- `security_scan_prs_live_idx` (`project_key`, `repo_slug`) unique where `state = ANY (ARRAY['opening'::text, 'open'::text])`
+- `security_scan_prs_pr_idx` (`project_key`, `repo_slug`, `pr_id`)
+
+Checks:
+
+- `CONSTRAINT security_scan_prs_state_check CHECK (state = ANY (ARRAY['opening'::text, 'open'::text, 'declined'::text, 'merged'::text, 'deleted'::text]))`
+
+## security_scans
+
+Go types:
+
+- `store.Scan` (internal/store): Scan is one security scan of a repo at one commit, worked through in chunks; NextPath/NextLine is where the next chunk starts.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | bigint | no | `nextval('security_scans_id_seq'::regclass)` | 1 |
+| `team_slug` | text | no |  |  |
+| `project_key` | text | no |  |  |
+| `repo_slug` | text | no |  |  |
+| `branch` | text | no |  |  |
+| `commit_id` | text | no |  |  |
+| `status` | text | no |  |  |
+| `end_reason` | text | yes |  |  |
+| `next_path` | text | no | `''::text` |  |
+| `next_line` | integer | no | `0` |  |
+| `files_total` | integer | no | `0` |  |
+| `files_scanned` | integer | no | `0` |  |
+| `files_skipped` | integer | no | `0` |  |
+| `started_at` | timestamp with time zone | no | `now()` |  |
+| `updated_at` | timestamp with time zone | no | `now()` |  |
+| `finished_at` | timestamp with time zone | yes |  |  |
+
+Indexes:
+
+- `security_scans_repo_idx` (`team_slug`, `project_key`, `repo_slug`, `started_at`)
+- `security_scans_running_idx` (`team_slug`) unique where `status = 'running'::text`
+
+Checks:
+
+- `CONSTRAINT security_scans_status_check CHECK (status = ANY (ARRAY['running'::text, 'completed'::text, 'abandoned'::text]))`
+
 ## team_claims
 
 Go types:
@@ -562,6 +745,7 @@ Go types:
 | `exclude_target_branches` | text[] | no | `'{}'::text[]` |  |
 | `create_tasks` | boolean | no | `true` |  |
 | `agents_md_name` | text | no | `'AGENTS.md'::text` |  |
+| `security_scan` | boolean | no | `false` |  |
 
 Checks:
 
@@ -733,6 +917,45 @@ In `internal/store`. RollupSnapshot is what one riptide rollup carries.
 | `LinesAdded` | `*int` |  |
 | `LinesRemoved` | `*int` |  |
 | `FilesChanged` | `*int` |  |
+
+### store.ScanCostBucket
+
+In `internal/store`. ScanCostBucket is one day's security scan cost of one team. Cost nil when any call of that day was unpriced.
+
+| Field | Type | Doc |
+| --- | --- | --- |
+| `Day` | `time.Time` |  |
+| `TeamSlug` | `string` |  |
+| `CostNanoUSD` | `*int64` |  |
+| `Unpriced` | `int` |  |
+
+### store.ScanDayRow
+
+In `internal/store`. ScanDayRow is one scan day of a team for the dashboard. PRID is the scan PR the day's critical findings were reported in, if any.
+
+| Field | Type | Doc |
+| --- | --- | --- |
+| `Day` | `time.Time` |  |
+| `Project` | `string` |  |
+| `Repo` | `string` |  |
+| `FilesScanned` | `int` |  |
+| `FilesTotal` | `int` |  |
+| `Critical` | `int` |  |
+| `PRID` | `*int` |  |
+
+### store.ScanSummary
+
+In `internal/store`. ScanSummary is one team's security scan figures for the dashboard. Cost nil = no priced call; Unpriced counts calls with no cost, never folded in as zero. Dropped is dropped_validation plus judged_dropped.
+
+| Field | Type | Doc |
+| --- | --- | --- |
+| `LastDay` | `*time.Time` |  |
+| `Critical` | `int` |  |
+| `NotCritical` | `int` |  |
+| `Dropped` | `int` |  |
+| `CostNanoUSD` | `*int64` |  |
+| `Unpriced` | `int` |  |
+| `NoPermission` | `bool` |  |
 
 ### store.TeamActivity
 
@@ -1019,6 +1242,114 @@ erDiagram
         bytea nonce
         bytea ciphertext
     }
+    security_scan_calls {
+        bigint id PK
+        text team_slug
+        text project_key
+        text repo_slug
+        bigint scan_id
+        date day
+        text kind
+        text outcome
+        text profile
+        text model
+        text deployment
+        text reasoning_sent
+        text finish_reason
+        text call_id
+        text litellm_version
+        bigint input_tokens
+        bigint input_uncached_tokens
+        bigint cache_read_tokens
+        bigint cache_write_tokens
+        bigint output_tokens
+        bigint reasoning_tokens
+        bigint cost_nano_usd
+        bigint cost_input_nano_usd
+        bigint cost_cache_read_nano_usd
+        bigint cost_cache_write_nano_usd
+        bigint cost_output_nano_usd
+        bigint cost_reasoning_nano_usd
+        bigint cost_tool_usage_nano_usd
+        bigint key_spend_nano_usd
+        bigint headers_ms
+        bigint total_ms
+        text[] warnings
+        timestamp_with_time_zone created_at
+    }
+    security_scan_days {
+        text team_slug PK
+        date day PK
+        timestamp_with_time_zone claimed_at
+        timestamp_with_time_zone finished_at
+        integer calls_used
+        text outcome
+        bigint scan_id
+    }
+    security_scan_findings {
+        bigint id PK
+        bigint scan_id
+        text team_slug
+        text project_key
+        text repo_slug
+        date day
+        text file
+        integer line
+        integer end_line
+        text category
+        text headline
+        text explanation
+        text attack
+        text[] evidence
+        text fingerprint
+        boolean has_secret
+        text status
+        text drop_reason
+        text judge_reason
+        text[] proof
+        bigint repeat_of
+        bigint scan_pr_id
+        bigint comment_id
+        timestamp_with_time_zone reported_at
+        timestamp_with_time_zone created_at
+    }
+    security_scan_notices {
+        text project_key PK
+        text repo_slug PK
+        integer pr_id PK
+        bigint root_comment_id PK
+        timestamp_with_time_zone created_at
+    }
+    security_scan_prs {
+        bigint id PK
+        text team_slug
+        text project_key
+        text repo_slug
+        text branch
+        text commit_id
+        integer pr_id
+        text state
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone closed_at
+    }
+    security_scans {
+        bigint id PK
+        text team_slug
+        text project_key
+        text repo_slug
+        text branch
+        text commit_id
+        text status
+        text end_reason
+        text next_path
+        integer next_line
+        integer files_total
+        integer files_scanned
+        integer files_skipped
+        timestamp_with_time_zone started_at
+        timestamp_with_time_zone updated_at
+        timestamp_with_time_zone finished_at
+    }
     team_claims {
         bigint id PK
         text team_slug
@@ -1051,6 +1382,7 @@ erDiagram
         text[] exclude_target_branches
         boolean create_tasks
         text agents_md_name
+        boolean security_scan
     }
     user_settings {
         text user_name PK

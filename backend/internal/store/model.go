@@ -322,8 +322,28 @@ type PRKey struct {
 	PRID    int
 }
 
-// Tag is `PROJECT/repo#id`, the log and riptide spelling.
-func (k PRKey) Tag() string { return fmt.Sprintf("%s/%s#%d", k.Project, k.Repo, k.PRID) }
+// Tag is `PROJECT/repo#id`, the log and riptide spelling. A scan key (PRID
+// 0) is `PROJECT/repo#scan`, or `team#scan` for ScanKey.
+func (k PRKey) Tag() string {
+	if k.IsScan() {
+		if k.Project == "" {
+			return k.Repo + "#scan"
+		}
+		return k.Project + "/" + k.Repo + "#scan"
+	}
+	return fmt.Sprintf("%s/%s#%d", k.Project, k.Repo, k.PRID)
+}
+
+// IsScan reports a key that names no PR: RepoKey or ScanKey.
+func (k PRKey) IsScan() bool { return k.PRID == 0 }
+
+// RepoKey is the repo itself (PRID 0), the key a security scan's work on
+// one repo runs under.
+func RepoKey(project, repo string) PRKey { return PRKey{Project: project, Repo: repo} }
+
+// ScanKey is the per-team key the security scan scheduler's pick job is
+// queued under: no project, the team slug as Repo, PRID 0.
+func ScanKey(team string) PRKey { return PRKey{Repo: team} }
 
 // SkipState is what the review guard needs to decide whether to skip a PR.
 //
@@ -691,6 +711,174 @@ type TeamSettings struct {
 	// AgentsMDName is the team's rules file name; "" writes the default,
 	// AGENTS.md.
 	AgentsMDName string
+	// SecurityScan is the daily security scan switch, default off.
+	SecurityScan bool
+}
+
+// Security scan states, migrations/0047_security_scan.sql.
+const (
+	ScanRunning   = "running"
+	ScanCompleted = "completed"
+	ScanAbandoned = "abandoned"
+
+	ScanFindingDroppedValidation = "dropped_validation"
+	ScanFindingRepeat            = "repeat"
+	ScanFindingUnjudged          = "unjudged"
+	ScanFindingJudgedDropped     = "judged_dropped"
+	ScanFindingNotCritical       = "not_critical"
+	ScanFindingCritical          = "critical"
+
+	ScanPROpening  = "opening"
+	ScanPROpen     = "open"
+	ScanPRDeclined = "declined"
+	ScanPRMerged   = "merged"
+	ScanPRDeleted  = "deleted"
+
+	ScanCallScan  = "scan"
+	ScanCallJudge = "judge"
+
+	// ScanDayReportNoPermission: the day's critical findings could not be
+	// reported (no write permission on the repo); they are reported again
+	// the next day.
+	ScanDayReportNoPermission = "report_no_permission"
+)
+
+// ScanDay is one team's security scan day; the row is the daily limit.
+//
+// Table: security_scan_days
+type ScanDay struct {
+	TeamSlug   string
+	Day        time.Time
+	ClaimedAt  time.Time
+	FinishedAt *time.Time
+	CallsUsed  int
+	Outcome    *string
+	ScanID     *int64
+}
+
+// Scan is one security scan of a repo at one commit, worked through in
+// chunks; NextPath/NextLine is where the next chunk starts.
+//
+// Table: security_scans
+type Scan struct {
+	ID           int64
+	TeamSlug     string
+	Project      string
+	Repo         string
+	Branch       string
+	CommitID     string
+	Status       string
+	EndReason    *string
+	NextPath     string
+	NextLine     int
+	FilesTotal   int
+	FilesScanned int
+	FilesSkipped int
+	StartedAt    time.Time
+	UpdatedAt    time.Time
+	FinishedAt   *time.Time
+}
+
+// ScanCall is one scan or judge gateway call, the only ledger of its cost.
+//
+// Table: security_scan_calls
+type ScanCall struct {
+	TeamSlug string
+	Project  string
+	Repo     string
+	ScanID   int64
+	Day      time.Time
+	Kind     string
+	Outcome  string
+	Call     *LLMCall
+}
+
+// ScanFinding is one finding a scan chunk returned, whatever became of it.
+//
+// Table: security_scan_findings
+type ScanFinding struct {
+	ID          int64
+	ScanID      int64
+	TeamSlug    string
+	Project     string
+	Repo        string
+	Day         time.Time
+	File        string
+	Line        int
+	EndLine     int
+	Category    string
+	Headline    string
+	Explanation string
+	Attack      string
+	Evidence    []string
+	Fingerprint string
+	HasSecret   bool
+	Status      string
+	DropReason  *string
+	JudgeReason *string
+	Proof       []string
+	RepeatOf    *int64
+	ScanPRID    *int64
+	CommentID   *int64
+	ReportedAt  *time.Time
+	CreatedAt   time.Time
+}
+
+// ScanPR is the PR a scan reports its critical findings in. PRID is nil
+// while opening.
+//
+// Table: security_scan_prs
+type ScanPR struct {
+	ID        int64
+	TeamSlug  string
+	Project   string
+	Repo      string
+	Branch    string
+	CommitID  string
+	PRID      *int
+	State     string
+	CreatedAt time.Time
+	ClosedAt  *time.Time
+}
+
+// ScanSummary is one team's security scan figures for the dashboard. Cost
+// nil = no priced call; Unpriced counts calls with no cost, never folded in
+// as zero. Dropped is dropped_validation plus judged_dropped.
+//
+// Table: -
+type ScanSummary struct {
+	LastDay      *time.Time
+	Critical     int
+	NotCritical  int
+	Dropped      int
+	CostNanoUSD  *int64
+	Unpriced     int
+	NoPermission bool
+}
+
+// ScanDayRow is one scan day of a team for the dashboard. PRID is the scan
+// PR the day's critical findings were reported in, if any.
+//
+// Table: -
+type ScanDayRow struct {
+	Day          time.Time
+	Project      string
+	Repo         string
+	FilesScanned int
+	FilesTotal   int
+	Critical     int
+	PRID         *int
+}
+
+// ScanCostBucket is one day's security scan cost of one team. Cost nil when
+// any call of that day was unpriced.
+//
+// Table: -
+type ScanCostBucket struct {
+	Day         time.Time
+	TeamSlug    string
+	CostNanoUSD *int64
+	Unpriced    int
 }
 
 // claimRow is one team_claims row as the claim reads take it.
