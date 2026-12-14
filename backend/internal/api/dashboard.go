@@ -62,6 +62,7 @@ type DashboardStore interface {
 	FindingOutcomesSince(ctx context.Context, since time.Time) ([]store.FindingOutcomeCount, error)
 	ScanSummaryByTeam(ctx context.Context, since time.Time) (map[string]store.ScanSummary, error)
 	RecentScanDays(ctx context.Context, team string, limit int) ([]store.ScanDayRow, error)
+	DailyScanCost(ctx context.Context, since time.Time) ([]store.ScanCostBucket, error)
 }
 
 // usd renders nano-USD as a fixed-point decimal string with 3 decimals,
@@ -392,6 +393,16 @@ type dayBody struct {
 	Lines int64 `json:"lines"`
 }
 
+// scanCostDayBody is one team's security scan cost on one day. Its own
+// series: never part of the review totals, by_team, daily or previous.
+// Cost null when any call of that day was unpriced.
+type scanCostDayBody struct {
+	Day      string  `json:"day"`
+	Team     string  `json:"team"`
+	Cost     *string `json:"cost_usd"`
+	Unpriced int     `json:"unpriced_calls"`
+}
+
 type outcomeDayBody struct {
 	Day     string `json:"day"`
 	Outcome string `json:"outcome"`
@@ -454,6 +465,9 @@ type metricsBody struct {
 	// FindingOutcomes is what became of the findings of PRs merged in the
 	// window; rows without a finding are absent.
 	FindingOutcomes []findingOutcomeBody `json:"finding_outcomes"`
+	// ScanDaily is the security scan's cost per day and team, from
+	// lead_since like daily. Never summed into any figure above.
+	ScanDaily []scanCostDayBody `json:"scan_daily"`
 }
 
 type previousBody struct {
@@ -611,6 +625,10 @@ func (d Deps) metrics(w http.ResponseWriter, r *http.Request) {
 	if failed("DailyAttempts", err) {
 		return
 	}
+	scanCost, err := st.DailyScanCost(ctx, leadSince)
+	if failed("DailyScanCost", err) {
+		return
+	}
 	breakdown, err := st.OutcomeBreakdown(ctx, since)
 	if failed("OutcomeBreakdown", err) {
 		return
@@ -694,6 +712,13 @@ func (d Deps) metrics(w http.ResponseWriter, r *http.Request) {
 		Previous:  previous,
 
 		FindingOutcomes: findingOutcomes,
+		ScanDaily:       make([]scanCostDayBody, 0, len(scanCost)),
+	}
+	for _, b := range scanCost {
+		body.ScanDaily = append(body.ScanDaily, scanCostDayBody{
+			Day: b.Day.UTC().Format(time.DateOnly), Team: b.TeamSlug,
+			Cost: usd(b.CostNanoUSD), Unpriced: b.Unpriced,
+		})
 	}
 	nameOf := d.teamNamer()
 	row := func(slug string, t store.Totals) teamTotalsBody {

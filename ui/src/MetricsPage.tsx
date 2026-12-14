@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { FindingOutcome, Fixes, Metrics, Totals } from "./api";
+import type {
+  FindingOutcome,
+  Fixes,
+  Metrics,
+  ScanCostDay,
+  Totals,
+} from "./api";
 import type { ReactNode } from "react";
 import {
   FluidChart,
@@ -382,6 +388,31 @@ export function MetricsPage() {
     runSeries.reduce((sum, s) => sum + s.values[i], 0),
   );
   const runTop = Math.max(...runTotals, 0);
+
+  // The security scan's cost: its own chart, in no review figure on this
+  // page. Same ranking, hues and tail as Cost, so a team reads the same; an
+  // unpriced day plots 0 like an unpriced run does, and the card counts the
+  // calls behind it. Shown only for a window with a scan row in it.
+  const scanDaily = data.scan_daily ?? [];
+  const inWindowDay = new Set(windowDays);
+  const scanRows = scanDaily.filter((r) => inWindowDay.has(r.day));
+  const scanSpend = (r: ScanCostDay) => (r.cost_usd ? Number(r.cost_usd) : 0);
+  const scanSeries = teamSeriesOf(scanDaily, scanSpend);
+  const scanTop = Math.max(...scanSeries.flatMap((s) => s.values), 0);
+  const scanTicks = niceTicks(scanTop);
+  const scanPriced = scanRows.filter((r) => r.cost_usd !== null);
+  // Summed in thousandths of a dollar, the wire's precision: no float drift
+  // in the figure money() rounds. Every day unpriced is "unpriced", never $0.
+  const scanTotal =
+    scanPriced.length === 0
+      ? null
+      : (
+          scanPriced.reduce(
+            (n, r) => n + Math.round(Number(r.cost_usd) * 1000),
+            0,
+          ) / 1000
+        ).toFixed(3);
+  const scanUnpriced = scanRows.reduce((n, r) => n + r.unpriced_calls, 0);
 
   const costTotals = costSeries.length
     ? windowDays.map((_, i) =>
@@ -871,6 +902,52 @@ export function MetricsPage() {
                 </>
               )}
             </Card>
+
+            {scanRows.length > 0 && (
+              <Card
+                className="min-w-0"
+                title={t("metrics.scanSpend")}
+                // One line of note, no `right`: a second header line would
+                // drop this chart below its row neighbour's.
+                note={
+                  <>
+                    {t("metrics.costPerDay")}
+                    <Sep />
+                    {t("metrics.scanTotal", { cost: money(scanTotal) })}
+                    {scanUnpriced > 0 && (
+                      <>
+                        <Sep />
+                        {t("metrics.scanUnpriced", { count: scanUnpriced })}
+                      </>
+                    )}
+                  </>
+                }
+              >
+                {scanTop === 0 ? (
+                  <Empty>{t("metrics.noPricedScans")}</Empty>
+                ) : (
+                  <>
+                    <FluidChart
+                      key={drawKey}
+                      {...shared("scan")}
+                      series={scanSeries}
+                      height={CHART_H}
+                      mark="line"
+                      ticks={scanTicks}
+                      xLabels={labels}
+                      format={moneyTick(scanTicks)}
+                      label={t("metrics.scanChart", { title })}
+                      tip={tipFor("scan", scanSeries, costValue)}
+                    />
+                    <Legend
+                      series={scanSeries}
+                      focus={focus}
+                      onFocus={setFocus}
+                    />
+                  </>
+                )}
+              </Card>
+            )}
 
             <Card
               className="min-w-0"

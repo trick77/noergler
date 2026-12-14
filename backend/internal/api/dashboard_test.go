@@ -85,6 +85,9 @@ type fakeDashStore struct {
 	scanSince    time.Time
 	scanDayReads int
 	scanDayLimit int
+	// scanCost is the scan ledger's daily cost; scanCostSince records the ask.
+	scanCost      []store.ScanCostBucket
+	scanCostSince *time.Time
 
 	err error
 	// lastTeam, lastOutcome and lastLimit record what the handler asked for.
@@ -183,6 +186,10 @@ func (f *fakeDashStore) RecentScanDays(_ context.Context, team string, limit int
 		return nil, err
 	}
 	return f.scanDays[team], nil
+}
+func (f *fakeDashStore) DailyScanCost(_ context.Context, since time.Time) ([]store.ScanCostBucket, error) {
+	f.scanCostSince = &since
+	return f.scanCost, f.err
 }
 
 type dashHarness struct {
@@ -650,6 +657,81 @@ func TestMetricsDailySeriesLeadTheWindowByAWeek(t *testing.T) {
 		h.st.attemptsSince == nil || !h.st.attemptsSince.Equal(got.LeadSince) {
 		t.Errorf("daily read from %v, attempts from %v, want both from lead_since %s",
 			h.st.dailySince, h.st.attemptsSince, got.LeadSince)
+	}
+}
+
+// The scan's cost is its own series from lead_since: a priced day as a
+// 3-decimal string, an unpriced one null with its count, never "0.000".
+func TestMetricsCarriesScanCostPerDay(t *testing.T) {
+	h := newDashHarness(t)
+	d1 := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
+	h.st.scanCost = []store.ScanCostBucket{
+		{Day: d1, TeamSlug: "platform", CostNanoUSD: new(int64(1_250_000_000))},
+		{Day: d1.AddDate(0, 0, 1), TeamSlug: "payments", Unpriced: 2},
+	}
+	w := h.get(t, "/api/dashboard/metrics?days=30")
+	var got struct {
+		LeadSince time.Time        `json:"lead_since"`
+		ScanDaily []map[string]any `json:"scan_daily"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.ScanDaily) != 2 {
+		t.Fatalf("scan_daily = %v, want 2 rows", got.ScanDaily)
+	}
+	if p := got.ScanDaily[0]; p["day"] != "2026-11-12" || p["team"] != "platform" || p["cost_usd"] != "1.250" ||
+		p["unpriced_calls"] != 0.0 {
+		t.Errorf("priced day = %v", p)
+	}
+	u, ok := got.ScanDaily[1]["cost_usd"]
+	if !ok || u != nil || got.ScanDaily[1]["unpriced_calls"] != 2.0 {
+		t.Errorf("unpriced day = %v, want cost_usd null and 2 unpriced calls", got.ScanDaily[1])
+	}
+	if h.st.scanCostSince == nil || !h.st.scanCostSince.Equal(got.LeadSince) {
+		t.Errorf("scan cost read from %v, want lead_since %s", h.st.scanCostSince, got.LeadSince)
+	}
+}
+
+// Scan cost never enters a review figure: totals, by_team, daily and
+// previous read the same with and without it.
+func TestMetricsKeepsScanCostOutOfTheReviewTotals(t *testing.T) {
+	read := func(scan []store.ScanCostBucket) metricsBody {
+		h := newDashHarness(t)
+		cost := int64(2_000_000_000)
+		h.st.totals = store.Totals{Runs: 4, CostNanoUSD: &cost}
+		h.st.byTeam = []store.TeamTotals{{TeamSlug: "platform", Totals: store.Totals{Runs: 4, CostNanoUSD: &cost}}}
+		h.st.daily = []store.Bucket{{Day: time.Now().UTC(), TeamSlug: "platform", Runs: 4, CostNanoUSD: &cost}}
+		h.st.prevTotals = store.Totals{Runs: 1, CostNanoUSD: &cost}
+		h.st.first = new(time.Now().AddDate(-1, 0, 0))
+		h.st.scanCost = scan
+		var got metricsBody
+		if err := json.Unmarshal(h.get(t, "/api/dashboard/metrics?days=7").Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	without := read(nil)
+	with := read([]store.ScanCostBucket{{Day: time.Now().UTC(), TeamSlug: "platform", CostNanoUSD: new(int64(9_000_000_000))}})
+	if len(with.ScanDaily) != 1 {
+		t.Fatalf("scan_daily = %+v, want the one row", with.ScanDaily)
+	}
+	if *with.Totals.Cost != *without.Totals.Cost || *with.Totals.Cost != "2.000" {
+		t.Errorf("totals cost = %s with scan, %s without, want 2.000 both", *with.Totals.Cost, *without.Totals.Cost)
+	}
+	if *with.ByTeam[0].Cost != "2.000" || *with.Daily[0].Cost != "2.000" || len(with.Daily) != 1 ||
+		with.Previous == nil || *with.Previous.Totals.Cost != "2.000" {
+		t.Errorf("review figures moved with scan cost: by_team %+v, daily %+v, previous %+v",
+			with.ByTeam, with.Daily, with.Previous)
+	}
+}
+
+// No scan ever ran: an empty list, never null.
+func TestMetricsScanCostIsEmptyNotNull(t *testing.T) {
+	h := newDashHarness(t)
+	body := h.get(t, "/api/dashboard/metrics?days=7").Body.String()
+	if !strings.Contains(body, `"scan_daily":[]`) {
+		t.Errorf("body = %s, want scan_daily []", body)
 	}
 }
 

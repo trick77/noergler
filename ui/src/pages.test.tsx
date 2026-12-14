@@ -1195,6 +1195,98 @@ describe("MetricsPage", () => {
     );
     expect(screen.getByText(/No runs in this window/)).toBeDefined();
   });
+
+  describe("security scan cost", () => {
+    const scanDaily: NonNullable<Metrics["scan_daily"]> = [
+      // A lead day: drawn nowhere, counted nowhere.
+      {
+        day: "2026-08-28",
+        team: "payments",
+        cost_usd: "9.000",
+        unpriced_calls: 0,
+      },
+      {
+        day: "2026-09-03",
+        team: "payments",
+        cost_usd: "0.400",
+        unpriced_calls: 0,
+      },
+      {
+        day: "2026-09-04",
+        team: "payments",
+        cost_usd: null,
+        unpriced_calls: 2,
+      },
+    ];
+    /** The review figures the scan must never move: the cost tile and the
+     *  team row's cost. */
+    const reviewCost = () => [
+      screen.getAllByText("Cost")[0].nextElementSibling?.textContent,
+      within(screen.getByRole("row", { name: /Payments/ })).getByText("$1.25")
+        .textContent,
+    ];
+
+    it("charts the scan's cost in its own card, the review cost untouched", async () => {
+      serve({ metrics });
+      const { unmount } = render(<MetricsPage />);
+      await screen.findByText("Spend");
+      const without = reviewCost();
+      unmount();
+
+      serve({ metrics: { ...metrics, scan_daily: scanDaily } });
+      render(<MetricsPage />);
+      const title = await screen.findByText("Security scan cost");
+      const card = title.closest("section") as HTMLElement;
+      // The lead day's $9 is outside the window: in no total.
+      expect(card.querySelector("header")?.textContent).toBe(
+        "Security scan costCost per day·Total $0.40·2 scan calls unpriced",
+      );
+      expect(
+        within(card).getByRole("img", { name: /Security scan cost per day/ }),
+      ).toBeDefined();
+      expect(reviewCost()).toEqual(without);
+      expect(without[0]).toBe("$1.253 runs unpriced");
+    });
+
+    it("has no card without a scan row in the window", async () => {
+      for (const scan_daily of [undefined, [], [scanDaily[0]]]) {
+        serve({ metrics: { ...metrics, scan_daily } });
+        const { unmount } = render(<MetricsPage />);
+        await screen.findByText("Spend");
+        expect(screen.queryByText("Security scan cost")).toBeNull();
+        unmount();
+      }
+    });
+
+    it("reads an all-unpriced window as unpriced, never $0", async () => {
+      serve({ metrics: { ...metrics, scan_daily: [scanDaily[2]] } });
+      render(<MetricsPage />);
+      const card = (await screen.findByText("Security scan cost")).closest(
+        "section",
+      ) as HTMLElement;
+      expect(card.querySelector("header")?.textContent).toContain(
+        "Total unpriced",
+      );
+      expect(card.textContent).not.toContain("$0");
+      expect(within(card).getByText(/No priced scan calls/)).toBeDefined();
+    });
+
+    it("words the card in German", async () => {
+      await i18n.changeLanguage("de");
+      try {
+        serve({ metrics: { ...metrics, scan_daily: scanDaily } });
+        render(<MetricsPage />);
+        const card = (await screen.findByText("Security-Scan-Kosten")).closest(
+          "section",
+        ) as HTMLElement;
+        expect(card.querySelector("header")?.textContent).toContain(
+          "2 Scan-Aufrufe ohne Preis",
+        );
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    });
+  });
 });
 
 describe("TeamsPage", () => {

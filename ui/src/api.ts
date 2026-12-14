@@ -185,6 +185,17 @@ export interface Metrics {
     totals: Totals;
     prs: { reviewed: number; seen: number };
   } | null;
+  /** The security scan's cost per day and team, from lead_since like daily.
+   *  Its own series: in none of the figures above. cost_usd null when a
+   *  call that day was unpriced. Absent from an older server. */
+  scan_daily?: ScanCostDay[];
+}
+
+export interface ScanCostDay {
+  day: string;
+  team: string;
+  cost_usd: string | null;
+  unpriced_calls: number;
 }
 
 export interface Team {
