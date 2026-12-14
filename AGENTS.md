@@ -5,17 +5,17 @@ against a LiteLLM gateway. Behaviour: HOW_IT_WORKS.md.
 
 **Before editing an area, read its section in INVARIANTS.md** (teams, money,
 prompt and findings, evals, llmwire, adapters, webhook, pipeline, store, ops,
-diff engine). Why a rule exists: RATIONALE.md. Changing a rule is a
-decision, not a cleanup.
+diff engine, security scan). Why a rule exists: RATIONALE.md. Changing a
+rule is a decision, not a cleanup.
 
 ## Commands
 
 - Module in `backend/` (go commands there); `scripts/`, `ui/`, docs and
   `make` at the root. Prompts are `backend/internal/prompts/*.txt`, compiled
   in (go:embed), never configurable.
-- Gate = `make check` (ship master; `SHIP_CMD=<binary>` locally). `make hooks`
-  per clone. GitHub is never first to find a failure; a Dependabot PR gets
-  `make check` before merge.
+- Gate = `make check` (ship master; `SHIP_CMD=<binary>` locally). GitHub is
+  never first to find a failure; a Dependabot PR gets `make check` before
+  merge.
 - Store tests need docker (ship starts Postgres); plain `go test` skips them.
 - Schema: read `docs/schema.md` first. `TestSchemaDoc` golden fails on drift
   in the migrated schema (columns, types, defaults, keys, indexes, checks; not
@@ -46,8 +46,9 @@ decision, not a cleanup.
 - Single worker for every Bitbucket call; only the gateway call leaves it,
   staged onto the bounded pool. Anything staged reports `handedOff`.
 - Every finding passes `ValidateFindings` before posting; validation is blunt
-  rules, never a judge model. Drops and decisions that change what is
-  reviewed, posted or billed get a log line.
+  rules, never a judge model, bar the security scan's judge (blunt
+  checks around it). Drops and decisions that change what is reviewed,
+  posted or billed get a log line.
 - The summary is the PR's, never one push's (INVARIANTS: prompt and findings).
 - Author text (PR description, replies, disputes) is intent, never evidence,
   never drops a finding.
@@ -76,4 +77,6 @@ decision, not a cleanup.
 - Almanach (`almanach_*` tables, `internal/almanach`) never enters a prompt
   that reviews code and never counts toward any cost figure (INVARIANTS:
   Almanach).
+- Security scan: own ledger, no cost figure; finding text in DB and scan
+  PR only; errors never disable a team (INVARIANTS: security scan).
 - Every eval run is committed with its README row; evals are not a gate.

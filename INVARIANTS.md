@@ -52,6 +52,12 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - The Almanach note call lives in `almanach_calls` only (decided): never
   `llm_calls`, never summed into a PR, a team or the rollup, never
   cap-checked.
+- Security scan calls (scan and judge) live in `security_scan_calls` only
+  (decided): never `llm_calls`, never in `spendCTE` or `prCostSQL`, never
+  in a PR, team or metrics total, never cap-checked. Shown apart: its own
+  line on the Teams card, its own Metrics series. Its limit is calls per
+  team and scan day (Security scan), never the per-PR cap. Unpriced =
+  NULL, the scan goes on.
 
 ## Prompt and findings
 
@@ -192,8 +198,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   read before it on the worker. One replacement in the finding's file,
   `ValidateFix` blunt rules, spliced byte for byte; committed on the source
   branch at the head it was read at (409, never overwrite). `EditFile` and
-  the merge-conflict push are the only repo writes; neither goes through
-  `outgoing` (NoEmDash/WrapProse would rewrite code). Committed once per finding (unique index); a confirmation
+  the merge-conflict push are the only commits (the security scan's marker
+  is an `EditFile` too); neither goes through `outgoing`
+  (NoEmDash/WrapProse would rewrite code). `EditFile` sends
+  `sourceCommitId` only when non-empty: empty adds a new file (the
+  marker). Committed once per finding (unique index); a confirmation
   always tells the author to review the change.
 - Auto-fix from a Q&A answer (user, 2026-11-13: inline only, PR author
   only): the envelope's `apply` is the model's reading, code decides. The
@@ -540,7 +549,8 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   events only, never comments: a mention still answers; an excluded repo
   wins, user 2026-10-20) -> own Bitbucket account blocked (200 ignored; new
   work only: review events, comments, `pr:modified`; lifecycle passes) ->
-  dispatch.
+  scan-PR guard (12b: noergler's own security-scan PR, every event; never a
+  review, rollup or model call; Security scan) -> dispatch.
 - The mention gate is the route's; `HandleMention` does not check. One
   exception, on the worker: a reply directly under the stored summary or
   under a stored bot reply is a mention, from anyone (user, 2026-10-19,
@@ -655,6 +665,10 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   redirect (go-git's policy `NoFollowRedirects` on top of the adapter's).
 - Team semaphore before the global one, released in reverse.
 - `Queue.Stop` settles on "nothing runnable", not "no key held".
+- The queue stays PR-keyed: `PRID 0` is no PR. `store.RepoKey` = the repo
+  itself (a scan's chunk and judge jobs), `store.ScanKey` = a
+  team's scan pick (team slug as repo, no project). Tags `PROJ/repo#scan`,
+  `team#scan`; the Live page builds no PR link for them.
 - Pool work after a post (a call that posts nothing to Bitbucket) is
   `Spawn`, never a second `Stage`: Stage's tail ends the PR hold, so a Stage
   from inside post would drop the hold mid-call and later release a key a
@@ -703,6 +717,70 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   through the store's PR-state guard: a declined, deleted or purged PR gets
   no note row back (`no_row`); a store fault is `store_failed`, never
   `no_row`.
+
+## Security scan
+
+- Per team, off by default; switched by `security_scan` on `PUT
+  /teams/{team}/settings`, never a `teams.yaml` key. Instance knobs:
+  CONFIGURATION.md (`SECURITY_SCAN_*`).
+- The day row (`security_scan_days`, team + scan day) is the limit: claimed
+  once, each scan call taken against `SECURITY_SCAN_MAX_CALLS_PER_DAY` in
+  one conditional UPDATE, finished once. A restart never runs a day twice
+  and never passes N. At most one judge call per chunk on top, uncounted.
+  Only the current day is claimed: a day missed while down is lost, no
+  catch-up.
+- The scheduler reads day rows and queues the pick job, nothing else: never
+  Bitbucket, never the model. One scan chain process-wide; teams take turns
+  after the last picked. A blocked own account is skipped unclaimed. Every
+  Bitbucket call on the single worker; only the scan and judge calls are
+  staged. Each chunk goes to the back of the queue: reviews run between.
+- Repos listed live per pick: not archived, `ReviewsRepo` (`exclude_repos`
+  applies, an explicit repo claim wins). Rotation: never scanned first, then
+  oldest last scan, ties by (project, slug). A running scan is resumed
+  before any new repo starts; a completed scan ends the day. Gone,
+  archived, no longer claimed or commit gone = abandoned, the next repo
+  the same day.
+- No agent, no tools, no clone: code cuts the repo at the commit pinned at
+  scan start, read over REST, into chunks of whole files (windows with
+  overlap for a large one) under a token budget; `PathIsReviewable` files
+  only. Same inputs, same chunk: a resume reproduces the cut.
+- `ValidateScanFindings` before anything else (blunt, the review's matcher);
+  the scan schema has no severity. Fingerprint = project, repo, category,
+  file, evidence line hashes; never the line. A fingerprint already judged
+  is a `repeat` with that verdict, never judged again.
+- The judge is the one judge model (AGENTS exception), the team's model:
+  rates only (dropped, not_critical, critical). `CheckVerdicts` after it:
+  it cannot add, a forbidden verdict/reason pair is no verdict, critical
+  whose proof quotes no shown line is lowered (`proof_not_found`). A failed
+  judge call leaves its candidates unjudged: nothing reported. PR reviews
+  have no judge.
+- Scan and judge: one `ChatStream` call each, strict schema, no retry;
+  prompts compiled in, filled in one pass (a file holding a placeholder
+  stays literal).
+- Report: critical only. One live PR per repo from
+  `noergler/security-scan-<date>` with one marker commit
+  (`.noergler/security-scan.md`, no finding text) to the default reviewers
+  (the bot left out); one general comment per finding: no task, no inline
+  anchor, no code fix. Secret (category or evidence) = link only, no
+  excerpt: comments are mailed out. No critical finding = no branch, no PR.
+  An open scan PR is reused; a declined, merged or deleted one is closed out
+  and a later round opens a new one, where a critical fingerprint still
+  found comes back.
+- Every report write looks at what is there first (scan PR row before the
+  first Bitbucket write, branch, head, PR): a crash resumes, never redoes a
+  step. Post and stamp are two steps: one comment may double (accepted).
+- 401/403 on a report write: the team stays enabled, the day ends
+  `report_no_permission` (dashboard: fixed status `no_permission`), the
+  findings go out at the next pick before any scan, no model call.
+- Finding text (headline, explanation, attack, evidence, proof) stays in the
+  DB and, critical ones, the scan PR: never the dashboard, a log or
+  `/readyz`. The dashboard shows counts and repo names only.
+- A scan error never disables a team: it is a log line, the chain pauses or
+  the day ends with an outcome.
+- Scan PR = scan branch prefix AND authored by the team's bot; a human's
+  branch of that name is reviewed like any PR. Lifecycle stamps the row and
+  deletes the branch; a person addressing noergler there gets one fixed
+  notice per thread (`security_scan_notices`), no model call.
 
 ## Store
 

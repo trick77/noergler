@@ -501,6 +501,68 @@ an incident or an eval run: read the reason before relaxing a rule.
 - `Queue.Stop` fixpoint: holds are released by inference goroutines already
   waited for, so a key still held is one nothing will release.
 
+## Security scan
+
+- A judge here, none in reviews: a scan has no diff, no author who answers
+  in a thread, and its report goes to the repo's default reviewers.
+  Blunt rules prove the quoted lines exist, not that the flaw is reachable
+  or critical. The second call only rates; code checks it (cannot add,
+  critical needs a shown proof line, a failed call reports nothing), and
+  `ValidateScanFindings` runs first so the judge never sees an invented line.
+- No severity in the scan schema, the scan's own rating never a filter: the
+  judge decides. Cost: every validated candidate goes to the judge.
+- Judge = the team's model, no config of its own: no second key, profile or
+  cost line to run. Cost: both passes share the model's blind spots.
+- Own ledger, outside every sum: the scan is neither a PR's cost nor the
+  team's review spend, and a per-PR cap has no PR to hold. The bound is
+  calls per team and day, on a row a restart cannot reset. No catch-up: an
+  instance back from a week down would otherwise spend a week's budget at
+  once.
+- REST at a pinned commit, never a git clone: no disk, no pack to inflate
+  (what the merge-conflict fetch needs bounds for), every read a bounded
+  Bitbucket call on the worker. The pin keeps a scan over several days one
+  consistent tree and the chunks reproducible. Cost: one call per file
+  (at most 150 per chunk); code pushed meanwhile waits for the next round.
+- Fixed chunks, no agent with tools: bounded cost per call, resumable,
+  deterministic. Cost: a flaw whose path spans files in different chunks
+  is not seen (the prompt bars speculating about unshown code).
+- `PathIsReviewable` filter shared with reviews: `.json`, dotfiles
+  (`.env`), lockfiles and the other skipped files are not scanned, so a
+  secret in a JSON config is missed. Decided, not an oversight.
+- An empty repo (or one with nothing scannable) uses up its day: it
+  completes at once and the day ends. Simpler than a second pick; costs a
+  day per such repo per rotation.
+- Report at the end of each day's pass, not when the repo is finished: a
+  large repo takes days and a critical finding should not wait for the
+  rest. Cost: one repo's findings may arrive over several days, in the same
+  reused PR.
+- A PR as the carrier: Bitbucket mails it to the default reviewers and keeps
+  it visible until handled. A PR needs a change, hence the marker file; it
+  touches no code. General comments, no tasks, no inline anchors (the
+  marker diff has no line to anchor on), no code fixes. A secret gets the
+  link only: comments are mailed out.
+- Re-reported after a declined PR: declining is no proof of a fix, the code
+  is. Cost: a risk consciously accepted comes back every round; there is
+  no suppress list.
+- Missing write permission keeps the team active: the permission is the
+  repo admin's to grant, reviews do not need it, and the findings wait in
+  the DB for the next day, sent without a model call.
+- One comment may double after a crash between post and stamp: a look-up of
+  the PR's comments before every post costs a call per finding for a window
+  of milliseconds.
+- Scan-PR guard (webhook 12b) after every refusal, so an excluded repo or a
+  blocked account answers as before; before dispatch, so the PR never
+  reaches a review, a rollup or the model. Branch prefix AND bot author:
+  the branch alone is anyone's to create. One notice per thread: no
+  ping-pong.
+- Bitbucket endpoint shapes of the scan are from knowledge of the DC REST
+  API, not yet probed against a 10.2 sandbox: the `archived=ALL` filter and
+  the `archived` field, paging of `/files`, a branch's `startPoint` as a
+  bare commit SHA, a browse PUT without `sourceCommitId` adding a file, and
+  the default-reviewers plugin's path, query and plain-array answer. Tests
+  pin these shapes, not Bitbucket's behaviour: a probe comes before
+  trusting them.
+
 ## Ops
 
 - Exec probes: kit answers `/healthz` and `/readyz` on loopback only; 0.2.42

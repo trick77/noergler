@@ -34,6 +34,12 @@ Built for the realities of enterprise setups: self-hosted Bitbucket Data Center 
 - Stop and resume reviews on a PR by comment; deleting the summary opts the PR out
 - Draft to ready: a banner on the summary lists the findings still unresolved
 
+**Security scan**
+
+- Optional per team (off by default, `security_scan` on the settings API): one repository a day is audited as it stands, in fixed chunks at a pinned commit, oldest scan first; a large repository continues the next day
+- A second model call judges every validated candidate; only critical findings are reported, as one comment each on a pull request to the repository's default reviewers, which changes no code. No critical finding, no pull request
+- A daily call limit per team; the scan's cost is shown on its own, never added to review cost. See [HOW_IT_WORKS.md](HOW_IT_WORKS.md#16-daily-security-scan) and [CONFIGURATION.md](CONFIGURATION.md#instance-only)
+
 **Cost**
 
 - Per-PR cost cap over reviews, replies and answers; cost is what the gateway reports, an unpriced run still goes ahead

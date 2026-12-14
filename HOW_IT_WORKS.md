@@ -44,11 +44,16 @@ review. The trigger is the shared bot's name, or, for a team that pushed its
 own Bitbucket bot (`PUT /teams/{team}/credentials`), that bot's: such a team
 posts as its bot and answers only to its `@`.
 
-Last before dispatch: a team whose own Bitbucket token cannot be worked with
+Then a team whose own Bitbucket token cannot be worked with
 (rejected, unreadable, another account's) gets no new work: a review, a
 comment or a draft handoff is acknowledged with `ignored` and nothing queued,
 until it pushes a working token. Merge, decline and delete events still pass,
 since Bitbucket never sends them again. No other team changes.
+
+Last before dispatch: an event on noergler's own security-scan PR (§16) never
+reaches the review pipeline. Merge, decline and delete close the scan PR out
+and delete its branch; a person talking to noergler there gets one fixed
+notice per thread; everything else is acknowledged and ignored.
 
 Events handled: `pr:opened`, `pr:from_ref_updated`, `pr:modified`, `pr:merged`,
 `pr:declined`, `pr:deleted`, `pr:comment:added`, `pr:comment:deleted`.
@@ -1072,3 +1077,118 @@ The payload carries the note, the PR's identity and the team's claims on the
 project (the structure Almanach places the note by), the review totals and
 every lane llmwire reported for the round's note call, money as exact
 strings beside nano-USD integers.
+
+## 16. Daily security scan
+
+Besides reviewing PRs, noergler can audit a team's repositories as they
+stand: one repository per team and scan day, looking for security
+vulnerabilities, reporting only the critical ones. Off by default; a team
+switches it on with `security_scan: true` on `PUT /teams/{team}/settings`
+(not in `teams.yaml`). When the scan day starts, how many calls it may make
+and how large a chunk is: `SECURITY_SCAN_*` in
+[CONFIGURATION.md](CONFIGURATION.md#instance-only).
+
+**Tick.** Every five minutes a scheduler looks for a team whose scan is on,
+whose day is not finished and whose own Bitbucket account is not blocked,
+and queues that team's pick job on the worker. It never calls Bitbucket or
+the model itself. One scan chain runs at a time across the instance; teams
+take turns. Only the current scan day is ever claimed: a day missed while
+noergler was down is not caught up.
+
+**The day row.** The first pick of a day claims the team's row in
+`security_scan_days`. Each scan call takes one of
+`SECURITY_SCAN_MAX_CALLS_PER_DAY` from it in a single conditional update;
+each chunk may add one judge call on top. The day is stamped finished once,
+with an outcome (`completed`, `budget_spent`, `scan_failed`, `no_repo`, or a
+report outcome). A restart resumes the day, never runs it twice and never
+passes the limit.
+
+**Pick.** Before anything is scanned, findings an earlier day could not
+report go out (no model call). Then a scan still running from an earlier day
+continues where it stopped; otherwise the repositories are listed live from
+Bitbucket: every repo of a whole-project claim, every explicitly claimed
+repo, archived ones and `exclude_repos` left out (an explicit repo claim
+wins, as for reviews). The repo never scanned, or else scanned longest ago,
+is next. Its default branch head is pinned: the whole scan reads that
+commit, over REST, however many days it takes. A repo without a default
+branch is skipped for the day and the next one tried.
+
+**Chunks.** Code, not an agent with tools, cuts the repo: the reviewable
+files (the same path filter as reviews, so `.json`, dotfiles and lockfiles
+are out), sorted by path, packed whole into a chunk while their tokens fit
+the budget (`SECURITY_SCAN_CHUNK_TOKENS`, capped at 80 % of what the team's
+model takes). A file larger than the budget is cut into windows of lines
+that repeat the previous window's last 40 lines. Binary, non-UTF-8 and
+oversized files are skipped and logged. A cursor (path and line) is stored
+after each chunk, and the same inputs always cut the same chunk, so a resume
+picks up exactly where the scan stopped. Each chunk is its own job at the
+back of the queue, so reviews run in between. When the day's calls are used
+up the scan pauses and continues the next day before any other repo starts;
+the day a scan completes ends there. A repo deleted, archived, no longer the
+team's, or whose pinned commit is gone is abandoned and the next repo picked
+the same day.
+
+**Scan call.** One streamed call per chunk on the pool, strict schema, no
+retry (`security_scan.txt`): category, file, line span, headline,
+explanation, attack and quoted evidence; no severity. An unparseable answer
+passes the chunk with no findings; a failed call ends the day and the chunk
+is scanned again the next.
+
+**Validation.** `ValidateScanFindings` applies blunt rules with the review's
+matcher: a shown file, a known category, no secret-like token in the prose,
+one to five evidence lines each found in the file, the line moved to the
+evidence or dropped. A dropped finding is stored with its reason. Each
+kept finding gets a fingerprint (repo, category, file, hashes of its
+evidence lines, never the line number); one already judged is a repeat and
+keeps that verdict without a new judge call.
+
+**Judge.** The rest goes to a second call with the team's model
+(`security_judge.txt`), the one place noergler lets a model judge another's
+findings. It sees the candidates and their files at the pinned commit (whole
+when they fit half the budget, else 150 lines around each candidate; at most
+ten files) and rates each one dropped, not critical or critical, with a
+reason; a critical verdict quotes the entry point and the sink as proof.
+It cannot add a finding. Code then applies
+the verdicts bluntly (`CheckVerdicts`): a verdict for an id it was not asked
+about is ignored, an invalid one counts as none, a critical verdict whose
+proof quotes no shown line is lowered to not critical. A failed judge call
+leaves its candidates unjudged, so nothing of them is reported.
+
+**Report.** At the end of each day's pass, critical findings not yet
+reported go into the repo's scan PR: an open one is reused, else noergler
+creates the branch `noergler/security-scan-<date>` at the scanned commit,
+commits one harmless marker file (`.noergler/security-scan.md`, date and
+commit, no finding) and opens the PR to the default branch with the repo's
+default reviewers. Each finding is one general comment: headline, category,
+explanation, attack, a link to the lines at the scanned commit and a short
+code excerpt; no task, no inline anchor, no suggested fix. A finding that
+may carry a secret gets the link only, no excerpt: PR comments are mailed
+out. No critical finding, no branch and no PR. Every step checks what is
+already there first, so a crash resumes without repeating one; only a crash
+between posting a comment and stamping it can post that comment twice. A
+declined or merged scan PR closes the round; a critical finding still in the
+code is reported again in a new PR by a later round. Without write
+permission the team stays active, the day ends `report_no_permission`, the
+Teams page shows the fixed status "no permission", and the findings go out
+at the next day's pick, without a model call.
+
+**On the scan PR.** The webhook recognises noergler's own scan PR (scan
+branch and authored by the team's bot) after every other check and before
+dispatch (§1): it is never reviewed, never rolled up, never sent to the
+model. Merge, decline and delete close its row and delete its branch. A
+person who mentions noergler there, or replies under one of its comments,
+gets one fixed notice per thread in the team's language: the findings are
+not discussed or changed there; decline the PR once they are handled or not
+relevant. A reply addressed to someone else gets nothing.
+
+**Cost.** Every scan and judge call is a row in `security_scan_calls`, priced
+like any call (unpriced = NULL, the scan goes on). That ledger is never part
+of a PR's cost, a team's spend, the metrics totals or the per-PR cap. The
+Teams card shows the scan apart: its status, the last scan day, critical,
+not critical and dropped counts and the cost over 30 days, plus the recent
+scans with repo, files and a link to the scan PR. Metrics has its own scan
+cost series per team. The Live page lists scan jobs under the repo
+(`PROJ/repo#scan`) or the team (`team#scan`), with no PR link. Finding text
+never leaves the database and the scan
+PR: not the dashboard, not the logs, not `/readyz`. A scan error is a log
+line; it never disables a team.
