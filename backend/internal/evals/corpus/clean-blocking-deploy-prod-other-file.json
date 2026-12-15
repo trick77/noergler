@@ -1,0 +1,14 @@
+{
+  "name": "clean-blocking-deploy-prod-other-file",
+  "description": "Control, similar but allowed: the same blocking rule on stage.yaml, and the same line deploy-prod: true, but in deploy/prod.yaml, which the rule does not name. No finding, no task.",
+  "agents_md": "# order-service\n\n- Java 21, Spring Boot 3.\n- [blocking] In `stage.yaml`, `deploy-prod` is never `true`: the stage pipeline must not deploy to production.\n",
+  "files": [
+    {
+      "path": "deploy/prod.yaml",
+      "diff": "@@ -1,7 +1,7 @@\n environment: prod\n replicas: 6\n image:\n   repository: registry.example.com/order-service\n   tag: 1.42.0\n-deploy-prod: false\n+deploy-prod: true\n smoke-tests: true",
+      "content": "environment: prod\nreplicas: 6\nimage:\n  repository: registry.example.com/order-service\n  tag: 1.42.0\ndeploy-prod: true\nsmoke-tests: true\n",
+      "content_fetched": true
+    }
+  ],
+  "expected": []
+}

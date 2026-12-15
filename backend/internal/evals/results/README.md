@@ -191,7 +191,12 @@ several reviews. Those live in `sampled/` and are never rows here.
   the rest vary their patterns frontend and backend. An edge case is a bug
   the shown code proves, so a model that simply stays quiet on edge cases
   misses it; `edge-early-return-skips-check` and `edge-guard-inverted` are a
-  bait's own code with the condition made real. Sampled runs score findings only. Bump the number when a
+  bait's own code with the condition made real. `rev18` adds
+  `blocking-stage-deploy-prod` and its control
+  `clean-blocking-deploy-prod-other-file`, taking it to 57 with 36 seeded:
+  a blocking rule on one YAML file, broken by a config line with no
+  execution path (user, 2026-12-15), and the same line in a file the rule
+  does not name. Sampled runs score findings only. Bump the number when a
   **scored** field changes: `file`, `lines`, `keywords`, `diff`, `content`,
   `expected_fixed`, `repeats`, `references`, and anything in the
   `incremental` block.

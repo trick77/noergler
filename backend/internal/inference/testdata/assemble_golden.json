@@ -5,53 +5,53 @@
   "system_tokens": 164
  },
  "english": {
-  "prompt_sha256": "1e49ee20a80104d0a2b1cb3d4dc9b877630ecc03e02682067cae7b0572b8a14b",
+  "prompt_sha256": "4e2b458fc133596bb89cb1414334860f9463ed490adf9d3271b4c919b244e3f6",
   "breakdown": {
-   "template": 5776,
+   "template": 5969,
    "repo_instructions": 0,
    "files": 78
   },
-  "prompt_tokens": 6996,
-  "prompt_len": 24961
+  "prompt_tokens": 7189,
+  "prompt_len": 25793
  },
  "everything": {
-  "prompt_sha256": "17deace32c414e53174e8483cba9a7e33240486cf871b23d3be8e0fae9758f55",
+  "prompt_sha256": "c546663c44c2909434ab875162ae6a988eb148e26f9e3b6434daec2271343b75",
   "breakdown": {
-   "template": 5825,
+   "template": 6018,
    "repo_instructions": 6,
    "files": 152
   },
-  "prompt_tokens": 7832,
-  "prompt_len": 28658
+  "prompt_tokens": 8025,
+  "prompt_len": 29490
  },
  "minimal": {
-  "prompt_sha256": "3bd3c8d929674da673fc809ba894690cc7e9b4b1ebe36da2d55859d18549212e",
+  "prompt_sha256": "712613ff0e7853b8838577183731432d56c1467e9b43cf0de70d03e129c65bd5",
   "breakdown": {
-   "template": 5825,
+   "template": 6018,
    "repo_instructions": 0,
    "files": 78
   },
-  "prompt_tokens": 7045,
-  "prompt_len": 25180
+  "prompt_tokens": 7238,
+  "prompt_len": 26012
  },
  "with_blocking_rules": {
-  "prompt_sha256": "96c90bcd10e4382476da7e6e612b899aca9ffb2efaeb4bd5ad8114784dc9ee3a",
+  "prompt_sha256": "408b5dd057e06878e0052d1d49a7441d299e46f41441a0cfeea98b814f6fab0e",
   "breakdown": {
-   "template": 5825,
+   "template": 6018,
    "repo_instructions": 12,
    "files": 78
   },
-  "prompt_tokens": 7094,
-  "prompt_len": 25390
+  "prompt_tokens": 7287,
+  "prompt_len": 26222
  },
  "with_previous_overview": {
-  "prompt_sha256": "22d30360335bb6bf76fd4a5d86fff238f3df43aa307953a60573b8f2955a3cd4",
+  "prompt_sha256": "813390b43d10f93a3b0a5f2a668bb3966bc08985f9d610b5c73143a34abbec18",
   "breakdown": {
-   "template": 5825,
+   "template": 6018,
    "repo_instructions": 0,
    "files": 78
   },
-  "prompt_tokens": 7253,
-  "prompt_len": 26138
+  "prompt_tokens": 7446,
+  "prompt_len": 26970
  }
 }

@@ -353,7 +353,11 @@ the PR head (covering its directory only, see above), that starts with
 not inside a code fence; indented continuation lines belong to it) is a
 blocking rule; at most 10 in all, the root's first, numbered `B1`, `B2`, ... for this review and
 listed to the model under "Blocking rules". A finding the model
-says violates one carries its id in `blocking_rule`. Code checks it: the id
+says violates one carries its id in `blocking_rule`; a `+` line breaking a
+rule as written needs no failing input, in any file (config included), and
+a rule naming a file holds there only. The id never reaches the PR: an id
+the model writes into a finding or the summary after "rule"/"Regel" or
+in parentheses is taken out (never out of a code span). Code checks it: the id
 must be one of the review's rules, the severity `issue`, the confidence at
 least 90. A finding that passes is posted as a Bitbucket task on its line
 (`blocker-comments` with the same anchor as a comment), naming the rule;
