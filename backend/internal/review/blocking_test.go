@@ -88,6 +88,22 @@ func TestBlockingFindingIsPostedAsATask(t *testing.T) {
 	}
 }
 
+// The rule ids are the model's: a finding that names one in its text posts
+// without it, the task naming the rule by its text.
+func TestBlockingRuleIDNeverReachesThePR(t *testing.T) {
+	h := blockingHarness(t, marked("B1", 95, "controller runs SQL, violating blocking rule B1"))
+
+	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
+
+	if len(h.bb.InlineTasks) != 1 {
+		t.Fatalf("tasks = %+v, want one", h.bb.InlineTasks)
+	}
+	if body := h.bb.InlineTasks[0].Text; strings.Contains(body, "B1") ||
+		!strings.Contains(body, "violating blocking rule") || !strings.Contains(body, "**Blocking rule:** No SQL in controllers.") {
+		t.Errorf("task body = %q", body)
+	}
+}
+
 // A rule the PR itself adds to AGENTS.md does not block it: the rules are
 // the target branch's.
 func TestRuleTheGatedPRAddsDoesNotBlockIt(t *testing.T) {

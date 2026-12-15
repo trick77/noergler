@@ -129,6 +129,57 @@ func TestExtractBlockingRulesFromParentRepeat(t *testing.T) {
 	}
 }
 
+func TestStripRuleIDs(t *testing.T) {
+	s := NewRuleIDStripper([]BlockingRule{{ID: "B1"}, {ID: "B7"}})
+	for in, want := range map[string]string{
+		"Violates blocking rule B7: prod deploy from stage.": "Violates blocking rule: prod deploy from stage.",
+		"Verletzt die blockierende Regel b7.":                "Verletzt die blockierende Regel.",
+		"Verstoss gegen Regel `B1` in `stage.yaml`.":         "Verstoss gegen Regel in `stage.yaml`.",
+		"Sets `deploy-prod: true` in stage (B7).":            "Sets `deploy-prod: true` in stage.",
+		"Breaks rules B1 and B7, and the tenant check.":      "Breaks rules, and the tenant check.",
+		"Violates rule **B7** in stage.":                     "Violates rule in stage.",
+		"Verletzt die Blockierregel B7.":                     "Verletzt die Blockierregel.",
+		"Sets deploy-prod in stage (see rule B7).":           "Sets deploy-prod in stage.",
+		"Sets deploy-prod in stage (B1, B7).":                "Sets deploy-prod in stage.",
+		"Breaks it.\n(B7) Also here.":                        "Breaks it.\n Also here.",
+		"Per rule B1's wording.":                             "Per rule's wording.",
+		"`hash(B1)` ignores the seed (B1).":                  "`hash(B1)` ignores the seed.",
+		"`=SUM(b1)` misses row 3 (b1).":                      "`=SUM(b1)` misses row 3 (b1).",
+		"Writes cell B7 of the sheet.":                       "Writes cell B7 of the sheet.",
+		"Violates rule B3, which this review does not have.": "Violates rule B3, which this review does not have.",
+		"Rule B10 is not B1.":                                "Rule B10 is not B1.",
+	} {
+		if got := s.Text(in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+	if got := NewRuleIDStripper(nil).Text("rule B1"); got != "rule B1" {
+		t.Errorf("no rules: %q", got)
+	}
+}
+
+func TestStripRuleIDsFromReview(t *testing.T) {
+	h := "Stage deploys prod (B1)"
+	in := ParsedReview{
+		Findings: []ReviewFinding{{Comment: "Violates rule B1.", Headline: &h}, {Comment: "Fine."}},
+		Summary:  ReviewSummary{Overview: "Turns on deploy-prod, violating blocking rule B1.", Strengths: []string{"Small (B1)", "Clear"}},
+		Focus:    []FocusItem{{File: "a.yaml", Line: 1, Why: "Check rule B1 here."}},
+	}
+	out, n := NewRuleIDStripper([]BlockingRule{{ID: "B1"}}).Review(in)
+	if n != 5 {
+		t.Errorf("n = %d, want 5", n)
+	}
+	if out.Findings[0].Comment != "Violates rule." || *out.Findings[0].Headline != "Stage deploys prod" ||
+		out.Summary.Overview != "Turns on deploy-prod, violating blocking rule." ||
+		out.Summary.Strengths[0] != "Small" || out.Focus[0].Why != "Check rule here." {
+		t.Errorf("out = %+v", out)
+	}
+	if h != "Stage deploys prod (B1)" || in.Findings[0].Comment != "Violates rule B1." ||
+		in.Summary.Strengths[0] != "Small (B1)" || in.Focus[0].Why != "Check rule B1 here." {
+		t.Errorf("the input was changed in place: %+v", in)
+	}
+}
+
 func TestCheckBlocking(t *testing.T) {
 	rules := []BlockingRule{{ID: "B1", Text: "No SQL."}, {ID: "B2", Text: "Tenant."}, {ID: "B3", Text: "Cents.", Dir: "pay/"}}
 	conf := func(n int) *int { return &n }

@@ -186,6 +186,101 @@ func RenderBlockingRules(rules []BlockingRule) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// RuleIDStripper takes one review's rule ids out of the model's prose
+// (user, 2026-12-15: "blockierende Regel B7" read as confusing, the team
+// never numbered its rules). The ids number the rules for the model's
+// `blocking_rule` answer only; the prompt forbids them in prose, this
+// catches the slips. Only an id after a rule word ("rule B7", "Regel B7",
+// "Blockierregel B7", "rules B1 and B7") or alone in parentheses ("(B7)",
+// "(see rule B7)"): a bare "B7" may be a cell or a name. A bare "(B7)" is
+// taken out of prose only, never out of a code span (`hash(B1)`), and only
+// in the id's own case. Built once per review; nil (no rules) strips
+// nothing.
+type RuleIDStripper struct {
+	afterWord, wordParens, bareParens *regexp.Regexp
+}
+
+// NewRuleIDStripper is the stripper of rules' ids, nil when there are none.
+func NewRuleIDStripper(rules []BlockingRule) *RuleIDStripper {
+	if len(rules) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(rules))
+	for _, r := range rules {
+		ids = append(ids, regexp.QuoteMeta(r.ID))
+	}
+	// Spaces and tabs only: a newline before "(" or after "rule" is a
+	// paragraph or list break, never swallowed. Markdown emphasis or a
+	// code span may wrap the id; an apostrophe never ("rule B1's").
+	const sp = `[ \t\p{Zs}]`
+	mark := "(?:\\*\\*|[*_`\"])?"
+	one := mark + `(?:` + strings.Join(ids, "|") + `)\b` + mark
+	list := one + `(?:` + sp + `*(?:,|/|&|and|und|or|oder)` + sp + `*` + one + `)*`
+	word := `(?i:rules?|regeln?)`
+	return &RuleIDStripper{
+		afterWord:  regexp.MustCompile(`(?i)` + `(rules?|regeln?)` + sp + `+` + list),
+		wordParens: regexp.MustCompile(`(?i)` + sp + `*\([^()\n]*?` + word + sp + `+` + list + sp + `*\)`),
+		bareParens: regexp.MustCompile(sp + `*\(` + sp + `*` + list + sp + `*\)`),
+	}
+}
+
+// Text is t without the ids.
+func (s *RuleIDStripper) Text(t string) string {
+	if s == nil {
+		return t
+	}
+	t = s.wordParens.ReplaceAllString(t, "")
+	// Even segments are prose, odd ones inside a code span; a fence's
+	// three backticks keep the parity, an unclosed span runs to the end.
+	segs := strings.Split(t, "`")
+	for i := 0; i < len(segs); i += 2 {
+		segs[i] = s.bareParens.ReplaceAllString(segs[i], "")
+	}
+	return s.afterWord.ReplaceAllString(strings.Join(segs, "`"), "$1")
+}
+
+// Review is p with the ids taken out of every finding's headline and
+// comment, the summary's prose and the review focus, on copies; n counts
+// the texts changed.
+func (s *RuleIDStripper) Review(p ParsedReview) (out ParsedReview, n int) {
+	out = p
+	if s == nil {
+		return out, 0
+	}
+	strip := func(t string) string {
+		u := s.Text(t)
+		if u != t {
+			n++
+		}
+		return u
+	}
+	out.Findings = make([]ReviewFinding, len(p.Findings))
+	for i, f := range p.Findings {
+		f.Comment = strip(f.Comment)
+		if f.Headline != nil {
+			h := strip(*f.Headline)
+			f.Headline = &h
+		}
+		out.Findings[i] = f
+	}
+	sum := &out.Summary
+	sum.Overview = strip(sum.Overview)
+	sum.LatestPush = strip(sum.LatestPush)
+	sum.SecurityPerformance = strip(sum.SecurityPerformance)
+	sum.TestCoverage = strip(sum.TestCoverage)
+	sum.VerdictRationale = strip(sum.VerdictRationale)
+	sum.Strengths = make([]string, len(p.Summary.Strengths))
+	for i, v := range p.Summary.Strengths {
+		sum.Strengths[i] = strip(v)
+	}
+	out.Focus = make([]FocusItem, len(p.Focus))
+	for i, f := range p.Focus {
+		f.Why = strip(f.Why)
+		out.Focus[i] = f
+	}
+	return out, n
+}
+
 // BlockingOutcome is what became of a finding the model marked with
 // `blocking_rule`. The values are log and findings-row vocabulary
 // (findings.blocking_outcome): do not reword them.
