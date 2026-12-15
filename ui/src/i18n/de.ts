@@ -434,6 +434,22 @@ export const de = {
     question: "Antwort auf eine Erwähnung",
     fix: "Auto-Fix eines Findings",
   },
+  blockingOutcome: {
+    task: "Task",
+    downgraded_unknown_rule: "Kommentar: keine solche Regel für diese Datei",
+    downgraded_severity: "Kommentar: ein Vorschlag blockiert nie",
+    downgraded_confidence: "Kommentar: Confidence unter 90",
+    downgraded_cap: "Kommentar: mehr als 3 Tasks pro Review",
+    downgraded_tasks_off: "Kommentar: Tasks ausgeschaltet",
+    downgraded_task_failed: "Kommentar: Bitbucket lehnte den Task ab",
+  },
+  claimPosted: {
+    posted: "geposted",
+    failed: "Posten fehlgeschlagen",
+    repeat: "schon geposted",
+    cut: "über dem Kommentar-Limit",
+    dropped: "von der Validierung verworfen",
+  },
   decision: {
     dropped: "verworfen",
     repeat: "schon geposted",
@@ -484,6 +500,29 @@ export const de = {
       probe_cap: "nicht jeder Ordner geprüft, zu viele in diesem PR",
       unreadable: "abgebrochen, Bitbucket-Fehler",
     },
+    blockingTitle: "Blocking-Regeln",
+    blockingSource: "Root-Regeln aus",
+    blockingRead: {
+      ok: "{{name}} auf {{branch}}",
+      missing: "{{name}} fehlt auf {{branch}}",
+      unreadable:
+        "{{name}} auf {{branch}} nicht lesbar: diesmal keine Root-Regeln",
+    },
+    blockingRules: "Regeln",
+    blockingCount_one: "{{count}} Regel ({{root}} Root, {{nested}} nested)",
+    blockingCount_other: "{{count}} Regeln ({{root}} Root, {{nested}} nested)",
+    blockingNone: "keine mit [blocking] markiert",
+    blockingOver_one:
+      "{{count}} weitere über dem Limit von {{max}}, als normale Regel",
+    blockingOver_other:
+      "{{count}} weitere über dem Limit von {{max}}, als normale Regeln",
+    blockingRule: "Regel",
+    blockingFrom: "Aus",
+    blockingNested: "{{path}} am PR-Head, gilt nur für {{dir}}",
+    blockingNoClaims:
+      "Das Modell hat kein Finding einer Blocking-Regel zugeordnet.",
+    blockingConfidence: "Confidence",
+    blockingOutcome: "Ergebnis",
     ticket: "Jira-Ticket",
     parentTicket: "Übergeordnetes Ticket",
     earlierFindings: "Frühere Findings mitgeschickt",

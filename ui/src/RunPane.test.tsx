@@ -373,6 +373,114 @@ describe("RunPane", () => {
     expect(screen.getByText("stopped, Bitbucket error")).toBeDefined();
   });
 
+  // "My rule does not block": where the root rules were read, each rule
+  // with its file, and every claim with what code made of it.
+  it("shows the blocking rules and claims", async () => {
+    serve(RUN, {
+      ...detail,
+      detail: {
+        ...record,
+        blocking: {
+          branch: "main",
+          root_read: "ok",
+          rules: [
+            { id: "B1", text: "No SQL in controllers." },
+            {
+              id: "B2",
+              text: "Money is integer cents.",
+              dir: "services/pay/",
+              path: "services/pay/AGENTS.md",
+            },
+          ],
+          over: 1,
+          claims: [
+            {
+              file: "a.go",
+              line: 2,
+              rule: "B1",
+              rule_text: "No SQL in controllers.",
+              severity: "issue",
+              confidence: 85,
+              outcome: "downgraded_confidence",
+              posted: "posted",
+            },
+          ],
+        },
+      },
+    });
+    render(<RunPane token={TOK} n={2} />);
+
+    expect(await screen.findByText("Blocking rules")).toBeDefined();
+    expect(screen.getByText("2 rules (1 root, 1 nested)")).toBeDefined();
+    expect(
+      screen.getByText("1 more past the cap of 10, left plain"),
+    ).toBeDefined();
+    expect(screen.getByText("No SQL in controllers.")).toBeDefined();
+    expect(
+      screen.getByText(
+        "services/pay/AGENTS.md at the PR head, covers services/pay/ only",
+      ),
+    ).toBeDefined();
+    expect(screen.getByText("a.go:2")).toBeDefined();
+    expect(screen.getByText("comment: confidence under 90")).toBeDefined();
+  });
+
+  // A target branch without the file says so; with no rule there is no
+  // claims line.
+  it("says the rules file is missing on the target", async () => {
+    serve(RUN, {
+      ...detail,
+      detail: {
+        ...record,
+        blocking: {
+          branch: "main",
+          root_read: "missing",
+          rules: [],
+          over: 0,
+          claims: [],
+        },
+      },
+    });
+    render(<RunPane token={TOK} n={2} />);
+
+    expect(await screen.findByText("AGENTS.md missing on main")).toBeDefined();
+    expect(screen.getByText("none marked [blocking]")).toBeDefined();
+    expect(
+      screen.queryByText("The model tied no finding to a blocking rule."),
+    ).toBeNull();
+  });
+
+  // The model never answered: its rules, but no word on claims.
+  it("says nothing about claims on an unanswered run", async () => {
+    serve(RUN, {
+      ...detail,
+      detail: {
+        ...record,
+        blocking: {
+          branch: "main",
+          root_read: "ok",
+          rules: [{ id: "B1", text: "No SQL in controllers." }],
+          over: 0,
+          claims: null,
+        },
+      },
+    });
+    render(<RunPane token={TOK} n={2} />);
+
+    expect(await screen.findByText("No SQL in controllers.")).toBeDefined();
+    expect(
+      screen.queryByText("The model tied no finding to a blocking rule."),
+    ).toBeNull();
+  });
+
+  it("shows no blocking card on a record from before it", async () => {
+    serve(RUN, { ...detail, detail: record });
+    render(<RunPane token={TOK} n={2} />);
+
+    expect(await screen.findByText("Context")).toBeDefined();
+    expect(screen.queryByText("Blocking rules")).toBeNull();
+  });
+
   // The summary shows only proven requirements; this card is the one place a
   // requirement the model called unmet, or proved with a removed line, is
   // seen, with its reason in words.
