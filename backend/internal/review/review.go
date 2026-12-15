@@ -605,6 +605,14 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 		return
 	}
 
+	// The blocking rules' ids are the model's alone: out of every text the
+	// PR's people read, before anything is validated, posted or stored.
+	var stripped int
+	result.Review, stripped = inference.NewRuleIDStripper(plan.blockingRules).Review(result.Review)
+	if stripped > 0 {
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d text(s) named a blocking rule by its id, the id taken out", prTag, stripped))
+	}
+
 	// 20. Drop findings whose evidence or line the prompt's diffs do not
 	// bear out, then dedup against what earlier runs already posted.
 	v := r.validateFindings(ctx, prTag, result.Review.Findings, plan.anchors)
