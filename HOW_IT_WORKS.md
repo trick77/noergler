@@ -365,6 +365,12 @@ failure fails it like a comment, since the task may exist. A claim that fails
 the check is a plain comment that does not name the rule. Nothing is
 dropped for its claim. Each claim is one log line (rule, confidence,
 outcome) and its rule text and outcome are kept on the finding's row.
+Every review logs how many rules it found (none included) and how the
+target's file read (ok, missing, unreadable); the run page's "Blocking
+rules" card shows the same, each rule with the file it came from, and
+every claim with its outcome and what became of the finding (posted,
+repeat, cut, dropped), so a rule that "does not block" shows where it
+stopped.
 The task blocks the merge where the repo's "incomplete tasks" merge check
 is on, and the summary counts and marks open tasks. Counted, a task is a
 task and never a finding: the run's `findings_posted` leaves it out, its

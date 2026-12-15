@@ -38,6 +38,51 @@ type Pipeline struct {
 	// cumulative fetch failed, or a record from before it existed). The run
 	// page never shows it.
 	PRScope *PRScope `json:"pr_scope,omitempty"`
+	// Blocking is the review's blocking rules and what became of each
+	// claim the model made on one, for "my rule does not block" questions;
+	// nil on runs from before it was recorded.
+	Blocking *BlockingFacts `json:"blocking,omitempty"`
+}
+
+// BlockingFacts is where the review read its blocking rules, which it
+// found and every claim the model made on one.
+type BlockingFacts struct {
+	// Branch is the target branch the root rules were read from.
+	Branch string `json:"branch"`
+	// RootRead is how the root rules file read there: "ok", "missing"
+	// (404) or "unreadable" (any other failure: no root rules this run).
+	RootRead string             `json:"root_read"`
+	Rules    []BlockingRuleFact `json:"rules"`
+	// Over is how many marked rules were past the cap, left plain.
+	Over int `json:"over"`
+	// Claims is null on a run the model never answered (failed, timed
+	// out), empty when it answered and tied nothing to a rule.
+	Claims []BlockingClaimFact `json:"claims"`
+}
+
+// BlockingRuleFact is one rule as the prompt listed it. Path is the
+// nested rules file it came from, read at the PR head; empty for the
+// root's, read on Branch.
+type BlockingRuleFact struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Dir  string `json:"dir,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
+// BlockingClaimFact is one finding the model said violates a rule. Rule
+// is the id as the model gave it, RuleText the rule it names (empty for an
+// unknown id). Outcome is inference.BlockingOutcome's vocabulary; Posted is
+// "posted", "failed", "repeat", "cut" or "dropped".
+type BlockingClaimFact struct {
+	File       string `json:"file"`
+	Line       int    `json:"line"`
+	Rule       string `json:"rule"`
+	RuleText   string `json:"rule_text,omitempty"`
+	Severity   string `json:"severity"`
+	Confidence *int   `json:"confidence,omitempty"`
+	Outcome    string `json:"outcome"`
+	Posted     string `json:"posted"`
 }
 
 // PRScope is the whole PR's reviewable files and lines, counted as the
