@@ -372,12 +372,12 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// nothing: its open tasks go.
 	// Under the run's one name (md.name), never a fresh read of the setting:
 	// a rename mid-run must not 404 here and resolve every root task.
-	rulesMD, rulesKnown := r.targetAgentsMD(ctx, project, repo, pr.ToRef.Branch(), md.name)
+	rulesMD, rulesRead := r.targetAgentsMD(ctx, project, repo, pr.ToRef.Branch(), md.name)
 	// The nested files' rules join them, from the PR head (blockingRules):
 	// every file found, one left out of the prompt over the token limit too,
 	// since its rules still hold.
-	blockingRules, markedRules := r.blockingRules(ctx, prTag, md.name, rulesMD, nested)
-	existing = r.retireRemovedRules(ctx, key, prTag, sourceCommit, md.name, existing, markedRules, rulesKnown)
+	blockingRules, markedRules, blockingFacts := r.blockingRules(ctx, prTag, md.name, pr.ToRef.Branch(), rulesRead, rulesMD, nested)
+	existing = r.retireRemovedRules(ctx, key, prTag, sourceCommit, md.name, existing, markedRules, rulesRead != rootUnreadable)
 	// Only an incremental review may retire a finding: on a full one every
 	// PR line is an added line, the buggy one too, so nothing would prove a
 	// fix. No id listed, nothing to claim.
@@ -446,6 +446,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		Moved:            []store.MovedFinding{},
 		PreExisting:      []store.PreExistingBug{},
 		Commit:           sourceCommit,
+		Blocking:         blockingFacts,
 	}
 	// Names only: BuildRelationships emits one relationship per defining
 	// file, and the card lists a name once even when two files define it.
@@ -653,8 +654,12 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// real task sorts first. Then a plain finding on a task resolved for its
 	// rule's sake is a repeat after all (holdBackRetired): only the task
 	// may come back.
+	if plan.detail.Blocking != nil {
+		plan.detail.Blocking.Claims = []store.BlockingClaimFact{}
+	}
 	deduped, repeats, retired := dedupe(decideBlocking(v.Kept, plan.blockingRules), slices.Concat(unfixed, applied), plan.anchors)
 	capTasks(deduped, r.tasksOn())
+	capTasks(repeats, r.tasksOn()) // logged as a kept claim would be
 	deduped, held := holdBackRetired(deduped, retired)
 	repeats = append(repeats, held...)
 	for _, f := range repeats {
@@ -662,7 +667,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: finding on %s:%d (%s) already posted by an earlier run, not posted again",
 			prTag, f.File, f.Line, f.Severity))
 	}
-	r.logBlockingNotPosted(ctx, prTag, repeats, "a repeat of an earlier finding")
+	r.logBlockingNotPosted(ctx, prTag, plan.detail, repeats, "repeat")
 	// 21. Sort by severity and cap.
 	findings, cut := sortAndLimit(deduped, r.cfg.MaxComments)
 	if len(cut) > 0 {
@@ -671,7 +676,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: finding on %s:%d (%s) over the %d-comment cap, not posted",
 				prTag, f.File, f.Line, f.Severity, r.cfg.MaxComments))
 		}
-		r.logBlockingNotPosted(ctx, prTag, cut, "over the comment cap")
+		r.logBlockingNotPosted(ctx, prTag, plan.detail, cut, "cut")
 	}
 	// The verdict follows the PR summary's findings, both halves, once. The
 	// new ones uncapped: a finding over the comment cap is still a finding
@@ -684,7 +689,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	}
 	droppedClaims := decideBlocking(dropped, plan.blockingRules)
 	capTasks(droppedClaims, r.tasksOn()) // logged as a kept claim would be
-	r.logBlockingNotPosted(ctx, prTag, droppedClaims, "dropped by validation")
+	r.logBlockingNotPosted(ctx, prTag, plan.detail, droppedClaims, "dropped")
 	reviewSummary := inference.SettleVerdict(result.Review.Summary, earlierOpen, deduped, dropped,
 		!plan.existingUnknown, plan.lang)
 	plan.detail.Verdict = &store.VerdictChange{Model: result.Review.Summary.VerdictDecision, Posted: reviewSummary.VerdictDecision}
@@ -703,7 +708,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// from the slice length.
 	labels := render.CriterionLabels(plan.ticket, plan.parentTicket)
 	postedIDs, postedCount, failed := r.postInlineComments(ctx, plan.lang, labels, project, repo, plan.prID, findings)
-	r.logBlocking(ctx, prTag, findings, postedIDs)
+	r.logBlocking(ctx, prTag, plan.detail, findings, postedIDs)
 	// The summary counts and marks only tasks known to be on the PR: a
 	// failed post may or may not have left one (postInlineComments), so it
 	// is listed as a plain finding there. Its outcome stays as logged.

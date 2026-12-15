@@ -72,29 +72,45 @@ func capTasks(findings []inference.ReviewFinding, tasksOn bool) {
 // logBlocking writes one line per finding the model marked that this run
 // tried to post (user, 2026-11-15: the threshold is to be tuned on these):
 // rule, confidence and outcome. logBlockingNotPosted covers the rest, so
-// every claim gets its line.
-func (r *Reviewer) logBlocking(ctx context.Context, prTag string, findings []inference.ReviewFinding, ids []int) {
+// every claim gets its line, and its entry on the run page (d).
+func (r *Reviewer) logBlocking(ctx context.Context, prTag string, d *store.Pipeline, findings []inference.ReviewFinding, ids []int) {
 	for i, f := range findings {
-		posted := "posted"
+		posted, code := "posted", "posted"
 		if ids[i] == 0 {
-			posted = "not posted (failed)"
+			posted, code = "not posted (failed)", "failed"
 		}
-		r.logClaim(ctx, prTag, f, posted)
+		r.logClaim(ctx, prTag, d, f, posted, code)
 	}
+}
+
+// notPostedWhy is the log wording of a claim that never reached the post,
+// by its run page code.
+var notPostedWhy = map[string]string{
+	"repeat":  "a repeat of an earlier finding",
+	"cut":     "over the comment cap",
+	"dropped": "dropped by validation",
 }
 
 // logBlockingNotPosted is logBlocking for marked findings that never reached
-// the post: dropped by validation, repeats, cut by the comment cap.
-func (r *Reviewer) logBlockingNotPosted(ctx context.Context, prTag string, findings []inference.ReviewFinding, why string) {
+// the post: dropped by validation, repeats, cut by the comment cap (code,
+// a key of notPostedWhy).
+func (r *Reviewer) logBlockingNotPosted(ctx context.Context, prTag string, d *store.Pipeline, findings []inference.ReviewFinding, code string) {
 	for _, f := range findings {
-		r.logClaim(ctx, prTag, f, "not posted ("+why+")")
+		r.logClaim(ctx, prTag, d, f, "not posted ("+notPostedWhy[code]+")", code)
 	}
 }
 
-// logClaim is one marked finding's line, after decideBlocking.
-func (r *Reviewer) logClaim(ctx context.Context, prTag string, f inference.ReviewFinding, posted string) {
+// logClaim is one marked finding's line, after decideBlocking, and its
+// claim on the run page's record.
+func (r *Reviewer) logClaim(ctx context.Context, prTag string, d *store.Pipeline, f inference.ReviewFinding, posted, code string) {
 	if !f.Marked() {
 		return
+	}
+	if d != nil && d.Blocking != nil {
+		d.Blocking.Claims = append(d.Blocking.Claims, store.BlockingClaimFact{
+			File: f.File, Line: f.Line, Rule: strings.TrimSpace(*f.BlockingRule), RuleText: f.BlockingText,
+			Severity: f.Severity, Confidence: f.Confidence, Outcome: string(f.Blocking), Posted: code,
+		})
 	}
 	outcome, rule := f.Blocking, f.BlockingText
 	switch {
@@ -220,55 +236,72 @@ func (r *Reviewer) stillMarked(ctx context.Context, key store.PRKey, prTag, comm
 
 // targetAgentsMD is the target branch's AGENTS.md, where the blocking rules
 // come from: a PR that deletes a marker must not unblock itself, and one
-// that adds a rule gets it once merged. known is false on any failure but
-// a 404 (no AGENTS.md there): an unread file is no proof a rule left.
+// that adds a rule gets it once merged. read is how it went, the run
+// page's vocabulary: "ok", "missing" (a 404: no AGENTS.md there) or
+// "unreadable" (any other failure, no branch included). Only "unreadable"
+// is unknown: an unread file is no proof a rule left.
 // Read on every review, tasks on or off: the rules also go to the prompt.
 //
 // name is the run's rules file name (the team's choice): renamed before the
 // file is, a 404 here resolves the open blocking tasks as a deleted file
 // would (user, 2026-11-23: documented, not prevented).
-func (r *Reviewer) targetAgentsMD(ctx context.Context, project, repo, branch, name string) (string, bool) {
+func (r *Reviewer) targetAgentsMD(ctx context.Context, project, repo, branch, name string) (body, read string) {
 	if branch == "" {
-		return "", false
+		return "", rootUnreadable
 	}
 	body, err := r.bitbucket.FetchFileContent(ctx, project, repo, branch, name)
 	switch {
 	case bitbucket.Status(err) == http.StatusNotFound:
-		return "", true
+		return "", rootMissing
 	case err != nil:
 		if ctx.Err() == nil {
 			r.log.WarnContext(ctx, fmt.Sprintf("%s of %s unreadable: no blocking rules this review, no task resolved for a removed one: %v", name, branch, err))
 		}
-		return "", false
+		return "", rootUnreadable
 	}
-	return body, true
+	return body, rootOK
 }
+
+// How the target's rules file read (store.BlockingFacts.RootRead).
+const (
+	rootOK         = "ok"
+	rootMissing    = "missing"
+	rootUnreadable = "unreadable"
+)
 
 // blockingRules reads the review's rules off the target branch's root
 // AGENTS.md and the nested ones the PR head carries (in path order), root
-// first, and logs them. A nested file's rules are read at the PR head, not
+// first, and logs them: one line every review, none found included, so a
+// rule that "does not block" shows whether it was read at all. A nested
+// file's rules are read at the PR head, not
 // the target: no Bitbucket call beyond the ones the prompt made, and a PR
 // that deletes its own nested rule unblocks itself, accepted (user,
 // 2026-11-22: "das ist jetzt wirklich nicht wichtig"). rootMarked is every
 // rule text the root marks exactly as BlockingRule.Text holds it
 // (normalized and capped, so the stored BlockingRule of a finding
-// matches), past the cap too, for retireRemovedRules.
-func (r *Reviewer) blockingRules(ctx context.Context, prTag, name, agentsMD string, nested []nestedAgentsMD) (rules []inference.BlockingRule, rootMarked map[string]bool) {
+// matches), past the cap too, for retireRemovedRules. facts is the run
+// page's record of them, its claims still to come (logClaim).
+func (r *Reviewer) blockingRules(ctx context.Context, prTag, name, branch, read, agentsMD string, nested []nestedAgentsMD) (rules []inference.BlockingRule, rootMarked map[string]bool, facts *store.BlockingFacts) {
 	sources := []inference.RuleSource{{Text: agentsMD}}
 	for _, n := range nested {
 		sources = append(sources, inference.RuleSource{Dir: n.Dir, Text: n.Content})
 	}
 	rules, over := inference.ExtractBlockingRulesFrom(sources)
-	if len(rules) > 0 {
-		root := 0
-		for _, rule := range rules {
-			if rule.Dir == "" {
-				root++
-			}
+	// Claims stay nil (null) until the model answered (post): a run that
+	// failed or timed out never says the model tied nothing to a rule.
+	facts = &store.BlockingFacts{Branch: branch, RootRead: read, Rules: []store.BlockingRuleFact{}, Over: len(over)}
+	root := 0
+	for _, rule := range rules {
+		fact := store.BlockingRuleFact{ID: rule.ID, Text: rule.Text, Dir: rule.Dir}
+		if rule.Dir == "" {
+			root++
+		} else {
+			fact.Path = rule.Dir + name
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d blocking rule(s): %d in the root %s, %d in nested ones",
-			prTag, len(rules), root, name, len(rules)-root))
+		facts.Rules = append(facts.Rules, fact)
 	}
+	r.log.InfoContext(ctx, fmt.Sprintf("%s: %d blocking rule(s): %d in the root %s of %s (%s), %d in nested ones",
+		prTag, len(rules), root, name, branch, read, len(rules)-root))
 	for _, rule := range rules {
 		if rule.Dir != "" {
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: blocking rule %s from %s%s covers %s only: %q", prTag, rule.ID, rule.Dir, name, rule.Dir, rule.Text))
@@ -288,5 +321,5 @@ func (r *Reviewer) blockingRules(ctx context.Context, prTag, name, agentsMD stri
 	for _, text := range rootOver {
 		rootMarked[text] = true
 	}
-	return rules, rootMarked
+	return rules, rootMarked, facts
 }
