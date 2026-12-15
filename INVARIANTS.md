@@ -323,9 +323,10 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   accepted. A nested rule covers its dir and below only, checked by code;
   out of scope = `downgraded_unknown_rule`, no outcome of its own.
   `ExtractBlockingRulesFrom`: root first, wrapped lines joined, fences
-  skipped, at most 10 shared, ids `B<n>` per review), the model only names
-  the rule a finding violates
-  (`blocking_rule`). `CheckBlocking` is blunt: id known, `issue`,
+  skipped, at most 10 shared, ids `B<n>` per review, never in posted text:
+  `RuleIDStripper`, findings, summary and focus), the model only names the rule a finding violates
+  (`blocking_rule`); a violation needs no failing input (prompt, user
+  2026-12-15). `CheckBlocking` is blunt: id known, `issue`,
   confidence >= 90; else a plain comment, never a drop. At most 3 tasks a
   review; cap and switches apply before the sort, then a task sorts first
   so the comment cap never cuts one (a downgraded claim takes no slot

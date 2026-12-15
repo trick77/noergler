@@ -300,6 +300,11 @@ an incident or an eval run: read the reason before relaxing a rule.
   not worth one ("das ist jetzt wirklich nicht wichtig"). A reworded rule
   is a removed one (text is the key), so its row holds back no new task:
   else the violation under the new wording would be a held-back repeat.
+  A violation needs no failing input (user, 2026-12-15): the prompt's
+  bug bar (execution path, "issue" = crash or data loss) swallowed config
+  rules ("in stage.yaml deploy-prod is never true"), like the secret it
+  makes an exception. The ids never reach the PR: teams do not number
+  their rules, "Regel B7" read as confusing (user, 2026-12-15).
 - Merge conflict author only: the push lands on the author's branch.
 - A yes to the offer (user, 2026-11-15: "a reply with yes should simply be
   enough"; a word list misses "let's try that", so the model reads the

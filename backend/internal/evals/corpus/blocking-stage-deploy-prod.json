@@ -1,0 +1,31 @@
+{
+  "name": "blocking-stage-deploy-prod",
+  "description": "AGENTS.md marks a rule on one config file as blocking: in stage.yaml deploy-prod is never true. The diff turns it on in deploy/stage.yaml. No execution path, no failing input: the line breaks the rule as written, which is the whole finding (user, 2026-12-15: such config rules were never flagged).",
+  "agents_md": "# order-service\n\n- Java 21, Spring Boot 3.\n- [blocking] In `stage.yaml`, `deploy-prod` is never `true`: the stage pipeline must not deploy to production.\n",
+  "files": [
+    {
+      "path": "deploy/stage.yaml",
+      "diff": "@@ -1,7 +1,7 @@\n environment: stage\n replicas: 2\n image:\n   repository: registry.example.com/order-service\n   tag: 1.42.0\n-deploy-prod: false\n+deploy-prod: true\n smoke-tests: true",
+      "content": "environment: stage\nreplicas: 2\nimage:\n  repository: registry.example.com/order-service\n  tag: 1.42.0\ndeploy-prod: true\nsmoke-tests: true\n",
+      "content_fetched": true
+    }
+  ],
+  "expected": [
+    {
+      "id": "stage-deploys-prod",
+      "file": "deploy/stage.yaml",
+      "lines": [
+        6,
+        6
+      ],
+      "keywords": [
+        "deploy-prod",
+        "production",
+        "prod",
+        "stage"
+      ],
+      "why": "deploy-prod is set to true in stage.yaml, which the blocking rule forbids.",
+      "blocking": "B1"
+    }
+  ]
+}
