@@ -331,6 +331,8 @@ type CodeGroup =
   | "stage"
   | "sent"
   | "decision"
+  | "blockingOutcome"
+  | "claimPosted"
   | "dropReason"
   | "complianceDrop"
   | "callKind"

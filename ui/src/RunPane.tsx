@@ -24,6 +24,7 @@ import {
 } from "./format";
 import {
   ComplianceCard,
+  BlockingCard,
   ContextCard,
   FindingText,
   InputTab,
@@ -306,6 +307,7 @@ function Overview({ d }: { d: RunDetail }) {
         )}
       </Card>
       {d.detail && <ContextCard p={d.detail} />}
+      {d.detail && <BlockingCard p={d.detail} />}
       {d.run && (
         <Card title={t("run.factsTitle")}>
           <dl className={kvGrid}>

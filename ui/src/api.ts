@@ -452,6 +452,32 @@ export interface RunPipeline {
   }[];
   /** Requests per upstream, by name. */
   http: { upstream: string; calls: number }[];
+  /** The review's blocking rules and every claim the model made on one.
+   *  Absent on records from before it was recorded. */
+  blocking?: {
+    /** The target branch the root rules were read from. */
+    branch: string;
+    root_read: "ok" | "missing" | "unreadable";
+    /** dir and path only on a nested file's rule, read at the PR head. */
+    rules: { id: string; text: string; dir?: string; path?: string }[];
+    /** Marked rules past the cap, left plain guidelines. */
+    over: number;
+    /** null on a run the model never answered. */
+    claims:
+      | {
+          file: string;
+          line: number;
+          /** The id as the model gave it. */
+          rule: string;
+          /** Absent for an id that names no rule. */
+          rule_text?: string;
+          severity: string;
+          confidence?: number;
+          outcome: string;
+          posted: string;
+        }[]
+      | null;
+  };
 }
 
 /** RunCall is what the AI Gateway reported about the call. Lanes at six

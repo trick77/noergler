@@ -201,6 +201,134 @@ export function ContextCard({ p }: { p: RunPipeline }) {
   );
 }
 
+/** BlockingCard answers "my [blocking] rule does not block": where the
+ *  root rules were read, which rules the review found, and every claim the
+ *  model made on one with what code made of it. Old records carry none. */
+export function BlockingCard({ p }: { p: RunPipeline }) {
+  const { t } = useTranslation();
+  const b = p.blocking;
+  if (!b) return null;
+  const name = p.agents_md.name ?? "AGENTS.md";
+  const root = b.rules.filter((r) => !r.dir).length;
+  return (
+    <Card title={t("run.blockingTitle")}>
+      <dl className="grid grid-cols-1 gap-x-7 sm:grid-cols-2">
+        <KV
+          k={t("run.blockingSource")}
+          v={t(`run.blockingRead.${b.root_read}`, {
+            name,
+            branch: b.branch,
+            defaultValue: b.root_read,
+          })}
+        />
+        <KV
+          k={t("run.blockingRules")}
+          v={
+            <>
+              {b.rules.length === 0
+                ? t("run.blockingNone")
+                : t("run.blockingCount", {
+                    count: b.rules.length,
+                    root,
+                    nested: b.rules.length - root,
+                  })}
+              {b.over > 0 && (
+                <div className="text-[12px] text-faint">
+                  {/* inference.MaxBlockingRules */}
+                  {t("run.blockingOver", { count: b.over, max: 10 })}
+                </div>
+              )}
+            </>
+          }
+        />
+      </dl>
+      {b.rules.length > 0 && (
+        <TableScroll>
+          <table className={table + " mt-3"}>
+            <thead>
+              <tr>
+                <th className={th + " w-px"}>ID</th>
+                <th className={th}>{t("run.blockingRule")}</th>
+                <th className={th}>{t("run.blockingFrom")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {b.rules.map((r) => (
+                <tr key={r.id}>
+                  <td className={tdTag}>{r.id}</td>
+                  <td className={td}>{r.text}</td>
+                  <td className={td + " text-[12.5px] text-muted"}>
+                    {r.dir
+                      ? t("run.blockingNested", {
+                          path: r.path ?? r.dir,
+                          dir: r.dir,
+                        })
+                      : t("run.blockingRead.ok", { name, branch: b.branch })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
+      )}
+      {b.claims && b.claims.length > 0 ? (
+        <TableScroll>
+          <table className={table + " mt-3"}>
+            <thead>
+              <tr>
+                <th className={th + " w-px"}>{t("run.severity")}</th>
+                <th className={th + " w-px"}>{t("run.where")}</th>
+                <th className={th + " w-px"}>{t("run.blockingRule")}</th>
+                <th className={thNum + " w-px"}>
+                  {t("run.blockingConfidence")}
+                </th>
+                <th className={th}>{t("run.blockingOutcome")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {b.claims.map((c, i) => (
+                <tr key={`${c.file}:${c.line}:${i}`}>
+                  <SeverityCell severity={c.severity} />
+                  <td className={tdTag + " text-muted"}>
+                    {c.file}:{c.line}
+                  </td>
+                  <td className={tdTag} title={c.rule_text}>
+                    {c.rule}
+                  </td>
+                  <td className={tdNum}>{c.confidence ?? "—"}</td>
+                  <td className={td + " text-[12.5px]"}>
+                    <span
+                      className={
+                        c.outcome === "task" ? "text-ink" : "text-danger-ink"
+                      }
+                    >
+                      {known("blockingOutcome", c.outcome)
+                        ? t(`blockingOutcome.${c.outcome}`)
+                        : c.outcome}
+                    </span>
+                    <div className="text-[11.5px] text-faint">
+                      {known("claimPosted", c.posted)
+                        ? t(`claimPosted.${c.posted}`)
+                        : c.posted}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
+      ) : (
+        b.claims &&
+        b.rules.length > 0 && (
+          <p className="mt-3 text-[13.5px] text-muted">
+            {t("run.blockingNoClaims")}
+          </p>
+        )
+      )}
+    </Card>
+  );
+}
+
 /** The prompt's variable parts in the order review.txt carries them: the
  *  stable context, then the files, then what changes run to run. The
  *  template's own text runs between them all and is listed first as one
