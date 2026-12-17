@@ -32,11 +32,20 @@ const (
 	// PlaceholderApplyOffer is whether this answer may offer to apply its
 	// suggestion. Per question, so below the diff (prefix cache).
 	PlaceholderApplyOffer = "{apply_offer}"
+	// PlaceholderQuestionLocation is the code line the question sits on.
+	// Per question, so below the diff (prefix cache).
+	PlaceholderQuestionLocation = "{question_location}"
 )
 
 // NoParentComment is what {parent_comment} becomes on a top-level mention,
 // a reply under the summary, or a parent that could not be read.
 const NoParentComment = "_None._"
+
+// NoQuestionLocation is what {question_location} becomes when no line is
+// known: a general comment, but also a reply deep in an inline thread
+// (Bitbucket anchors only the root), an old-side or orphaned line, or a
+// failed fetch. Unknown, never "not on a line": the code may be right there.
+const NoQuestionLocation = "_Unknown._"
 
 // What {apply_offer} becomes. Code applies an answer only on a code line
 // (answerfix.go); an offer anywhere else is a promise the next reply
@@ -78,6 +87,9 @@ type MentionPromptRequest struct {
 	// ParentComment is the rendered comment the mention replies to, or
 	// empty.
 	ParentComment string
+	// QuestionLocation is the rendered code line the question sits on, or
+	// empty.
+	QuestionLocation string
 	// AskerFirstName is the asker's first name, or empty when unknown.
 	AskerFirstName string
 	// Appliable is an answer "apply it" under it would apply: only then
@@ -110,8 +122,13 @@ func RenderMentionPrompt(req MentionPromptRequest) string {
 	if req.Appliable {
 		applyOffer = ApplyOfferYes
 	}
+	location := req.QuestionLocation
+	if location == "" {
+		location = NoQuestionLocation
+	}
 	return strings.NewReplacer(
 		PlaceholderApplyOffer, applyOffer,
+		PlaceholderQuestionLocation, location,
 		PlaceholderQuestion, req.Question,
 		PlaceholderAskerName, askerName,
 		PlaceholderParentComment, parentComment,
