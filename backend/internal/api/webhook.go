@@ -180,7 +180,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	if reviewEventKeys[eventKey] {
 		from, to := payload.PullRequest.FromRef.Branch(), payload.PullRequest.ToRef.Branch()
 		if list := team.ExcludedBranch(from, to); list != "" {
-			d.Log.InfoContext(ctx, "webhook ignored: branch matches "+list,
+			d.Log.InfoContext(ctx, "webhook ignored: branch excluded", "list", list,
 				"project", project, "repo", repo, "pr_id", payload.PullRequest.ID, "from", from, "to", to)
 			httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", "branch excluded by the team's " + list})
 			return
@@ -334,8 +334,8 @@ func (d Deps) dispatch(ctx context.Context, w http.ResponseWriter, rt *teams.Run
 				return
 			}
 			if reply {
-				d.Log.InfoContext(ctx, "reply without "+trigger+", checked for a finding or summary thread",
-					"comment_id", commentID, "parent_id", p.CommentParentID)
+				d.Log.InfoContext(ctx, "reply without mention, checked for a finding or summary thread",
+					"trigger", trigger, "comment_id", commentID, "parent_id", p.CommentParentID)
 				d.Queue.SubmitJob(key, slug, "finding-reply", func(ctx context.Context, sched teams.Scheduler) bool {
 					_, handedOff := rv.HandleFindingReply(ctx, p, slug, sched)
 					return handedOff
@@ -343,11 +343,11 @@ func (d Deps) dispatch(ctx context.Context, w http.ResponseWriter, rt *teams.Run
 				httpx.WriteJSON(w, http.StatusOK, accepted{Status: "accepted", Reason: "reply", Queue: "queued"})
 				return
 			}
-			d.Log.InfoContext(ctx, "comment ignored: no "+trigger, "comment_id", commentID)
+			d.Log.InfoContext(ctx, "comment ignored: no mention", "trigger", trigger, "comment_id", commentID)
 			httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", "comment without mention"})
 			return
 		}
-		d.Log.InfoContext(ctx, "comment mentions "+trigger, "comment_id", commentID)
+		d.Log.InfoContext(ctx, "comment mentions the bot", "trigger", trigger, "comment_id", commentID)
 		d.Queue.SubmitJob(key, slug, "mention", func(ctx context.Context, sched teams.Scheduler) bool {
 			// An @mention in a finding thread is about that finding: it is
 			// answered with it, unless it asks for a review or the thread is
