@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/trick77/noergler/internal/bitbucket"
+	"github.com/trick77/noergler/internal/diff"
 	"github.com/trick77/noergler/internal/httpstats"
 	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/lang"
@@ -246,6 +247,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		})
 	}
 	anchor := r.questionAnchor(ctx, key, prTag, comment.ID, payload.CommentParentID, parentC, parentBot, pr.FromRef.LatestCommit)
+	files, location := r.questionContext(ctx, prTag, rawDiff, files, anchor, pr.FromRef.LatestCommit)
 	// An answer under a reply of the fix flow is about that reply's answer
 	// too: "apply it" under it applies the answer, never this explanation.
 	source := 0
@@ -263,6 +265,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		TicketContext:    ticketContext,
 		PRDescription:    r.prDescription(ctx, prTag, pr),
 		ParentComment:    replied,
+		QuestionLocation: location,
 		AskerFirstName:   name,
 		// Under a reply of the fix flow "apply it" applies that reply's
 		// source answer, never this one: no offer there either.
@@ -294,6 +297,41 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	staged = true
 	sched.StageThen(ctx, key, team, infer, post)
 	return true
+}
+
+// questionContext renders the code line the question sits on, "" for none,
+// and, when that line is in a file the Q&A does not show (skipped as
+// non-reviewable or oversized: a package.json, a lockfile), adds the hunk
+// around it to files, bounded (diff.HunkExcerpt), never the whole file: the
+// review's filter stays as it is. An anchor counted on another commit names
+// its file only: its number may point at other code.
+func (r *Reviewer) questionContext(ctx context.Context, prTag, rawDiff string, files []diff.FileReviewData,
+	a *store.BotReplyAnchor, head string) ([]diff.FileReviewData, string) {
+	if a == nil {
+		return files, ""
+	}
+	if a.Commit != head {
+		return files, "Location: " + a.Path
+	}
+	location := fmt.Sprintf("Location: %s:%d", a.Path, a.Line)
+	for _, f := range files {
+		if f.Path == a.Path {
+			return files, location
+		}
+	}
+	for _, fd := range diff.SplitByFile(rawDiff) {
+		if diff.ExtractPath(fd) != a.Path {
+			continue
+		}
+		excerpt := diff.HunkExcerpt(fd, a.Line, diff.ExcerptRadius, diff.ExcerptLineRunes)
+		if excerpt == "" {
+			break
+		}
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: question sits in a file not reviewed, excerpt of %s around line %d added",
+			prTag, a.Path, a.Line))
+		return append(files, diff.FileReviewData{Path: a.Path, Diff: excerpt}), location
+	}
+	return files, location
 }
 
 // mentionJob is what a Q&A's posting stage needs from its prepare. The

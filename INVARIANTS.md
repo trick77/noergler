@@ -429,6 +429,13 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   asker is not the one answered (user, 2026-10-20), and `guardName` cuts a
   leading address to the parent's author; the asker's own parent keeps the
   name. A code block the parent leaves open is closed with its own fence.
+- Q&A on a code line: the prompt names the line (below the diff, prefix
+  cache). On a file the Q&A does not show (skipped: `.json`, lockfiles;
+  oversized), only that line's hunk is added, cut to a window, every line
+  capped; never the whole file (megabytes), never a change to the review's
+  filter. An anchor counted on another commit names its file only, no
+  excerpt: its number points at other code. Without it, "was macht diese
+  Option?" on `package.json` got "the diff doesn't show enough" (2026-12-17).
 - Author's first name: questions (Q&A, `question` replies),
   `acknowledges` and `disputes` may use it, when natural, never must;
   `other` never (prompt asks, `guardName` cuts a leading one on

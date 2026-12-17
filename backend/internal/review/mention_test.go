@@ -363,8 +363,86 @@ func TestMentionClosesAnAuthorsOpenFence(t *testing.T) {
 
 	h.r.HandleMention(context.Background(), p, "platform", &inlineScheduler{})
 
-	if prompt := h.llm.Mentions[0].Prompt; !strings.Contains(prompt, "panic: nil map\n~~~\n\n## Can noergler") ||
+	if prompt := h.llm.Mentions[0].Prompt; !strings.Contains(prompt, "panic: nil map\n~~~\n\n## Where the question sits") ||
 		strings.Contains(prompt, "[... cut]") {
 		t.Errorf("the open fence was not closed:\n%s", prompt)
 	}
+}
+
+// pkgJSONDiff changes line 42 of a package.json, a file no review shows.
+const pkgJSONDiff = "diff --git a/package.json b/package.json\n" +
+	"--- a/package.json\n+++ b/package.json\n" +
+	"@@ -41,3 +41,3 @@\n" +
+	`     "serve": "ng serve",` + "\n" +
+	`-    "test": "ng test",` + "\n" +
+	`+    "test": "NODE_OPTIONS=--experimental-vm-modules ng test",` + "\n" +
+	`     "e2e": "npm run e2e",` + "\n"
+
+// A question on a line of a file the Q&A does not show (.json is skipped)
+// gets that line's hunk and its location, never silence about the diff; one
+// on a reviewed file gets the location only, the file is already there.
+func TestMentionShowsWhereTheQuestionSits(t *testing.T) {
+	ask := func(t *testing.T, path string, line int, ref func(*bitbucket.Comment)) string {
+		t.Helper()
+		h := newHarness(t, nil)
+		h.r.mentionTmpl = prompts.Mention
+		h.bb.prDiff = sampleDiff + pkgJSONDiff
+		h.bb.comments[77] = anchored(77, "alice", "@noergler was macht diese Option?", path, line)
+		if ref != nil {
+			ref(h.bb.comments[77])
+		}
+		h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "answer"}
+		h.r.HandleMention(context.Background(), mentionPayload("@noergler was macht diese Option?", "alice"), "platform", &inlineScheduler{})
+		if len(h.llm.Mentions) != 1 {
+			t.Fatalf("expected one mention call, got %d", len(h.llm.Mentions))
+		}
+		return h.llm.Mentions[0].Prompt
+	}
+
+	t.Run("skipped file", func(t *testing.T) {
+		prompt := ask(t, "package.json", 42, nil)
+		if !strings.Contains(prompt, "## File: package.json") || !strings.Contains(prompt, "--experimental-vm-modules") {
+			t.Errorf("prompt lacks the excerpt:\n%s", prompt)
+		}
+		if !strings.Contains(prompt, "42 +    \"test\"") {
+			t.Errorf("excerpt not numbered as the file:\n%s", prompt)
+		}
+		if !strings.Contains(prompt, "## Where the question sits\n\nLocation: package.json:42\n") {
+			t.Errorf("prompt lacks the location:\n%s", prompt)
+		}
+	})
+
+	t.Run("anchor counted on another commit", func(t *testing.T) {
+		prompt := ask(t, "package.json", 42, func(c *bitbucket.Comment) { c.Anchor.ToHash = "old1" })
+		if strings.Contains(prompt, "--experimental-vm-modules") {
+			t.Errorf("a drifted line must not pull an excerpt:\n%s", prompt)
+		}
+		if !strings.Contains(prompt, "Location: package.json\n") {
+			t.Errorf("prompt lacks the file:\n%s", prompt)
+		}
+	})
+
+	t.Run("reviewed file", func(t *testing.T) {
+		prompt := ask(t, "a.go", 2, nil)
+		if n := strings.Count(prompt, "## File: a.go"); n != 1 {
+			t.Errorf("a.go shown %d times, want once", n)
+		}
+		if strings.Contains(prompt, "## File: package.json") {
+			t.Error("an excerpt of a file the question is not on")
+		}
+		if !strings.Contains(prompt, "Location: a.go:2\n") {
+			t.Errorf("prompt lacks the location:\n%s", prompt)
+		}
+	})
+
+	t.Run("no code line", func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.r.mentionTmpl = prompts.Mention
+		h.bb.prDiff = sampleDiff + pkgJSONDiff
+		h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "answer"}
+		h.r.HandleMention(context.Background(), mentionPayload("@noergler was macht das?", "alice"), "platform", &inlineScheduler{})
+		if p := h.llm.Mentions[0].Prompt; !strings.Contains(p, inference.NoQuestionLocation) || strings.Contains(p, "## File: package.json") {
+			t.Errorf("general question:\n%s", p)
+		}
+	})
 }
