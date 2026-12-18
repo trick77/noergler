@@ -518,6 +518,17 @@ an incident or an eval run: read the reason before relaxing a rule.
   a team slot and deadlocks.
 - `Queue.Stop` fixpoint: holds are released by inference goroutines already
   waited for, so a key still held is one nothing will release.
+- Unchanged-diff skip and rewrite notice: each rewrite of a PR's history
+  forces a full re-review at full price, while Bitbucket can squash at
+  merge for free. The fingerprint keeps context lines: a rebase that changes
+  the surroundings can change what the code means, so only a pure squash or
+  a no-op rebase is skipped.
+- Notice threshold 3 and once per PR: a single needed rebase (a conflict
+  with the target) is normal. Weekly per pusher: the notice is a nudge, not
+  a nag, and a pusher with several PRs would otherwise be tagged on each.
+- Notice keyed by Bitbucket user id, not name: names can change. Tags the
+  pusher, not the author: the author did not necessarily push. Count, not
+  amount, in the text (owner's decision).
 
 ## Ops
 

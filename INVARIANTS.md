@@ -684,6 +684,32 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   naming a budget) is its own
   outcome: as `OutcomeError` at or below `trust.threshold`; above it, the
   `rate_limited` ignore (Prompt and findings).
+- PR diff fingerprint: SHA-256 of the full, unfiltered PR diff without
+  hunk-header line numbers and `index` lines; file headers, hunk order,
+  `+`/`-`, context lines and the function context after `@@` stay. A rebase
+  that changes the context is reviewed. Accepted: the same change moved
+  within one function under identical 3 context lines is not re-reviewed.
+- The fingerprint belongs to the reviewed commit only: the PR head is read
+  after the diff fetch; moved on, or cumulative diff unreadable -> NULL, and
+  the next push is reviewed.
+- Incremental path lost (`ErrHistoryRewritten`, merge commit in range, empty
+  range diff) and the full diff's fingerprint equals the stored one: no
+  review, no model call, no comment; `last_reviewed_commit` moves to the new
+  head; skip reason `pr_diff_unchanged`. `ErrHistoryRewritten` wraps
+  `ErrIncrementalDiffUnavailable`: a merge commit in range is not a rewrite.
+- `rewrite_full_reviews` counts completed full reviews run because history
+  was rewritten; never a target-branch merge, an unchanged-diff skip, a
+  mention or a first review.
+- Rewrite notice: counter >= 3, none on the PR yet, none to the pusher in
+  the last 7 days (instance-wide, across PRs and teams). Pusher = the
+  webhook actor, keyed by the payload's immutable Bitbucket user id (the
+  name only tags); never the author as a stand-in. No actor or no id -> no
+  notice, no reservation, a log line. Count only, never an amount; language
+  user -> team -> de. A reply under it without a mention stays unanswered.
+- Both notice slots reserved before the post (parallel PRs never
+  double-post); a failed post releases both; a DB error means no notice
+  (fail closed). Accepted: a failure after Bitbucket already posted can
+  bring a second notice.
 
 ## Almanach
 
@@ -749,6 +775,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   final note. No FK to `pull_requests`: a final note survives
   `PurgeProject` until emitted; the purge drops the rest. The team slug
   follows the latest round. The review cost a note reports is `prCostSQL`.
+- `reviewed_diff_sha256` is written in the same statement as
+  `last_reviewed_commit`, never alone; a pointer moved without one clears
+  it. A skip that writes the prior pointer back leaves it untouched.
+  `rewrite_notices(user_id, last_notice_at)` and
+  `pull_requests.rewrite_notice_at` are reserved in one transaction.
 
 ## Ops
 
