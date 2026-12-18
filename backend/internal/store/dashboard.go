@@ -71,25 +71,43 @@ const totalsCols = `
 	COALESCE(SUM(lines_removed), 0),
 	COALESCE(SUM(lines_uncounted), 0)`
 
+// DaysWindowStart is where a rolling window of days days, today included,
+// begins: midnight in now's location. The metrics page and anything quoting
+// its figures share it, so the numbers match.
+//
+// NOT time.Truncate(24h): that lands on UTC midnight whatever the location.
+func DaysWindowStart(now time.Time, days int) time.Time {
+	t := now.AddDate(0, 0, -(days - 1))
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+}
+
 // TotalsSince aggregates every team's runs in the window.
 func (s *Store) TotalsSince(ctx context.Context, since time.Time) (Totals, error) {
-	return s.totals(ctx, since, nil)
+	return s.totals(ctx, since, nil, nil)
 }
 
 // TotalsBetween is TotalsSince over [since, until): the metrics page's
 // previous window, compared against the current one.
 func (s *Store) TotalsBetween(ctx context.Context, since, until time.Time) (Totals, error) {
-	return s.totals(ctx, since, &until)
+	return s.totals(ctx, since, &until, nil)
 }
 
-// totals reads [since, until), or from since on when until is nil.
-func (s *Store) totals(ctx context.Context, since time.Time, until *time.Time) (Totals, error) {
+// TeamTotalsSince is one team's row of TotalsByTeam, zero-valued when the
+// team spent nothing in the window.
+func (s *Store) TeamTotalsSince(ctx context.Context, team string, since time.Time) (Totals, error) {
+	return s.totals(ctx, since, nil, &team)
+}
+
+// totals reads [since, until), or from since on when until is nil; one
+// team's spend only when team is set.
+func (s *Store) totals(ctx context.Context, since time.Time, until *time.Time, team *string) (Totals, error) {
 	var t Totals
 	err := s.pool.QueryRow(ctx, spendCTE+`
 		SELECT`+totalsCols+`
 		  FROM spend
 		 WHERE created_at >= $1
-		   AND ($2::timestamptz IS NULL OR created_at < $2)`, since, until).
+		   AND ($2::timestamptz IS NULL OR created_at < $2)
+		   AND ($3::text IS NULL OR team_slug = $3)`, since, until, team).
 		Scan(&t.Runs, &t.PromptTokens, &t.CachedTokens, &t.CompletionTokens,
 			&t.FindingsPosted, &t.CostNanoUSD, &t.Unpriced, &t.LinesAdded, &t.LinesRemoved,
 			&t.LinesUncounted)
@@ -122,7 +140,13 @@ func (s *Store) TotalsByTeam(ctx context.Context, since time.Time) ([]TeamTotals
 // PR can lack an attempt row in the window. Read off attempts alone,
 // reviewed could exceed seen.
 func (s *Store) PRCountsSince(ctx context.Context, since time.Time) (reviewed, seen int, err error) {
-	return s.prCounts(ctx, since, nil)
+	return s.prCounts(ctx, since, nil, nil)
+}
+
+// TeamReviewedPRsSince is PRCountsSince's reviewed count over one team's PRs.
+func (s *Store) TeamReviewedPRsSince(ctx context.Context, team string, since time.Time) (int, error) {
+	reviewed, _, err := s.prCounts(ctx, since, nil, &team)
+	return reviewed, err
 }
 
 // FirstActivity is when this instance first ran, attempted or called
@@ -145,24 +169,28 @@ func (s *Store) FirstActivity(ctx context.Context) (*time.Time, error) {
 
 // PRCountsBetween is PRCountsSince over [since, until).
 func (s *Store) PRCountsBetween(ctx context.Context, since, until time.Time) (reviewed, seen int, err error) {
-	return s.prCounts(ctx, since, &until)
+	return s.prCounts(ctx, since, &until, nil)
 }
 
-func (s *Store) prCounts(ctx context.Context, since time.Time, until *time.Time) (reviewed, seen int, err error) {
+// prCounts reads [since, until), or from since on when until is nil; one
+// team's PRs only when team is set.
+func (s *Store) prCounts(ctx context.Context, since time.Time, until *time.Time, team *string) (reviewed, seen int, err error) {
 	err = s.pool.QueryRow(ctx, `
 		WITH prs AS (
 			SELECT project_key, repo_slug, pr_id, false AS reviewed
 			  FROM review_attempts
 			 WHERE created_at >= $1 AND ($2::timestamptz IS NULL OR created_at < $2)
+			   AND ($3::text IS NULL OR team_slug = $3)
 			UNION ALL
 			SELECT p.project_key, p.repo_slug, p.pr_id, true
 			  FROM review_runs r
 			  JOIN pull_requests p ON p.id = r.pull_request_id
 			 WHERE r.created_at >= $1 AND ($2::timestamptz IS NULL OR r.created_at < $2)
+			   AND ($3::text IS NULL OR p.team_slug = $3)
 		)
 		SELECT COUNT(DISTINCT (project_key, repo_slug, pr_id)) FILTER (WHERE reviewed),
 		       COUNT(DISTINCT (project_key, repo_slug, pr_id))
-		  FROM prs`, since, until).Scan(&reviewed, &seen)
+		  FROM prs`, since, until, team).Scan(&reviewed, &seen)
 	return reviewed, seen, err
 }
 
