@@ -79,6 +79,23 @@ func TestMentionAnswersAboutNoergler(t *testing.T) {
 	}
 }
 
+// api_reference returns no base_url without a known address: the curl
+// example then carries a placeholder, never a host the model made up for a
+// command that sends the team secret.
+func TestMentionCurlWithoutBaseURL(t *testing.T) {
+	var rule string
+	for line := range strings.Lines(Mention) {
+		if strings.HasPrefix(line, "- `api_reference`") {
+			rule = line
+		}
+	}
+	for _, want := range []string{"when no `base_url` is returned", "`$NOERGLER_URL` as the host", "never an invented host", "`$SECRET`"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the api_reference rule lacks %q: %q", want, rule)
+		}
+	}
+}
+
 // Handbook, API reference and team cost reach a model through the mention
 // Q&A's tools only: no other prompt names them.
 func TestHelpToolsOnlyInTheMention(t *testing.T) {

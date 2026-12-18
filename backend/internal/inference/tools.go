@@ -57,7 +57,7 @@ func (c *Client) mentionWithTools(ctx context.Context, req MentionRequest) Menti
 		tools[i] = llmwire.Tool{Name: t.Name, Description: t.Description, Parameters: params}
 		byName[t.Name] = t
 	}
-	messages := []llmwire.Message{llmwire.System(MentionSystemMessage), llmwire.User(req.Prompt)}
+	messages := []llmwire.Message{llmwire.System(MentionQASystemMessage), llmwire.User(req.Prompt)}
 
 	var res MentionResult
 	for round := 0; ; round++ {

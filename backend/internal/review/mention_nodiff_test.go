@@ -79,27 +79,45 @@ func TestMentionWithoutDiffIsAnswered(t *testing.T) {
 }
 
 // The model giving no answer on such a PR posts the fixed sentence with
-// the reason, once, in place of the failure notice.
+// the reason, once, in place of the usual notice: a failed call, a timeout,
+// a rate limit, an empty answer.
 func TestMentionWithoutDiffFallsBackToTheFixedReply(t *testing.T) {
+	results := []struct {
+		name    string
+		result  inference.MentionResult
+		outcome string
+	}{
+		{"gateway error", inference.MentionResult{Outcome: inference.OutcomeError, Err: errors.New("gateway down")},
+			store.EngagementFailed},
+		{"timeout", inference.MentionResult{Outcome: inference.OutcomeTimedOut, Err: errors.New("stream idle")},
+			store.EngagementFailed},
+		{"rate limited", inference.MentionResult{Outcome: inference.OutcomeRateLimited, Err: errors.New("429")},
+			store.EngagementFailed},
+		// The envelope parser trims: a blank answer arrives empty.
+		{"empty answer", inference.MentionResult{Outcome: inference.OutcomeOK, Answer: ""},
+			store.EngagementAnswered},
+	}
 	for _, c := range noDiffCases() {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, nil)
-			c.setup(h)
-			h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeError, Err: errors.New("gateway down")}
+		for _, res := range results {
+			t.Run(c.name+"/"+res.name, func(t *testing.T) {
+				h := newHarness(t, nil)
+				c.setup(h)
+				h.llm.mention = res.result
 
-			h.r.HandleMention(context.Background(), mentionPayload("@noergler how do I define a blocking rule?", "alice"),
-				"payments", &inlineScheduler{})
+				h.r.HandleMention(context.Background(), mentionPayload("@noergler how do I define a blocking rule?", "alice"),
+					"payments", &inlineScheduler{})
 
-			if len(h.llm.Mentions) != 1 {
-				t.Fatalf("model calls = %d, want 1", len(h.llm.Mentions))
-			}
-			if len(h.bb.Replies) != 1 || h.bb.Replies[0].Text != c.reply(h) {
-				t.Fatalf("replies = %+v, want the fixed sentence %q only", h.bb.Replies, c.reply(h))
-			}
-			if len(h.st.Engagements) != 1 || h.st.Engagements[0].Outcome != store.EngagementFailed {
-				t.Errorf("engagements = %+v, want one failed", h.st.Engagements)
-			}
-		})
+				if len(h.llm.Mentions) != 1 {
+					t.Fatalf("model calls = %d, want 1", len(h.llm.Mentions))
+				}
+				if len(h.bb.Replies) != 1 || h.bb.Replies[0].Text != c.reply(h) {
+					t.Fatalf("replies = %+v, want the fixed sentence %q only", h.bb.Replies, c.reply(h))
+				}
+				if len(h.st.Engagements) != 1 || h.st.Engagements[0].Outcome != res.outcome {
+					t.Errorf("engagements = %+v, want one %v", h.st.Engagements, res.outcome)
+				}
+			})
+		}
 	}
 }
 

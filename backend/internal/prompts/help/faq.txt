@@ -5,11 +5,11 @@ Regenerate: cd ui && FAQ_HANDBOOK_UPDATE=1 npx vitest run src/faqHandbook.test.t
 Q: Why wasn't my PR reviewed?
 Open Runs (the latest 50), filter to Skipped or Failed, and find your PR. The outcome names the reason. What each one means:
 Skip reasons (code, label, what to do):
-- agents_md_missing, AGENTS.md missing: See below.
-- agents_md_too_large, AGENTS.md over the token cap: See below.
+- agents_md_missing, AGENTS.md missing: See topic `faq_agents_md`.
+- agents_md_too_large, AGENTS.md over the token cap: See topic `faq_agents_md`.
 - not_auto_review_author, Author not in auto-review authors: Ask your team admin to add you, or @mention the bot on the PR.
 - ignored_author, Ignored author: Usually a bot account. Ask your team admin if it is not.
-- branch_opt_out, Branch opt-out keyword: Your branch name contains it. See below.
+- branch_opt_out, Branch opt-out keyword: Your branch name contains it. See topic `faq_usage`.
 - pr_ignored, PR ignored (summary comment removed): Somebody deleted the summary comment. Only an @mention brings noergler back to this PR.
 - pr_stopped, Reviews stopped by command: Somebody told noergler to stop reviewing this PR. Questions are still answered; a mention with review or resume brings the reviews back.
 - pr_rate_limited, PR ignored: too large for the AI model: Its prompt was too large for the AI model twice; noergler ignores the PR for good. If possible, split it into smaller PRs.

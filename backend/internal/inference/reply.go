@@ -12,10 +12,10 @@ import (
 	"github.com/trick77/toolkit/llmwire"
 )
 
-// answer is the one call a mention and a finding reply share: the fit
-// pre-flight, the guarded system message, an optional strict schema, no
-// retry. The cost is the call's; a non-OK outcome carries no response, and
-// its cost is what a cut stream was paid (the zero CallCost when nothing was).
+// answer is a finding reply's call: the fit pre-flight, the guarded system
+// message, an optional strict schema, no retry. The cost is the call's; a
+// non-OK outcome carries no response, and its cost is what a cut stream was
+// paid (the zero CallCost when nothing was).
 func (c *Client) answer(ctx context.Context, prompt string, promptTokens int, format *llmwire.ResponseFormat) (*llmwire.ChatResponse, CallCost, Outcome, error) {
 	return c.answerAs(ctx, MentionSystemMessage, prompt, promptTokens, format)
 }

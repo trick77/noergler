@@ -3,11 +3,11 @@
 // source; the Go side embeds the checked-in file and never runs Node. A FAQ
 // change without regenerating the file fails here.
 import { beforeAll, expect, test } from "vitest";
-import { SKIPS } from "./FaqPage";
 import { reasonLabel } from "./format";
 import i18n from "./i18n";
 import { en } from "./i18n/en";
 import { RUNS_LIMIT } from "./runsLimit";
+import { SKIPS, type Skip } from "./skips";
 
 const UPDATE_COMMAND =
   "cd ui && FAQ_HANDBOOK_UPDATE=1 npx vitest run src/faqHandbook.test.ts";
@@ -71,6 +71,23 @@ function plain(s: string): string {
   return out;
 }
 
+// On the page a skip reason's "See below." points further down; in the
+// handbook its explanation is another topic, named here.
+const SEE_TOPIC: Partial<Record<Skip, string>> = {
+  agents_md_missing: "faq_agents_md",
+  agents_md_too_large: "faq_agents_md",
+  branch_opt_out: "faq_usage",
+};
+
+function skipWhy(code: Skip): string {
+  const why = plain(en.faq.skipWhy[code]);
+  if (!/\bbelow\b/i.test(why)) return why;
+  const topic = SEE_TOPIC[code];
+  if (!topic)
+    throw new Error(`skip reason ${code} points below; map it to a topic`);
+  return why.replace(/See below\./, `See topic \`${topic}\`.`);
+}
+
 function render(): string {
   const parts = [
     "Generated from the dashboard FAQ by ui/src/faqHandbook.test.ts; never edit by hand.",
@@ -85,15 +102,23 @@ function render(): string {
       if (e.skips) {
         parts.push("Skip reasons (code, label, what to do):");
         for (const code of SKIPS) {
-          parts.push(
-            `- ${code}, ${reasonLabel(code)}: ${plain(en.faq.skipWhy[code])}`,
-          );
+          const line = `- ${code}, ${reasonLabel(code)}: ${skipWhy(code)}`;
+          // A skip line is short: any "below" left is a dangling pointer.
+          if (/\bbelow\b/i.test(line)) {
+            throw new Error(`dangling pointer in ${JSON.stringify(line)}`);
+          }
+          parts.push(line);
         }
       }
       if (e.note) parts.push(`Note: ${plain(en.faq[e.note])}`);
     });
   }
-  return parts.join("\n") + "\n";
+  const out = parts.join("\n") + "\n";
+  // "See below" points at the page, never at a handbook topic.
+  const dangling = /\bsee\s+(\S+\s+)?below\b/i.exec(out);
+  if (dangling)
+    throw new Error(`dangling pointer ${JSON.stringify(dangling[0])}`);
+  return out;
 }
 
 // @types/node is no dependency of the UI; the two calls this test makes.
