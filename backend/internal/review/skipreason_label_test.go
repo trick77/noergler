@@ -17,7 +17,7 @@ import (
 var allSkipReasons = []SkipReason{
 	SkipNotAutoAuthor, SkipIgnoredAuthor, SkipIgnoredPR, SkipStoppedPR, SkipRateLimitIgnored, SkipBranchOptOut,
 	SkipNoAgentsMD, SkipAgentsMDTooLarge, SkipCostCap, SkipNoReviewable,
-	SkipEmptyDiff, SkipHeadUnchanged, SkipDiffTooLarge, SkipRepoNotClaimed,
+	SkipEmptyDiff, SkipHeadUnchanged, SkipPRDiffUnchanged, SkipDiffTooLarge, SkipRepoNotClaimed,
 }
 
 // allSkipReasons is a hand-kept list the label tests below lean on. This

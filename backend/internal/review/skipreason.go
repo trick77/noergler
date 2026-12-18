@@ -34,7 +34,11 @@ const (
 	SkipNoReviewable     SkipReason = "no_reviewable_files"
 	SkipEmptyDiff        SkipReason = "empty_diff"
 	SkipHeadUnchanged    SkipReason = "head_unchanged"
-	SkipDiffTooLarge     SkipReason = "diff_too_large"
+	// SkipPRDiffUnchanged: a push lost its incremental diff (rewritten
+	// history, a merge in the range, an empty range) yet the whole PR's
+	// diff is the one last reviewed.
+	SkipPRDiffUnchanged SkipReason = "pr_diff_unchanged"
+	SkipDiffTooLarge    SkipReason = "diff_too_large"
 	// SkipRepoNotClaimed: the team gave the repo up while the review was
 	// queued or in inference. The late one carries the call it paid for.
 	SkipRepoNotClaimed SkipReason = "repo_not_claimed"
@@ -68,6 +72,8 @@ func (s SkipReason) Label() string {
 		return "Empty diff"
 	case SkipHeadUnchanged:
 		return "HEAD unchanged since last review"
+	case SkipPRDiffUnchanged:
+		return "PR diff unchanged since last review"
 	case SkipDiffTooLarge:
 		return "Diff too large"
 	case SkipRepoNotClaimed:

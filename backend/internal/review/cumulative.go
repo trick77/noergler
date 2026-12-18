@@ -53,6 +53,10 @@ type cumulativeContext struct {
 	// sources are the full diff's old paths (renamed, moved, deleted
 	// files): still on the default branch, still the PR's.
 	sources []string
+	// fingerprint is diff.Fingerprint of the full diff as fetched; "" when
+	// it could not be read. Not yet tied to a commit: resolveDiff checks
+	// the PR's head before it is stored.
+	fingerprint string
 }
 
 // fetchCumulativeDiff returns the part of the whole-PR diff worth sending as
@@ -145,7 +149,8 @@ func (r *Reviewer) fetchCumulativeDiff(ctx context.Context, key store.PRKey, prT
 		filtered, len(oversized), oversizedNames(oversized), len(omitted), largestOmitted(omitted)))
 
 	out := cumulativeContext{diff: kept.String(), partial: filtered > 0 || len(oversized) > 0 || len(omitted) > 0,
-		added: diff.AddedLines(full), hasScreenshot: diff.HasScreenshot(full), paths: prPaths(full), sources: diff.SourcePaths(full)}
+		added: diff.AddedLines(full), hasScreenshot: diff.HasScreenshot(full), paths: prPaths(full), sources: diff.SourcePaths(full),
+		fingerprint: diff.Fingerprint(full)}
 	a, d, n := diff.Scope(full)
 	out.scope = &store.PRScope{Added: a, Removed: d, Files: n}
 	for _, f := range omitted {

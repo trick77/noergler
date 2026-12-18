@@ -116,6 +116,16 @@ type InferenceClient interface {
 type Store interface {
 	UpsertPullRequest(ctx context.Context, u store.PRUpsert) (int64, error)
 	GetLastReviewedCommit(ctx context.Context, k store.PRKey) (string, bool, error)
+	// ReviewedDiffSHA256 is the full PR diff's fingerprint stored with the
+	// pointer, "" when none.
+	ReviewedDiffSHA256(ctx context.Context, k store.PRKey) (string, error)
+	// The rewrite notice (rewritenotice.go): the PR's counter of full
+	// reviews forced by rewritten history, and the PR's one and the
+	// pusher's weekly notice, reserved before the post and given back when
+	// it fails.
+	IncrementRewriteFullReviews(ctx context.Context, prID int64) (count int, noticed bool, err error)
+	ReserveRewriteNotice(ctx context.Context, prID int64, userID int, now time.Time) (store.RewriteReservation, bool, error)
+	ReleaseRewriteNotice(ctx context.Context, prID int64, userID int, res store.RewriteReservation) error
 	SetSummaryComment(ctx context.Context, prID int64, commentID, version int) error
 	PRLinkToken(ctx context.Context, prID int64) (string, error)
 	GetSummaryComment(ctx context.Context, prID int64) (*store.SummaryComment, error)
