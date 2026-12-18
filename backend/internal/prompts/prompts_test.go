@@ -57,6 +57,59 @@ func TestChangeRequestPromptsNotReadOnly(t *testing.T) {
 	}
 }
 
+// The self-help tools of the mention Q&A.
+var helpTools = []string{"noergler_help", "api_reference", "team_cost"}
+
+// The mention Q&A answers about noergler in general, names its help
+// tools, and still refuses everything else.
+func TestMentionAnswersAboutNoergler(t *testing.T) {
+	for _, tool := range helpTools {
+		if !strings.Contains(Mention, "`"+tool+"`") {
+			t.Errorf("mention prompt does not name %s", tool)
+		}
+	}
+	if !strings.Contains(Mention, `"I can only help with questions about the code in this PR or about noergler."`) {
+		t.Error("mention prompt lacks the refusal for questions about neither")
+	}
+	if strings.Contains(Mention, `about the code in this PR."`) {
+		t.Error("mention prompt still carries the refusal of every question about noergler in general")
+	}
+	if !strings.Contains(Mention, "never name a tool") {
+		t.Error("mention prompt lost the rule for a model without tools")
+	}
+}
+
+// Handbook, API reference and team cost reach a model through the mention
+// Q&A's tools only: no other prompt names them.
+func TestHelpToolsOnlyInTheMention(t *testing.T) {
+	for name, text := range map[string]string{"review": Review, "finding_reply": FindingReply,
+		"finding_fix": FindingFix, "merge_conflict": MergeConflict, "almanach note": AlmanachNote} {
+		for _, tool := range helpTools {
+			if strings.Contains(text, tool) {
+				t.Errorf("%s prompt names %s", name, tool)
+			}
+		}
+	}
+}
+
+// The mention prompt's tail: stable per PR first, per question last
+// (prefix cache), all below the untrusted marker.
+func TestMentionPlaceholderOrder(t *testing.T) {
+	order := []string{"## Untrusted input", "{repo_instructions}", "{ticket_context}", "{pr_description}", "{diff}",
+		"{parent_comment}", "{question_location}", "{apply_offer}", "{asker_first_name}", "{question}"}
+	last := -1
+	for _, ph := range order {
+		i := strings.Index(Mention, ph)
+		if i <= last {
+			t.Fatalf("%s at %d, want after %d: order is %v", ph, i, last, order)
+		}
+		last = i
+	}
+	if i := strings.Index(Mention, "{output_language}"); i < 0 || i > strings.Index(Mention, "## Untrusted input") {
+		t.Errorf("{output_language} at %d, want above the untrusted marker", i)
+	}
+}
+
 // The review prompt's tail goes from stable to per-push, for the prefix
 // cache: the previous overview changes on every push, so it comes last.
 func TestReviewPlaceholderOrder(t *testing.T) {
