@@ -638,6 +638,31 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   gets a result. Tool support
   is read off the profile at startup, never required: without it a Q&A is
   one plain call.
+- Self-help tools (`noergler_help`, `api_reference`, `team_cost`): offered
+  in the mention Q&A tool loop only; no review, finding reply, fix,
+  merge-conflict or Almanach call gets them or their text, and no other
+  prompt carries handbook text (decided, 2026-12-18). Read-only, under the
+  mention-tools rules above.
+- Handbook (`backend/internal/prompts/help/`, compiled in) = what a PR user
+  or team admin can know and do, never operator knowledge: the mention-tools
+  ban list holds, the instance URL excepted; no public URL configured ->
+  `$NOERGLER_URL`, never a guessed host. It changes in the same change as the
+  behaviour it describes. The `faq_*` topics are generated from the dashboard
+  FAQ, never written by hand; the UI golden fails when they drift.
+- `api_reference` = an excerpt of the published `api/openapi.yaml`, never a
+  second description of the API; operations enumerated from the spec. It
+  never calls the API and writes nothing; a change needs the team secret.
+- `team_cost`: the team from the webhook, never a model argument; days 7, 30
+  or 90; same window and figure as the team's "by team" row (`spendCTE`,
+  Almanach and key spend out). Any commenter on one of the team's PRs may
+  read that team's cost, never another team's (decided, 2026-12-18).
+- Each result of the three is capped at 1500 tokens (tests), never cut
+  silently; `ToolHeadroomTokens` stays 4000 so the older tools do not drop
+  earlier on large PRs.
+- A Q&A on a PR with no reviewable files or a diff over the size limit goes
+  to the model, a note with the reason in place of the diff, tools offered;
+  no answer -> the fixed sentence with the reason. Any other diff fetch
+  error: unanswered. The cost cap applies as everywhere.
 - Draft -> ready handoff: no model call, no run, no attempt. Open = unfixed
   in the DB and the Bitbucket thread unresolved; unreadable counts open,
   deleted closed; findings unreadable from the DB leave the summary as it

@@ -77,3 +77,6 @@ decision, not a cleanup.
   that reviews code and never counts toward any cost figure (INVARIANTS:
   Almanach).
 - Every eval run is committed with its README row; evals are not a gate.
+- A user-visible behaviour change updates the mention handbook
+  (`backend/internal/prompts/help/`) in the same change (INVARIANTS: review
+  pipeline).

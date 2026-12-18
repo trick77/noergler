@@ -29,7 +29,7 @@ Built for the realities of enterprise setups: self-hosted Bitbucket Data Center 
 
 **Conversation**
 
-- `@noergler` answers questions about the PR or re-runs a review; a reply under the summary or under any bot reply needs no mention. On a model that takes tools, the answer can look up the team's settings and the PR's status
+- `@noergler` answers questions about the PR or re-runs a review; a reply under the summary or under any bot reply needs no mention. On a model that takes tools, the answer can look up the team's settings and the PR's status, and noergler answers questions about itself from a built-in handbook, the API spec and the team's own cost ("How do I define a blocking rule?", "What did our team spend in the last 30 days?"), PRs with nothing to review included
 - The PR author's reply on a finding thread is answered. A dispute is acknowledged and the finding not raised again on that PR; when several PRs dispute the same rule, the answer offers a ready-to-paste `AGENTS.md` bullet
 - Stop and resume reviews on a PR by comment; deleting the summary opts the PR out
 - Draft to ready: a banner on the summary lists the findings still unresolved
@@ -73,6 +73,7 @@ forwarding — see [Teams](#teams).
 Besides automatic reviews on PR open/modify, you can mention noergler in any PR comment:
 
 - **Ask a question** — `@noergler Why was this endpoint changed?` — noergler replies to your comment with an answer based on the PR diff.
+- **Ask about noergler** — `@noergler What can you do?`, `@noergler How do I define a blocking rule?`, `@noergler How do I point our team at another AGENTS.md file name?`, `@noergler What did our team spend in the last 30 days?` — answered from a built-in handbook (with the dashboard FAQ), the self-service API spec and the team's own cost, with a ready curl or `AGENTS.md` example for configuration questions and a dashboard link for cost. Any commenter on a team's PR may ask for that team's cost, never another team's. Needs a model that takes tools; works on a PR with no reviewable files too. Questions about anything else are declined.
 - **Trigger a full review** — `@noergler review` — Runs a full review as if the PR was just opened. Also triggered by `@noergler` with no text, `re-review`, or `rereview`.
 
 The mention trigger is `@<BITBUCKET_USERNAME>` — whichever Bitbucket service account noergler runs as. Configure it via the `BITBUCKET_USERNAME` env var. A team that brought its own bot (`PUT /teams/{team}/credentials`) is mentioned as that bot instead, and noergler posts for it under that account.
@@ -535,6 +536,8 @@ to forward LLM finops (model, tokens, cost)
 to a [riptide](https://github.com/trick77/riptide) collector — all dashboards,
 SQL queries, and DORA/SPACE rollups live there alongside delivery metrics from
 Bitbucket / ArgoCD / CI.
+
+The dashboard's own Metrics page takes `?team=<slug>` (`/metrics?days=30&team=<slug>`, the link a cost answer carries): it scrolls to the "by team" table and marks that team's row. It is not a filter; an unknown slug shows the page as without it.
 
 ## Project structure
 

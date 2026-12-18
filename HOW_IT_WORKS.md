@@ -641,7 +641,9 @@ Every screenshot left out is in the log.
 A comment mentioning the bot is answered rather than reviewed. It runs without
 the review gates and without compression, reads the PR diff and the ticket, and
 replies in the comment's own thread. Keywords route the question; anything else
-is answered as a question about the PR, or about noergler on it. On a model
+is answered as a question about the PR, about noergler on it, or about
+noergler in general: what it can do, how to use and configure it, and what
+the asker's own team has spent. Any other question is refused. On a model
 that takes tools the answer may call `team_config` (the team's effective
 settings: claimed projects, excluded repos and branches, both author lists by name, the
 instance-wide author globs, the built-in skipped dirs, files and extensions, and whether the asker is on the
@@ -657,10 +659,50 @@ and `set_my_language` (the asker's language, only when their own comment names
 it). Up to three tool rounds, four calls each, then a final round without
 tools. Each answer logs whether the tools were offered, called or withheld and
 why, and team startup logs `tools=yes|no`: a model without them answers a
-settings question with "cannot see". The gateway calls are staged off the worker like a review; the reply is
+settings, handbook, API or cost question with "cannot see". The gateway calls are staged off the worker like a review; the reply is
 posted back on it. Every call is recorded and counts toward the PR's cost; at
 the cap a question is not answered. A mention writes the PR's row first (its
 review pointer untouched), so a PR only ever asked about is capped too.
+
+Questions about noergler in general go through three more read-only tools,
+offered in this tool loop and nowhere else (no review, finding reply, fix,
+merge conflict or Almanach note gets them or their text):
+
+- `noergler_help(topic)`: a handbook compiled into the binary, with the
+  topics `overview`, `blocking_rules`, `agents_md`, `mentions`,
+  `fixes_and_conflicts`, `cost`, `api`, `faq_not_reviewed`, `faq_agents_md`
+  and `faq_usage`. Code fills in the team's slug, the instance URL and the
+  limits; with no public URL configured the examples read `$NOERGLER_URL`.
+  It is written for PR users and team admins, never operators. The `faq_*`
+  topics are the dashboard FAQ (`ui/src/i18n/en.ts`), generated into the
+  handbook; a UI golden test fails when the FAQ changes without it
+  (`cd ui && FAQ_HANDBOOK_UPDATE=1 npx vitest run src/faqHandbook.test.ts`).
+  Configuration questions get a ready example: a curl call against the
+  settings API, a Markdown bullet for `AGENTS.md`.
+- `api_reference(operation, part)`: the excerpt of the published OpenAPI
+  spec for one operation, `part` = `request` (default) or `responses`, with
+  the team's slug and the base URL. The operations are read from the spec at
+  startup, so every operation it publishes can be asked about. It explains
+  only: it never calls the API, and a change still needs the team secret
+  (`$SECRET` in the example).
+- `team_cost(days)`: the asker's team's spend over 7, 30 or 90 days
+  (default 30), the team taken from the webhook, never from the model. The
+  window and the figure are those of `GET /api/metrics?days=N` and the
+  team's row in the "by team" table: cost (null when nothing was priced),
+  review runs, unpriced runs, reviewed PRs, and a link to
+  `/metrics?days=N&team=<slug>`, which scrolls to that row and marks it.
+  Any commenter on one of the team's PRs may ask; another team's cost is
+  never shown.
+
+Each result of these three is capped at 1500 tokens. A help question takes
+at least two billed calls (a tool round, then the answer), at most four, all
+counted toward the PR's cost cap.
+
+A PR with no reviewable files, or a diff over the size limit, is answered
+too: the prompt's diff section carries a note with the reason instead of a
+diff, and the tools are offered. When the model gives no answer, the fixed
+sentence with that reason is posted instead. Any other failure to fetch the
+diff leaves the question unanswered.
 
 A mention posted as a reply also sees the comment it replies to: its author,
 its file and line when it has them, and its text (capped at 4096
