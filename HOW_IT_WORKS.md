@@ -204,6 +204,22 @@ and the run stops. If the last reviewed commit is no longer one of the PR's
 commits (a rebase or force push), or a merge commit lies between it and the
 new head (the target branch merged in), the run falls back to the full PR diff.
 
+Every completed review also stores a fingerprint of the full PR diff with the
+reviewed commit: SHA-256 over the diff without hunk-header line numbers and
+`index` lines, which a rebase changes; files, hunks, `+`/`-`, context lines
+and the function context after `@@` stay. If the PR head moved during the
+fetch, or the full diff was unreadable, no fingerprint is stored. When the
+incremental path is lost (history rewritten, merge commit in range, empty
+range diff) and the full diff's fingerprint equals the stored one, a squash
+or a no-op rebase, nothing is reviewed and nothing posted: the pointer moves
+to the new head, skip reason `pr_diff_unchanged`.
+
+A full review forced by rewritten history counts on the PR. From the third,
+noergler posts one comment per PR tagging the pusher (the webhook actor, not
+the author) in the pusher's language, naming the count and suggesting to let
+Bitbucket squash at merge. A pusher gets at most one such notice a week,
+across all PRs and teams.
+
 The review then sees the incremental diff as the subject of its findings and
 the cumulative PR diff as context. The summary is still the PR's (section 10).
 
