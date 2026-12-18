@@ -1,0 +1,23 @@
+Cost
+
+Every model call noergler makes on a PR costs money and is added to that PR's running total. Each PR has a cost cap of {max_pr_cost}.
+
+What counts toward the cap:
+- every review, automatic or requested;
+- every answer to a mention or to a reply, including the extra lookup rounds an answer may need (a question about noergler itself usually takes two calls);
+- every answer on a finding's thread;
+- every fix and every merge-conflict resolution that asks the model.
+Only the cost the AI gateway reports counts. A call it reports no price for counts as nothing, and the work still goes ahead.
+
+At the cap:
+- nothing more runs on the PR: no reviews, no answers, no finding replies, no fix that needs the model;
+- the PR gets one notice, a cost banner on its summary comment; the comment that went unanswered gets no reply of its own;
+- a mention does not lift the cap. Raising the limit (done by the noergler admin) is the only way on;
+- what code decides alone still works: a short stop command, a merge conflict code resolves without the model, picking T or S for a conflict.
+
+Where to see it:
+- the summary comment shows the PR's running total against the cap;
+- the PR's page on the dashboard (linked from the summary's footer) lists the cost per run, replies and answers included;
+- the dashboard's Metrics page shows cost per team over 7, 30 or 90 days.
+
+Team cost: anyone commenting on a PR of the team can ask what the team spent in the last 7, 30 or 90 days, for example "@noergler what did our team cost in the last 30 days?". The answer gives the figures for this team only, never another team's, with a link to the dashboard.

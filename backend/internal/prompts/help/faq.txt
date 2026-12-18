@@ -1,0 +1,52 @@
+Generated from the dashboard FAQ by ui/src/faqHandbook.test.ts; never edit by hand.
+Regenerate: cd ui && FAQ_HANDBOOK_UPDATE=1 npx vitest run src/faqHandbook.test.ts
+
+=== faq_not_reviewed ===
+Q: Why wasn't my PR reviewed?
+Open Runs (the latest 50), filter to Skipped or Failed, and find your PR. The outcome names the reason. What each one means:
+Skip reasons (code, label, what to do):
+- agents_md_missing, AGENTS.md missing: See below.
+- agents_md_too_large, AGENTS.md over the token cap: See below.
+- not_auto_review_author, Author not in auto-review authors: Ask your team admin to add you, or @mention the bot on the PR.
+- ignored_author, Ignored author: Usually a bot account. Ask your team admin if it is not.
+- branch_opt_out, Branch opt-out keyword: Your branch name contains it. See below.
+- pr_ignored, PR ignored (summary comment removed): Somebody deleted the summary comment. Only an @mention brings noergler back to this PR.
+- pr_stopped, Reviews stopped by command: Somebody told noergler to stop reviewing this PR. Questions are still answered; a mention with review or resume brings the reviews back.
+- pr_rate_limited, PR ignored: too large for the AI model: Its prompt was too large for the AI model twice; noergler ignores the PR for good. If possible, split it into smaller PRs.
+- pr_cost_cap, PR cost cap reached: Nothing more runs on this PR, mentions included.
+- no_reviewable_files, No reviewable files: Only lockfiles, vendored code, generated output or binaries changed.
+- empty_diff, Empty diff: Bitbucket reports no changes.
+- head_unchanged, HEAD unchanged since last review: Push something.
+- pr_diff_unchanged, PR diff unchanged since last review: The push only rewrote the history (squash, rebase) and left the PR's diff as last reviewed. Nothing new to review.
+- diff_too_large, Diff too large: Only if your admin set a diff cap. Off by default.
+Note: Skipped means it never asked the model. Failed means it asked and something broke.
+
+Q: Why did reviews stop halfway through my PR?
+The PR hit its cost cap; the running total is on the summary comment. Reviews, replies and answers all count toward it.
+
+Q: Why does noergler ignore my PR for good?
+When a PR's prompt is too large for the AI model twice (token limit exceeded), noergler ignores the PR: no more reviews, not even after new pushes, and no answers to questions on it. If possible, split the change into smaller PRs; a new PR is reviewed as usual. Very large upgrades, such as a framework version bump touching hundreds of files, can hit this.
+
+=== faq_agents_md ===
+Q: AGENTS.md
+AGENTS.md, or the name your team chose, is what the review checks your code against: the conventions and constraints a new reviewer on your team would have to be told. Put it at the repo root. When findings keep being disputed for the same reason (by default in 3 PRs within 30 days), the reply in the finding thread proposes the AGENTS.md line that stops them.
+In a monorepo, the root file holds what applies everywhere; it stays required. An AGENTS.md in a subdirectory adds rules for the files below it, at any depth, [blocking] ones included, which block only there: a changed file gets every one from the root down, and the deeper one wins where they differ. Do not repeat what a parent already says. The summary names the extra files it applied.
+Keep it short. The summary starts warning well before the size limit, counting the root and subdirectory files together. A root file past the limit stops reviews entirely; a subdirectory file that no longer fits is left out and the summary names it.
+
+Q: Is an AGENTS.md worth it?
+Yes, with what the code does not show: invariants, your team's conventions, decisions and their why. That is what the review holds your code to. The often-quoted ETH study does not advise against it; what did not help were generated files.
+AGENTS.md is the widely used standard most coding agents read, so one file serves agent and review alike. Prefer REVIEW.md? Your team can set the name. Want no rules? An empty file is enough.
+
+=== faq_usage ===
+Q: How do I ask noergler something?
+Mention the bot by its Bitbucket username in a PR comment. Ask a question and it answers; ask for a review and it runs one. A direct reply under its summary or one of its answers needs no mention; under a finding, the PR author's reply is answered without one.
+Mentioning it overrides the auto-review list, so it works on PRs that would never be reviewed on their own. It does not override the cost cap: every reply and answer counts toward it, and at the cap the bot stops answering too.
+
+Q: How do I stop noergler reviewing a PR?
+Put `noergloff` anywhere in the source branch name: `feature/noergloff-spike` is never auto-reviewed.
+On a PR that is already open, mention the bot with `stop reviewing`, or say it in your own words, in English or German (`Höre auf, diesen PR zu beobachten`). New pushes are no longer reviewed and cost nothing; questions are still answered, and a mention with `review` or `resume` brings the reviews back. Deleting the summary comment also works: noergler then stays away until somebody @mentions it there.
+Your team can also exclude branches by pattern, by source branch (`dependabot/*`) or by target branch (`release/*`). Those PRs are never auto-reviewed; an @mention still works.
+
+Q: Which files get reviewed?
+Source files that changed in the PR. Lockfiles, vendored directories, generated output and binaries are skipped.
+Your team can also exclude whole repos by name — `*-infra` by default. Those never get reviewed, even though the webhook still fires for them.

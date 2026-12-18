@@ -1,0 +1,21 @@
+Mentions
+
+Mention noergler by its Bitbucket username (the account it posts as on this PR) in any PR comment.
+
+- Question: "@noergler why was this endpoint changed?" is answered in the comment's thread, from the PR diff, the ticket and the team's settings. Questions about noergler itself (settings, why a PR was not reviewed, its findings, this handbook) work too.
+- Review: "@noergler review", "re-review", "rereview" or a mention with no text runs a full review, as if the PR had just been opened. It also works on a PR that would never be reviewed on its own.
+- Replying to someone: a mention posted as a reply also sees the comment it replies to, so "@noergler can you answer Peter's question?" works.
+- No mention needed for a reply directly under noergler's summary or under one of its answers.
+- A reply that tags someone else (and not noergler) is left to that person and never answered. A tag inside code, such as `@Transactional`, does not count.
+
+Stopping and resuming:
+- "@noergler stop reviewing", "stop monitoring" or "Höre auf, diesen PR zu beobachten", or a plain reply saying so under the summary: new pushes are no longer reviewed and cost nothing. Anyone who comments may say it. A short stop command is understood without a model call, so it works at the cost cap too.
+- A stopped PR still gets answers; its summary names who stopped it.
+- "@noergler review" or "resume" ("weiter beobachten") brings the reviews back. A question does not.
+
+Language:
+- noergler writes German (Swiss spelling) by default, unless the team chose English.
+- "@noergler english" or "@noergler deutsch" (also en, de, "auf Englisch") sets the commenter's own language, for every PR, and is confirmed in that language. The same word alone as a reply under a finding works too.
+- A review is written in the PR author's language, a Q&A answer in the asker's, a finding reply in the author's.
+
+Every answer counts toward the PR's cost cap (topic cost). A PR ignored for being too large for the AI model gets a fixed text instead of answers.

@@ -34,7 +34,7 @@ function Code({ children }: { children?: React.ReactNode }) {
 // The fourteen pre-flight exits, as review.SkipReason codes, in the order
 // prepare reaches them. The label is the reason catalog's; the why is
 // faq.skipWhy.
-const SKIPS = [
+export const SKIPS = [
   "agents_md_missing",
   "agents_md_too_large",
   "not_auto_review_author",

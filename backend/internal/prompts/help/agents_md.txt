@@ -1,0 +1,23 @@
+{agents_md_name}
+
+{agents_md_name} at the repository root holds the project's review rules: conventions, forbidden patterns, invariants, decisions and their why, areas to focus on. noergler reads it from the PR's source branch (falling back to the target branch) and checks the code against it. It is the same file most coding agents read, so one file serves both.
+
+By default a repository without the file is not reviewed; the summary comment says why. A team that wants no project rules commits an empty file: reviews then run on general rules only, and the summary footer says so. The summary also shows how many tokens the file takes and warns when it grows too large.
+
+Minimal copy-ready {agents_md_name}:
+
+# Review rules
+
+- Services never log request bodies; they may carry personal data.
+- Every public endpoint checks the caller's role before it reads data.
+- Database access goes through the repository classes, never raw SQL in controllers.
+- [blocking] No new dependency on a library without a release in the last two years.
+
+Write what the code does not show; leave out what a linter or CI already checks. A line starting with [blocking] holds the merge (topic blocking_rules).
+
+Another file name:
+The team setting agents_md_name picks the file name noergler reads, for example REVIEW.md. It is a plain file name, never a path, read at the root and in every subdirectory; only that name is read. It is changed with the self-service API (topic api), for example:
+
+curl -sS -X PUT {public_url}/teams/{team}/settings -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' -d '{"agents_md_name":"REVIEW.md"}'
+
+$SECRET stands for the team secret; topic api says where it comes from. The change takes effect immediately, no redeploy. Sending "AGENTS.md" goes back to the default.
