@@ -126,6 +126,64 @@ func TestPRDiffUnchangedIsNotReviewed(t *testing.T) {
 	}
 }
 
+// An unchanged-diff skip whose webhook is handled after a further push sees
+// the newer head's diff: no review, but pointer and fingerprint stay, so the
+// newer push's own webhook still compares against them.
+func TestPRDiffUnchangedHeadMovedKeepsPointer(t *testing.T) {
+	fp := diff.Fingerprint(sampleDiff)
+	for name, head := range map[string]func(*harness){
+		"head moved":  func(h *harness) { h.bb.changeSet.ToHash = "src2" },
+		"head unread": func(h *harness) { h.bb.changeSetErr = errors.New("502") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, logs := rewriteHarness(t, func(h *harness) {
+				h.st.diffSHA = fp
+				head(h)
+			})
+			before := len(h.st.Upserts)
+
+			h.r.reviewInline(context.Background(), pushBy(11, "bob"), false)
+
+			if len(h.llm.Reviews) != 0 {
+				t.Errorf("model called %d time(s), want none", len(h.llm.Reviews))
+			}
+			if len(h.st.Attempts) != 1 || h.st.Attempts[0].Reason != string(SkipPRDiffUnchanged) {
+				t.Errorf("attempts = %+v, want one %s", h.st.Attempts, SkipPRDiffUnchanged)
+			}
+			if got := h.st.Upserts[before:]; len(got) != 0 {
+				t.Errorf("upserts = %+v, want none", got)
+			}
+			if h.st.diffSHA != fp {
+				t.Errorf("stored fingerprint = %q, want %q", h.st.diffSHA, fp)
+			}
+			wantLogged(t, logs.String(), "pointer stays at old1")
+
+			// The newer push's webhook: rewritten again, same diff, head
+			// matches. It skips too and moves pointer and fingerprint.
+			h.bb.changeSet.ToHash, h.bb.changeSetErr = "src2", nil
+			h.bb.files["src2:AGENTS.md"] = h.bb.files["src1:AGENTS.md"]
+			h.bb.files["src2:a.go"] = h.bb.files["src1:a.go"]
+			before = len(h.st.Upserts)
+			next := pushBy(11, "bob")
+			next.PullRequest.FromRef.LatestCommit = "src2"
+			h.r.reviewInline(context.Background(), next, false)
+
+			if len(h.llm.Reviews) != 0 {
+				t.Errorf("model called %d time(s) on the newer push, want none", len(h.llm.Reviews))
+			}
+			if len(h.st.Attempts) != 2 || h.st.Attempts[1].Reason != string(SkipPRDiffUnchanged) {
+				t.Errorf("attempts = %+v, want a second %s", h.st.Attempts, SkipPRDiffUnchanged)
+			}
+			got := h.st.Upserts[before:]
+			if len(got) != 1 || got[0].LastReviewedCommit == nil || *got[0].LastReviewedCommit != "src2" ||
+				got[0].KeepPointer || got[0].KeepFingerprint {
+				t.Fatalf("upserts = %+v, want one with pointer src2", got)
+			}
+			wantSHA(t, got[0].ReviewedDiffSHA256, fp)
+		})
+	}
+}
+
 // AC-2: a stored fingerprint that differs reviews in full, the new one stored.
 func TestPRDiffChangedIsReviewed(t *testing.T) {
 	h, _ := rewriteHarness(t, func(h *harness) { h.st.diffSHA = "stale" })

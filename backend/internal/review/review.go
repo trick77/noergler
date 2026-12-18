@@ -1038,17 +1038,27 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 		// 11b. The incremental diff was lost to a rewrite, a merge or an
 		// empty range, yet the whole PR's diff is the one last reviewed (a
 		// squash, a rebase onto an unchanged target): nothing new to review.
-		// The pointer moves on, so the next push goes incremental from here.
-		// An unreadable fingerprint reviews (safeDB logs it).
+		// The pointer moves on with the fingerprint, so the next push goes
+		// incremental from here. It moves only while the PR's head is still
+		// sourceCommit: a head that moved on (or did not read) means the diff
+		// fetched may be a newer push's, so pointer and fingerprint stay and
+		// that push's own webhook decides. An unreadable fingerprint reviews
+		// (safeDB logs it).
 		if loss != lossNone {
 			stored := safeDB(ctx, r.log, "ReviewedDiffSHA256", func() (string, error) {
 				return r.store.ReviewedDiffSHA256(ctx, key)
 			})
 			if stored != "" && stored == sha {
-				upsert.ReviewedDiffSHA256 = r.reviewedFingerprint(ctx, key, prTag, sourceCommit, sha)
-				r.upsert(ctx, upsert, sourceCommit)
 				r.log.InfoContext(ctx, fmt.Sprintf("%s: %s: PR diff unchanged since the review of %s, %s not reviewed",
 					prTag, SkipPRDiffUnchanged, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
+				fp := r.reviewedFingerprint(ctx, key, prTag, sourceCommit, sha)
+				if fp == nil {
+					r.log.InfoContext(ctx, fmt.Sprintf("%s: pointer stays at %s: the PR's head is not confirmed as %s, the newer push decides",
+						prTag, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
+					return resolvedDiff{}, SkipPRDiffUnchanged, nil
+				}
+				upsert.ReviewedDiffSHA256 = fp
+				r.upsert(ctx, upsert, sourceCommit)
 				return resolvedDiff{}, SkipPRDiffUnchanged, nil
 			}
 		}
