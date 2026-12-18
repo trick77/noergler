@@ -319,7 +319,7 @@ func (c *Client) mention(ctx context.Context, req MentionRequest) MentionResult 
 	default:
 		return c.mentionWithTools(ctx, req)
 	}
-	resp, cost, outcome, err := c.answer(ctx, req.Prompt, req.PromptTokens, nil)
+	resp, cost, outcome, err := c.answerAs(ctx, MentionQASystemMessage, req.Prompt, req.PromptTokens, nil)
 	if outcome != OutcomeOK {
 		out := MentionResult{Outcome: outcome, ToolsOff: toolsOff, Err: err}
 		if cost.Answered {

@@ -681,7 +681,8 @@ merge conflict or Almanach note gets them or their text):
   settings API, a Markdown bullet for `AGENTS.md`.
 - `api_reference(operation, part)`: the excerpt of the published OpenAPI
   spec for one operation, `part` = `request` (default) or `responses`, with
-  the team's slug and the base URL. The operations are read from the spec at
+  the team's slug and the base URL (none configured: no base URL, and the
+  request says `$NOERGLER_URL` stands for it). The operations are read from the spec at
   startup, so every operation it publishes can be asked about. It explains
   only: it never calls the API, and a change still needs the team secret
   (`$SECRET` in the example).

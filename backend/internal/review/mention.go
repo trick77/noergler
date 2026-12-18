@@ -289,7 +289,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	}
 	req := inference.MentionRequest{
 		Prompt:       prompt,
-		PromptTokens: r.tokens.Count(inference.MentionSystemMessage) + r.tokens.Count(prompt),
+		PromptTokens: r.tokens.Count(inference.MentionQASystemMessage) + r.tokens.Count(prompt),
 		Tools:        r.mentionTools(job.ask),
 	}
 	if answerFix != nil {

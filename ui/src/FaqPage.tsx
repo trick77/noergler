@@ -9,6 +9,7 @@
 import { Trans, useTranslation } from "react-i18next";
 import { reasonLabel } from "./format";
 import { RUNS_LIMIT } from "./runsLimit";
+import { SKIPS } from "./skips";
 import { Card, Footer, Note, column, page, pageTitle } from "./ui";
 
 function Q({ q, children }: { q: string; children: React.ReactNode }) {
@@ -30,26 +31,6 @@ function Code({ children }: { children?: React.ReactNode }) {
     </code>
   );
 }
-
-// The fourteen pre-flight exits, as review.SkipReason codes, in the order
-// prepare reaches them. The label is the reason catalog's; the why is
-// faq.skipWhy.
-export const SKIPS = [
-  "agents_md_missing",
-  "agents_md_too_large",
-  "not_auto_review_author",
-  "ignored_author",
-  "branch_opt_out",
-  "pr_ignored",
-  "pr_stopped",
-  "pr_rate_limited",
-  "pr_cost_cap",
-  "no_reviewable_files",
-  "empty_diff",
-  "head_unchanged",
-  "pr_diff_unchanged",
-  "diff_too_large",
-] as const;
 
 type MarkupKey =
   | "faq.whyNotA"

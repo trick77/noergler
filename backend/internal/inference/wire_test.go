@@ -138,8 +138,8 @@ func TestMentionRequestOnTheWire(t *testing.T) {
 	if got := sentReasoning(t, f.lastChatBody); got != llmwiretest.BalancedSent {
 		t.Errorf("reasoning = %q, want the balanced level %q", got, llmwiretest.BalancedSent)
 	}
-	if s, _ := body.Messages[0].Content.(string); s != MentionSystemMessage {
-		t.Error("a mention must carry the mention system message, not the review one")
+	if s, _ := body.Messages[0].Content.(string); s != MentionQASystemMessage {
+		t.Error("a mention must carry the mention Q&A system message")
 	}
 	// No schema: the envelope parser falls back to raw text instead.
 	if len(body.ResponseFormat) != 0 {

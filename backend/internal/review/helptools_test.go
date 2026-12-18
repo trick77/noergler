@@ -124,8 +124,11 @@ func TestNoerglerHelpFillsEveryPlaceholder(t *testing.T) {
 			!strings.Contains(text, "/teams/payments/settings") {
 			t.Errorf("agents_md not filled with the team's values:\n%s", text)
 		}
-		if text := helpText(t, h, "cost"); !strings.Contains(text, "cost cap of 5.000 USD") {
-			t.Errorf("cost lacks the cap:\n%s", text)
+		// Money as the mention prompt shows it: dollars, two decimals.
+		for _, topic := range []string{"cost", "overview"} {
+			if text := helpText(t, h, topic); !strings.Contains(text, "cost cap of $5.00") || strings.Contains(text, "USD") {
+				t.Errorf("%s lacks the cap as $5.00:\n%s", topic, text)
+			}
 		}
 	}
 	out := callTool(t, helpHarness(t, ""), "noergler_help", `{"topic":"weather"}`)
@@ -297,6 +300,27 @@ func TestAPIReferenceCoversEveryOperation(t *testing.T) {
 	if _, ok := v["base_url"]; ok || v["part"] != "request" || v["team"] != "payments" {
 		t.Errorf("no URL: %v", v)
 	}
+	// Without it, every request says what stands for the host, and no
+	// part names one.
+	noURLHarness := helpHarness(t, "")
+	for id := range ops {
+		for _, part := range []string{"request", "responses"} {
+			v := decodeTool(t, callTool(t, noURLHarness, "api_reference", `{"operation":"`+id+`","part":"`+part+`"}`))
+			text, _ := v["text"].(string)
+			if _, ok := v["base_url"]; ok || text == "" {
+				t.Errorf("%s %s without a URL: %v", id, part, v)
+			}
+			if strings.Contains(text, "http") {
+				t.Errorf("%s %s names a host without a known URL:\n%s", id, part, text)
+			}
+			if part == "request" && !strings.Contains(text, noURLNote) {
+				t.Errorf("%s request lacks %q:\n%s", id, noURLNote, text)
+			}
+		}
+	}
+	if text, _ := decodeTool(t, callTool(t, h, "api_reference", `{"operation":"PUT /teams/{team}/settings"}`))["text"].(string); strings.Contains(text, noURL) {
+		t.Errorf("request says %s though the URL is known:\n%s", noURL, text)
+	}
 	out := callTool(t, h, "api_reference", `{"operation":"GET /weather"}`)
 	if v := decodeTool(t, out); v["error"] == nil || !strings.Contains(out, "PUT /teams/{team}/settings") {
 		t.Errorf("unknown operation: %s", out)
@@ -327,38 +351,82 @@ func TestHelpToolResultsFit(t *testing.T) {
 		t.Fatal(err)
 	}
 	const limit = 1500
-	h := helpHarness(t, "https://noergler.platform-engineering.example-corporation.internal")
-	h.r.TeamSlug = "platform-engineering-payments-backend"
-	h.r.SetAgentsMDName("REVIEW-GUIDELINES.md")
-	cost := int64(123_456_789_012)
-	h.st.teamTotals = map[string]store.Totals{h.r.TeamSlug: {Runs: 123456, Unpriced: 1234, CostNanoUSD: &cost}}
-	h.st.teamPRs = map[string]int{h.r.TeamSlug: 98765}
+	// With and without a public URL: without, the request part carries the
+	// placeholder note instead.
+	for _, publicURL := range []string{"https://noergler.platform-engineering.example-corporation.internal", ""} {
+		h := helpHarness(t, publicURL)
+		h.r.TeamSlug = "platform-engineering-payments-backend"
+		h.r.SetAgentsMDName("REVIEW-GUIDELINES.md")
+		cost := int64(123_456_789_012)
+		h.st.teamTotals = map[string]store.Totals{h.r.TeamSlug: {Runs: 123456, Unpriced: 1234, CostNanoUSD: &cost}}
+		h.st.teamPRs = map[string]int{h.r.TeamSlug: 98765}
 
-	largest := map[string]int{}
-	check := func(tool, args string) {
-		out := callTool(t, h, tool, args)
-		if strings.Contains(out, `"error"`) {
-			t.Errorf("%s %s: %s", tool, args, out)
+		largest := map[string]int{}
+		check := func(tool, args string) {
+			out := callTool(t, h, tool, args)
+			if strings.Contains(out, `"error"`) {
+				t.Errorf("url %q %s %s: %s", publicURL, tool, args, out)
+			}
+			n := counter.Count(out)
+			if n > largest[tool] {
+				largest[tool] = n
+				t.Logf("url %q %s %s: %d tokens", publicURL, tool, args, n)
+			}
+			if n > limit {
+				t.Errorf("url %q %s %s is %d tokens, limit %d", publicURL, tool, args, n, limit)
+			}
 		}
-		n := counter.Count(out)
-		if n > largest[tool] {
-			largest[tool] = n
-			t.Logf("%s %s: %d tokens", tool, args, n)
+		for _, topic := range prompts.HelpTopics() {
+			check("noergler_help", `{"topic":"`+topic+`"}`)
 		}
-		if n > limit {
-			t.Errorf("%s %s is %d tokens, limit %d", tool, args, n, limit)
+		for _, id := range sortedKeys(specOps(t)) {
+			for _, part := range []string{"request", "responses"} {
+				check("api_reference", `{"operation":"`+id+`","part":"`+part+`"}`)
+			}
+		}
+		for _, days := range teamCostDays {
+			check("team_cost", `{"days":`+strconv.Itoa(days)+`}`)
 		}
 	}
-	for _, topic := range prompts.HelpTopics() {
-		check("noergler_help", `{"topic":"`+topic+`"}`)
-	}
+}
+
+// The redacted env var names leave grammatical sentences.
+func TestAPIReferenceRedactsEnvNamesGrammatically(t *testing.T) {
+	h := helpHarness(t, "https://noergler.example.com")
+	var all strings.Builder
 	for _, id := range sortedKeys(specOps(t)) {
 		for _, part := range []string{"request", "responses"} {
-			check("api_reference", `{"operation":"`+id+`","part":"`+part+`"}`)
+			text, _ := decodeTool(t, callTool(t, h, "api_reference", `{"operation":"`+id+`","part":"`+part+`"}`))["text"].(string)
+			all.WriteString(text + "\n")
 		}
 	}
-	for _, days := range teamCostDays {
-		check("team_cost", `{"days":`+strconv.Itoa(days)+`}`)
+	text := all.String()
+	// The two fields whose descriptions name an env var, as the model reads
+	// them.
+	for field, want := range map[string]string{
+		"ignore_author_globs": "Set by the noergler admin, not by the team API; no team can lift them.",
+		"create_tasks":        "An instance-wide admin setting gates it: off there, no team gets a task.",
+	} {
+		line := regexp.MustCompile(`(?m)^\s+` + field + `: .*$`).FindString(text)
+		t.Logf("%s", strings.TrimSpace(line))
+		if !strings.Contains(line, want) {
+			t.Errorf("%s reads %q, want it to contain %q", field, line, want)
+		}
+	}
+	for _, broken := range []string{"instance's an", "(an instance", "an admin setting"} {
+		if strings.Contains(text, broken) {
+			t.Errorf("a redaction left %q", broken)
+		}
+	}
+	for in, want := range map[string]string{
+		"Set by the noergler admin\n(REVIEW_IGNORE_AUTHOR_GLOBS), not by the team API.": "Set by the noergler admin, not by the team API.",
+		"The instance's\n`REVIEW_CREATE_TASKS` gates it.":                               "An instance-wide admin setting gates it.",
+		"Off where the instance's `REVIEW_X` is.":                                       "Off where an instance-wide admin setting is.",
+		"Read REVIEW_X first.":                                                          "Read an instance-wide admin setting first.",
+	} {
+		if got := flow(in); got != want {
+			t.Errorf("flow(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

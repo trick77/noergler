@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -109,6 +110,16 @@ func parseArgs(args string, into any) error {
 // placeholder the user fills in, never an invented host.
 const noURL = "$NOERGLER_URL"
 
+// noURLNote says so wherever noURL stands in for the address.
+const noURLNote = "The address of this noergler instance is not known here; " + noURL + " stands for it."
+
+// usd2 is a USD figure as the mention prompt shows money: "$5.00", rounded
+// half up in integer arithmetic.
+func usd2(usd float64) string {
+	cents := (int64(math.Round(usd*nanoPerUSD)) + 5_000_000) / 10_000_000
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+}
+
 type helpView struct {
 	Topic string `json:"topic"`
 	Text  string `json:"text"`
@@ -132,7 +143,7 @@ func (r *Reviewer) helpReplacer() *strings.Replacer {
 	publicURL, note, docs := r.publicURL, "", ""
 	if publicURL == "" {
 		publicURL = noURL
-		note = "The address of this noergler instance is not known here; " + noURL + " stands for it."
+		note = noURLNote
 	} else {
 		docs = "Full API reference: " + r.publicURL + "/api/docs"
 	}
@@ -153,8 +164,7 @@ func (r *Reviewer) helpReplacer() *strings.Replacer {
 		"{max_blocking_rules}", strconv.Itoa(inference.MaxBlockingRules),
 		"{max_blocking_tasks}", strconv.Itoa(inference.MaxBlockingTasks),
 		"{blocking_min_confidence}", strconv.Itoa(inference.BlockingMinConfidence),
-		// team_config's max_pr_cost_usd, with its unit.
-		"{max_pr_cost}", usd3(r.cfg.MaxPRCostUSD)+" USD",
+		"{max_pr_cost}", usd2(r.cfg.MaxPRCostUSD),
 		"{api_operations}", ops,
 	)
 }
@@ -249,6 +259,9 @@ func (r *Reviewer) apiReference(args string) any {
 	switch in.Part {
 	case "request":
 		text = doc.request(doc.ops[i])
+		if r.publicURL == "" {
+			text += "\n" + noURLNote
+		}
 	case "responses":
 		text = doc.responses(doc.ops[i])
 	default:
@@ -367,10 +380,31 @@ func (d *apiDoc) resolve(n *yaml.Node) (*yaml.Node, string) {
 
 // envName is an environment variable's name in a description: operator
 // configuration, never shown to a PR's commenters.
-var envName = regexp.MustCompile("`?\\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\\b`?")
+const envName = "`?\\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\\b`?"
+
+var (
+	// envAside is a name in parentheses beside the prose naming the admin:
+	// dropped whole.
+	envAside = regexp.MustCompile(`\s*\(\s*` + envName + `\s*\)`)
+	// envNamed is the name with its determiner, if any; group 1 is that
+	// determiner, its case keeps a sentence start capitalized.
+	envNamed = regexp.MustCompile(`(?:\b([Tt]he instance's|[Tt]he|[Aa]n?|[Ii]ts)\s+)?` + envName)
+)
+
+// redactEnv replaces env var names: "The instance's `X_Y` gates it" reads
+// "An instance-wide admin setting gates it".
+func redactEnv(s string) string {
+	s = envAside.ReplaceAllString(s, "")
+	return envNamed.ReplaceAllStringFunc(s, func(m string) string {
+		if det := envNamed.FindStringSubmatch(m)[1]; det != "" && det[0] >= 'A' && det[0] <= 'Z' {
+			return "An instance-wide admin setting"
+		}
+		return "an instance-wide admin setting"
+	})
+}
 
 // flow is a description on one line: markdown headings become a label,
-// soft breaks spaces; env var names become "an admin setting".
+// soft breaks spaces; env var names are redacted (redactEnv).
 func flow(s string) string {
 	var parts []string
 	for line := range strings.Lines(s) {
@@ -382,7 +416,7 @@ func flow(s string) string {
 			parts = append(parts, line)
 		}
 	}
-	return envName.ReplaceAllString(strings.Join(parts, " "), "an admin setting")
+	return redactEnv(strings.Join(parts, " "))
 }
 
 // specText writes indented lines; seen is the named schemas written whole
