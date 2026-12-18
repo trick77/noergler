@@ -8,7 +8,10 @@ import (
 )
 
 func (f *fakeBitbucket) FetchPRChangeSet(_ context.Context, _, _ string, _ int) (bitbucket.ChangeSet, error) {
-	return f.changeSet, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ChangeSetReads++
+	return f.changeSet, f.changeSetErr
 }
 
 func (f *fakeBitbucket) FetchFileBytes(_ context.Context, _, _, commit, path string) ([]byte, error) {

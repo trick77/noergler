@@ -45,6 +45,13 @@ type reviewPlan struct {
 	sourceCommit string
 	// incrementalFrom is empty for a full review.
 	incrementalFrom string
+	// diffSHA is the full PR diff's fingerprint at sourceCommit, stored
+	// with the pointer; nil when unknown (the head moved, the diff unread).
+	diffSHA *string
+	// rewriteFull: a push reviewed in full because it rewrote the PR's
+	// history; pusher is who pushed (nil when the payload names nobody).
+	rewriteFull bool
+	pusher      *webhook.User
 	// mention is the old skipAuthorCheck: this run answers a mention rather
 	// than passing the author gate.
 	mention bool

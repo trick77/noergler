@@ -223,7 +223,8 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	lastReviewed, _ := r.priorCommit(ctx, key)
 
 	// 9. Incremental review when the event is a push and we have a pointer.
-	rawDiff, cumulativePR, incrementalFrom, diffWhy, err := r.resolveDiff(ctx, payload, key, prTag, sourceCommit, lastReviewed, upsert, l)
+	resolved, diffWhy, err := r.resolveDiff(ctx, payload, key, prTag, sourceCommit, lastReviewed, upsert, l)
+	rawDiff, cumulativePR, incrementalFrom := resolved.raw, resolved.cumulative, resolved.incrementalFrom
 	sw.lap(stageDiff)
 	if err != nil || diffWhy != SkipNone {
 		// A diff that would not fetch is a fault, recorded as an error like
@@ -502,6 +503,9 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		upsert:          upsert,
 		sourceCommit:    sourceCommit,
 		incrementalFrom: incrementalFrom,
+		diffSHA:         resolved.diffSHA,
+		rewriteFull:     resolved.rewriteFull,
+		pusher:          pusherOf(payload),
 		mention:         skipAuthorCheck,
 		blockingRules:   blockingRules,
 		lang:            l,
@@ -708,7 +712,8 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 
 	plan.sw.lap(stageValidate)
 
-	// 22. The pointer finally advances.
+	// 22. The pointer finally advances, the PR diff's fingerprint with it.
+	upsert.ReviewedDiffSHA256 = plan.diffSHA
 	prReviewID := r.upsert(ctx, upsert, sourceCommit)
 
 	// 23. Post the inline comments. postedIDs is parallel to findings, with
@@ -830,6 +835,10 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	r.postOrUpdateSummary(ctx, project, repo, plan.prID, prReviewID, summary)
 	r.finishDetail(ctx, plan, attemptID, stageRecordSum)
 
+	// A full review rewritten history forced: counted, and from the third
+	// its pusher is told once (rewritenotice.go).
+	r.countRewriteReview(ctx, plan, prReviewID)
+
 	// A conflict noergler could resolve is offered, in a comment of its
 	// own; after the run's record, so its fetch is no stage of the review.
 	// At or over the cost cap nothing is checked and an open offer is
@@ -911,24 +920,51 @@ func (r *Reviewer) checkSkipState(ctx context.Context, key store.PRKey, prTag st
 	return SkipNone
 }
 
+// resolvedDiff is what resolveDiff fetched and decided.
+type resolvedDiff struct {
+	raw        string
+	cumulative cumulativeContext
+	// incrementalFrom is empty for a full review.
+	incrementalFrom string
+	// diffSHA is the full PR diff's fingerprint at the source commit; nil
+	// when unknown.
+	diffSHA *string
+	// rewriteFull: a push reviewed in full because it rewrote the PR's
+	// history (ErrHistoryRewritten), never a merge or an empty range.
+	rewriteFull bool
+}
+
+// incrementalLoss is why a push with a pointer got no incremental diff, for
+// the causes after which the full diff may still be the one last reviewed.
+type incrementalLoss int
+
+const (
+	lossNone incrementalLoss = iota
+	lossRewritten
+	lossMerge
+	lossEmptyRange
+)
+
 // resolveDiff decides between an incremental and a full review and fetches
 // the diff. The review stops on a why other than SkipNone or on err.
 //
-// why names which of the three decisions it was (nothing changed, nothing to
-// review, too big); err is the fault (the diff would not fetch). A single
-// bare false told the caller only that it had to return, so the two
-// commonest skips in the whole pipeline were invisible to anything but the
-// log, and a zero why could not tell a fault from any other stop.
-func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, key store.PRKey, prTag, sourceCommit, lastReviewed string, upsert store.PRUpsert, l lang.Lang) (rawDiff string, cumulative cumulativeContext, incrementalFrom string, why SkipReason, err error) {
+// why names which of the decisions it was (nothing changed, nothing to
+// review, too big, the PR's diff already reviewed); err is the fault (the
+// diff would not fetch). A single bare false told the caller only that it
+// had to return, so the two commonest skips in the whole pipeline were
+// invisible to anything but the log, and a zero why could not tell a fault
+// from any other stop.
+func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, key store.PRKey, prTag, sourceCommit, lastReviewed string, upsert store.PRUpsert, l lang.Lang) (res resolvedDiff, why SkipReason, err error) {
 	project, repo, prID := key.Project, key.Repo, key.PRID
 	isIncremental := false
+	loss := lossNone
 
 	if payload.EventKey == webhook.EventFromRefUpdated && lastReviewed != "" && sourceCommit != "" {
 		// 9. Same SHA: nothing changed (a retrigger or a no-op force push).
 		if sourceCommit == lastReviewed {
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: HEAD unchanged since last review (%s), skipping",
 				prTag, render.ShortSHA(sourceCommit, 10)))
-			return "", cumulativeContext{}, "", SkipHeadUnchanged, nil
+			return resolvedDiff{}, SkipHeadUnchanged, nil
 		}
 		incDiff, err := r.bitbucket.FetchCommitDiff(ctx, project, repo, prID, lastReviewed, sourceCommit)
 		switch {
@@ -936,6 +972,10 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 			// Expected control flow: a rebase, force push or merge in the range.
 			// INFO, no traceback, and fall through to the full review. We
 			// must NOT skip just because the optimization did not apply.
+			loss = lossMerge
+			if errors.Is(err, bitbucket.ErrHistoryRewritten) {
+				loss = lossRewritten
+			}
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: incremental diff unavailable (%v) - running full review", prTag, err))
 		case errors.As(err, new(*bitbucket.ContentTooLarge)):
 			// A decision, not a fault. The full diff is usually larger and
@@ -945,15 +985,16 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 		case err != nil:
 			r.log.WarnContext(ctx, fmt.Sprintf("%s: incremental diff failed unexpectedly, falling back to full review: %v", prTag, err))
 		case strings.TrimSpace(incDiff) != "":
-			rawDiff = incDiff
+			res.raw = incDiff
 			isIncremental = true
-			incrementalFrom = lastReviewed
+			res.incrementalFrom = lastReviewed
 			r.log.InfoContext(ctx, fmt.Sprintf("%s: incremental review %s..%s",
 				prTag, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
 		default:
 			// HEAD moved but the range diff is empty: a rebase to an identical
 			// tree, or a Bitbucket edge case. Never silently skip when the
-			// SHA actually changed.
+			// SHA actually changed: only the PR diff check below may.
+			loss = lossEmptyRange
 			r.log.WarnContext(ctx, fmt.Sprintf(
 				"%s: HEAD moved %s -> %s but the incremental diff is empty - falling back to full review to avoid missing changes",
 				prTag, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
@@ -982,25 +1023,68 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 			r.logDiffTooLarge(ctx, prTag, project, repo, prID, err, tooLarge)
 			prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
 			r.postOrUpdateSummary(ctx, project, repo, prID, prReviewID, render.DiffTooLargeSummary(l, tooLarge.Limit))
-			return "", cumulativeContext{}, "", SkipDiffTooLarge, nil
+			return resolvedDiff{}, SkipDiffTooLarge, nil
 		}
 		if err != nil {
 			r.log.ErrorContext(ctx, fmt.Sprintf("%s: failed to fetch PR diff: %v", prTag, err))
-			return "", cumulativeContext{}, "", SkipNone, err
+			return resolvedDiff{}, SkipNone, err
 		}
 		// 11. An empty diff is nothing to review.
 		if strings.TrimSpace(full) == "" {
 			r.log.InfoContext(ctx, prTag+" has empty diff, skipping")
-			return "", cumulativeContext{}, "", SkipEmptyDiff, nil
+			return resolvedDiff{}, SkipEmptyDiff, nil
 		}
-		return full, cumulativeContext{}, "", SkipNone, nil
+		sha := diff.Fingerprint(full)
+		// 11b. The incremental diff was lost to a rewrite, a merge or an
+		// empty range, yet the whole PR's diff is the one last reviewed (a
+		// squash, a rebase onto an unchanged target): nothing new to review.
+		// The pointer moves on, so the next push goes incremental from here.
+		// An unreadable fingerprint reviews (safeDB logs it).
+		if loss != lossNone {
+			stored := safeDB(ctx, r.log, "ReviewedDiffSHA256", func() (string, error) {
+				return r.store.ReviewedDiffSHA256(ctx, key)
+			})
+			if stored != "" && stored == sha {
+				upsert.ReviewedDiffSHA256 = r.reviewedFingerprint(ctx, key, prTag, sourceCommit, sha)
+				r.upsert(ctx, upsert, sourceCommit)
+				r.log.InfoContext(ctx, fmt.Sprintf("%s: %s: PR diff unchanged since the review of %s, %s not reviewed",
+					prTag, SkipPRDiffUnchanged, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
+				return resolvedDiff{}, SkipPRDiffUnchanged, nil
+			}
+		}
+		return resolvedDiff{
+			raw:         full,
+			diffSHA:     r.reviewedFingerprint(ctx, key, prTag, sourceCommit, sha),
+			rewriteFull: loss == lossRewritten,
+		}, SkipNone, nil
 	}
 
 	// 12. The cumulative PR diff is cross-file context for an incremental
 	// review, so the model can check invariants split across commits. Best
 	// effort: a failure here must not block the review.
-	cumulative = r.fetchCumulativeDiff(ctx, key, prTag, rawDiff)
-	return rawDiff, cumulative, incrementalFrom, SkipNone, nil
+	res.cumulative = r.fetchCumulativeDiff(ctx, key, prTag, res.raw)
+	res.diffSHA = r.reviewedFingerprint(ctx, key, prTag, sourceCommit, res.cumulative.fingerprint)
+	return res, SkipNone, nil
+}
+
+// reviewedFingerprint is sha as it may be stored with sourceCommit: nil
+// unless the PR's head is still that commit, since a push after the webhook
+// is in the diff just fetched. One change set read; none for an empty sha.
+func (r *Reviewer) reviewedFingerprint(ctx context.Context, key store.PRKey, prTag, sourceCommit, sha string) *string {
+	if sha == "" || sourceCommit == "" {
+		return nil
+	}
+	cs, err := r.bitbucket.FetchPRChangeSet(ctx, key.Project, key.Repo, key.PRID)
+	switch {
+	case err != nil:
+		r.log.WarnContext(ctx, fmt.Sprintf("%s: PR diff fingerprint not kept: the PR's head did not fetch: %v", prTag, err))
+		return nil
+	case cs.ToHash != sourceCommit:
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: PR diff fingerprint not kept: the PR's head is %q, not %s",
+			prTag, render.ShortSHA(cs.ToHash, 10), render.ShortSHA(sourceCommit, 10)))
+		return nil
+	}
+	return &sha
 }
 
 // handleNonOK posts the notice for a non-ok outcome.
@@ -1616,6 +1700,8 @@ func (r *Reviewer) upsert(ctx context.Context, u store.PRUpsert, lastReviewedCom
 func (r *Reviewer) upsertKeepingPrior(ctx context.Context, u store.PRUpsert, key store.PRKey) (int64, string) {
 	prior, readOK := r.priorCommit(ctx, key)
 	u.KeepPointer = !readOK
+	// The fingerprint is the prior commit's: it stays with it.
+	u.KeepFingerprint = true
 	return r.upsert(ctx, u, prior), prior
 }
 

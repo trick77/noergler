@@ -31,7 +31,7 @@ function Code({ children }: { children?: React.ReactNode }) {
   );
 }
 
-// The thirteen pre-flight exits, as review.SkipReason codes, in the order
+// The fourteen pre-flight exits, as review.SkipReason codes, in the order
 // prepare reaches them. The label is the reason catalog's; the why is
 // faq.skipWhy.
 const SKIPS = [
@@ -47,6 +47,7 @@ const SKIPS = [
   "no_reviewable_files",
   "empty_diff",
   "head_unchanged",
+  "pr_diff_unchanged",
   "diff_too_large",
 ] as const;
 

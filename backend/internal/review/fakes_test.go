@@ -66,16 +66,22 @@ type fakeBitbucket struct {
 	files map[string]string // "commit:path" -> content
 	blobs map[string][]byte // "commit:path" -> bytes, for FetchFileBytes
 	// byteReads counts FetchFileBytes calls; changeSet answers
-	// FetchPRChangeSet.
-	byteReads int
-	changeSet bitbucket.ChangeSet
-	fileErr   map[string]error
-	comments  map[int]*bitbucket.Comment
-	fetchErr  map[int]error // FetchPRComment fails for these ids
+	// FetchPRChangeSet (head src1 by default), changeSetErr fails it,
+	// ChangeSetReads counts it.
+	byteReads      int
+	changeSet      bitbucket.ChangeSet
+	changeSetErr   error
+	ChangeSetReads int
+	fileErr        map[string]error
+	comments       map[int]*bitbucket.Comment
+	fetchErr       map[int]error // FetchPRComment fails for these ids
 
 	nextCommentID int
-	updateErr     error
-	inlineErr     error
+	// postErr, when set, answers each PostPRComment by its text: an error
+	// fails that post.
+	postErr   func(text string) error
+	updateErr error
+	inlineErr error
 	// rangeErr answers a range post (rng.End > line), comment or task:
 	// ErrRangeIgnored records it and returns its id, anything else fails it.
 	rangeErr error
@@ -247,6 +253,7 @@ func newFakeBitbucket() *fakeBitbucket {
 		fileErr:       map[string]error{},
 		comments:      map[int]*bitbucket.Comment{},
 		nextCommentID: 100,
+		changeSet:     bitbucket.ChangeSet{ToHash: "src1"},
 	}
 }
 
@@ -341,6 +348,11 @@ func (f *fakeBitbucket) PostInlineComment(_ context.Context, _, _ string, prID i
 func (f *fakeBitbucket) PostPRComment(_ context.Context, _, _ string, prID int, text string) (int, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.postErr != nil {
+		if err := f.postErr(text); err != nil {
+			return 0, 0, err
+		}
+	}
 	f.nextCommentID++
 	f.Posted = append(f.Posted, postedComment{PRID: prID, Text: text})
 	f.comments[f.nextCommentID] = &bitbucket.Comment{ID: f.nextCommentID, Text: text, Version: 1}
@@ -514,6 +526,100 @@ type fakeStore struct {
 	EmittedRuns   []int64
 	AlmanachCalls []store.AlmanachCall
 	NoteDeletes   int
+
+	// diffSHA is the stored PR diff fingerprint, kept by UpsertPullRequest
+	// as the store keeps it; diffSHAErr fails its read.
+	diffSHA    string
+	diffSHAErr error
+	// rewriteCount and rewriteNoticed are the PR row's counter and notice
+	// slot; userNoticeAt the pushers' weekly slots. rewriteWeekTaken makes
+	// every pusher's week taken; incErr, reserveErr and releaseErr fail
+	// their calls. Reserves and Releases record the calls.
+	rewriteCount     int
+	rewriteNoticed   bool
+	userNoticeAt     map[int]time.Time
+	rewriteWeekTaken bool
+	incErr           error
+	reserveErr       error
+	releaseErr       error
+	Increments       int
+	Reserves         []reserveCall
+	Releases         []releaseCall
+}
+
+type reserveCall struct {
+	PRID   int64
+	UserID int
+	Now    time.Time
+	Res    store.RewriteReservation
+}
+
+type releaseCall struct {
+	PRID   int64
+	UserID int
+	Res    store.RewriteReservation
+}
+
+func (f *fakeStore) ReviewedDiffSHA256(context.Context, store.PRKey) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.err(); err != nil {
+		return "", err
+	}
+	return f.diffSHA, f.diffSHAErr
+}
+
+func (f *fakeStore) IncrementRewriteFullReviews(context.Context, int64) (int, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := cmp.Or(f.err(), f.incErr); err != nil {
+		return 0, false, err
+	}
+	f.Increments++
+	f.rewriteCount++
+	return f.rewriteCount, f.rewriteNoticed, nil
+}
+
+// ReserveRewriteNotice takes the PR's slot and the pusher's week only
+// when both are free, as the store does in one transaction.
+func (f *fakeStore) ReserveRewriteNotice(_ context.Context, prID int64, userID int, now time.Time) (store.RewriteReservation, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := cmp.Or(f.err(), f.reserveErr); err != nil {
+		return store.RewriteReservation{}, false, err
+	}
+	prior, had := f.userNoticeAt[userID]
+	if f.rewriteNoticed || f.rewriteWeekTaken || (had && prior.After(now.Add(-7*24*time.Hour))) {
+		f.Reserves = append(f.Reserves, reserveCall{PRID: prID, UserID: userID, Now: now})
+		return store.RewriteReservation{}, false, nil
+	}
+	var res store.RewriteReservation
+	if had {
+		res.PriorUserNoticeAt = &prior
+	}
+	if f.userNoticeAt == nil {
+		f.userNoticeAt = map[int]time.Time{}
+	}
+	f.rewriteNoticed = true
+	f.userNoticeAt[userID] = now
+	f.Reserves = append(f.Reserves, reserveCall{PRID: prID, UserID: userID, Now: now, Res: res})
+	return res, true, nil
+}
+
+func (f *fakeStore) ReleaseRewriteNotice(_ context.Context, prID int64, userID int, res store.RewriteReservation) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Releases = append(f.Releases, releaseCall{PRID: prID, UserID: userID, Res: res})
+	if err := cmp.Or(f.err(), f.releaseErr); err != nil {
+		return err
+	}
+	f.rewriteNoticed = false
+	if res.PriorUserNoticeAt == nil {
+		delete(f.userNoticeAt, userID)
+	} else {
+		f.userNoticeAt[userID] = *res.PriorUserNoticeAt
+	}
+	return nil
 }
 
 type repliedCall struct {
@@ -586,6 +692,12 @@ func (f *fakeStore) UpsertPullRequest(_ context.Context, u store.PRUpsert) (int6
 		return 0, err
 	}
 	f.Upserts = append(f.Upserts, u)
+	if !u.KeepPointer && !u.KeepFingerprint {
+		f.diffSHA = ""
+		if u.ReviewedDiffSHA256 != nil {
+			f.diffSHA = *u.ReviewedDiffSHA256
+		}
+	}
 	return f.prID, nil
 }
 

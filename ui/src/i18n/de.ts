@@ -57,6 +57,7 @@ export const de = {
     no_reviewable_files: "Nichts zu prüfen",
     empty_diff: "Leerer Diff",
     head_unchanged: "Unverändert",
+    pr_diff_unchanged: "Diff unverändert",
     diff_too_large: "Diff zu gross",
     repo_not_claimed: "Nicht beansprucht",
   },
@@ -73,6 +74,7 @@ export const de = {
     no_reviewable_files: "Keine prüfbaren Dateien",
     empty_diff: "Leerer Diff",
     head_unchanged: "HEAD seit dem letzten Review unverändert",
+    pr_diff_unchanged: "PR-Diff seit dem letzten Review unverändert",
     diff_too_large: "Diff zu gross",
     repo_not_claimed: "Repo nicht mehr vom Team beansprucht",
   },
@@ -714,6 +716,8 @@ export const de = {
         "Nur Lock-Files, Vendor-Code, generierte Dateien oder Binaries haben sich geändert.",
       empty_diff: "Bitbucket meldet keine Änderungen.",
       head_unchanged: "Pushe etwas.",
+      pr_diff_unchanged:
+        "Der Push hat nur die Historie neu geschrieben (Squash, Rebase), der Diff des PR ist derselbe wie beim letzten Review. Es gibt nichts Neues zu prüfen.",
       diff_too_large:
         "Nur wenn dein Admin ein Diff-Limit gesetzt hat. Standardmässig aus.",
     },
