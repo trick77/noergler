@@ -2,7 +2,7 @@
 
 # Database schema
 
-20 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+21 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## activity_events
 
@@ -373,6 +373,9 @@ Go types:
 | `snapshot_tasks` | jsonb | no | `'[]'::jsonb` |  |
 | `conflict_choice` | jsonb | yes |  |  |
 | `rate_limit_failures` | integer | no | `0` |  |
+| `reviewed_diff_sha256` | text | yes |  |  |
+| `rewrite_full_reviews` | integer | no | `0` |  |
+| `rewrite_notice_at` | timestamp with time zone | yes |  |  |
 
 Indexes:
 
@@ -471,6 +474,13 @@ Indexes:
 Checks:
 
 - `CONSTRAINT review_runs_kind_check CHECK (kind = ANY (ARRAY['auto'::text, 'mention'::text]))`
+
+## rewrite_notices
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `user_id` | bigint | no |  | 1 |
+| `last_notice_at` | timestamp with time zone | no |  |  |
 
 ## run_details
 
@@ -971,6 +981,9 @@ erDiagram
         jsonb snapshot_tasks
         jsonb conflict_choice
         integer rate_limit_failures
+        text reviewed_diff_sha256
+        integer rewrite_full_reviews
+        timestamp_with_time_zone rewrite_notice_at
     }
     review_attempts {
         bigint id PK
@@ -1008,6 +1021,10 @@ erDiagram
         integer reviewed_lines_added
         integer reviewed_lines_removed
         integer tasks_posted
+    }
+    rewrite_notices {
+        bigint user_id PK
+        timestamp_with_time_zone last_notice_at
     }
     run_details {
         bigint attempt_id PK, FK
