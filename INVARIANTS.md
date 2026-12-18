@@ -685,7 +685,9 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   outcome: as `OutcomeError` at or below `trust.threshold`; above it, the
   `rate_limited` ignore (Prompt and findings).
 - PR diff fingerprint: SHA-256 of the full, unfiltered PR diff without
-  hunk-header line numbers and `index` lines; file headers, hunk order,
+  hunk-header line numbers, and without the `index` line of a file with
+  hunks; a file with none (binary, mode-only, pure rename) keeps it, its blob
+  ids being the only trace of a content change. File headers, hunk order,
   `+`/`-`, context lines and the function context after `@@` stay. A rebase
   that changes the context is reviewed. Accepted: the same change moved
   within one function under identical 3 context lines is not re-reviewed.
@@ -694,8 +696,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   the next push is reviewed.
 - Incremental path lost (`ErrHistoryRewritten`, merge commit in range, empty
   range diff) and the full diff's fingerprint equals the stored one: no
-  review, no model call, no comment; `last_reviewed_commit` moves to the new
-  head; skip reason `pr_diff_unchanged`. `ErrHistoryRewritten` wraps
+  review, no model call, no comment; skip reason `pr_diff_unchanged`.
+  `last_reviewed_commit` moves to the pushed commit with the fingerprint only
+  while the PR head is still that commit; head moved on or unread -> no
+  write, pointer and fingerprint stay, the newer push's webhook decides.
+  `ErrHistoryRewritten` wraps
   `ErrIncrementalDiffUnavailable`: a merge commit in range is not a rewrite.
 - `rewrite_full_reviews` counts completed full reviews run because history
   was rewritten; never a target-branch merge, an unchanged-diff skip, a

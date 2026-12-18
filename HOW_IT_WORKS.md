@@ -206,13 +206,17 @@ new head (the target branch merged in), the run falls back to the full PR diff.
 
 Every completed review also stores a fingerprint of the full PR diff with the
 reviewed commit: SHA-256 over the diff without hunk-header line numbers and
-`index` lines, which a rebase changes; files, hunks, `+`/`-`, context lines
-and the function context after `@@` stay. If the PR head moved during the
+without the `index` lines of files with hunks, which a rebase changes; files,
+hunks, `+`/`-`, context lines and the function context after `@@` stay. A
+file without hunks (binary, mode-only, pure rename) keeps its `index` line,
+so a replaced binary changes the fingerprint. If the PR head moved during the
 fetch, or the full diff was unreadable, no fingerprint is stored. When the
 incremental path is lost (history rewritten, merge commit in range, empty
 range diff) and the full diff's fingerprint equals the stored one, a squash
-or a no-op rebase, nothing is reviewed and nothing posted: the pointer moves
-to the new head, skip reason `pr_diff_unchanged`.
+or a no-op rebase, nothing is reviewed and nothing posted, skip reason
+`pr_diff_unchanged`. The pointer moves to the pushed commit with the
+fingerprint only if the PR head is still that commit; otherwise both stay
+and the newer push's own webhook decides.
 
 A full review forced by rewritten history counts on the PR. From the third,
 noergler posts one comment per PR tagging the pusher (the webhook actor, not

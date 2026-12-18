@@ -146,6 +146,43 @@ index 1111111..2222222 100644
 	}
 }
 
+// A file section with no hunk keeps its `index` line: for a binary file the
+// blob ids are all that changes when its content does. A section with hunks
+// in the same diff still drops its own.
+func TestFingerprint_sectionWithoutHunkKeepsIndex(t *testing.T) {
+	t.Parallel()
+	const binary = `diff --git a/img/logo.png b/img/logo.png
+index aaaaaaa..bbbbbbb 100644
+Binary files a/img/logo.png and b/img/logo.png differ
+`
+	base := Fingerprint(fpBase + binary)
+	cases := []struct {
+		name string
+		diff string
+		same bool
+	}{
+		{name: "binary file identical", diff: fpBase + binary, same: true},
+		{name: "binary file replaced",
+			diff: fpBase + strings.Replace(binary, "aaaaaaa..bbbbbbb", "aaaaaaa..ccccccc", 1)},
+		{name: "text file blob ids still ignored",
+			diff: strings.Replace(fpBase, "index 1111111..2222222", "index 3333333..4444444", 1) + binary, same: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Fingerprint(tc.diff); (got == base) != tc.same {
+				t.Fatalf("same=%v, want %v", got == base, tc.same)
+			}
+		})
+	}
+	// Binary first: its index line stays though a later section has hunks.
+	first := binary + fpBase
+	replaced := strings.Replace(binary, "aaaaaaa..bbbbbbb", "aaaaaaa..ccccccc", 1) + fpBase
+	if Fingerprint(first) == Fingerprint(replaced) {
+		t.Fatal("binary file replaced before a text file hashes the same")
+	}
+}
+
 // reorderHunks swaps the two hunks of fpBase.
 func reorderHunks(t *testing.T, d string) string {
 	t.Helper()
