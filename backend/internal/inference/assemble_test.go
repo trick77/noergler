@@ -341,6 +341,32 @@ func TestMentionApplyOffer(t *testing.T) {
 	}
 }
 
+// A PR with no diff to show says why in the diff section; without a note
+// the section is the file group, as always.
+func TestMentionDiffNote(t *testing.T) {
+	tmpl := "D:{diff}|Q:{question}"
+	files := []diff.FileReviewData{{Path: "a.go", Diff: "@@ -1 +1 @@\n-x\n+y"}}
+	plain := RenderMentionPrompt(MentionPromptRequest{Template: tmpl, Files: files})
+	if want := "D:" + RenderFileGroup(files) + "|"; !strings.HasPrefix(plain, want) {
+		t.Errorf("without a note = %q, want prefix %q", plain, want)
+	}
+	const note = "This PR has no reviewable files."
+	noted := RenderMentionPrompt(MentionPromptRequest{Template: tmpl, DiffNote: note})
+	if noted != "D:"+note+"|Q:" {
+		t.Errorf("with a note = %q", noted)
+	}
+	// The hunk a question sits on still follows the note.
+	both := RenderMentionPrompt(MentionPromptRequest{Template: tmpl, DiffNote: note, Files: files})
+	if both != "D:"+note+"\n\n"+RenderFileGroup(files)+"|Q:" {
+		t.Errorf("note with files = %q", both)
+	}
+	// The note never expands a placeholder: one pass.
+	lit := RenderMentionPrompt(MentionPromptRequest{Template: tmpl, DiffNote: "{question}", Question: "q"})
+	if lit != "D:{question}|Q:q" {
+		t.Errorf("note = %q", lit)
+	}
+}
+
 // Both halves of the compliance rule: instructions only when a ticket is
 // present AND the check is on, and the ticket default when no ticket linked.
 func TestComplianceAndTicketDefaults(t *testing.T) {

@@ -97,6 +97,11 @@ type MentionPromptRequest struct {
 	Appliable bool
 	// Language is the asker's; the zero value writes German.
 	Language lang.Lang
+	// DiffNote, when set, says why the PR has no diff to show (no
+	// reviewable files, diff too large) and stands in {diff} instead of
+	// the file group; files still given (the hunk a question sits on)
+	// follow it.
+	DiffNote string
 }
 
 // RenderMentionPrompt assembles the Q&A prompt.
@@ -126,6 +131,14 @@ func RenderMentionPrompt(req MentionPromptRequest) string {
 	if location == "" {
 		location = NoQuestionLocation
 	}
+	fileGroup := RenderFileGroup(req.Files)
+	if req.DiffNote != "" {
+		if fileGroup != "" {
+			fileGroup = req.DiffNote + "\n\n" + fileGroup
+		} else {
+			fileGroup = req.DiffNote
+		}
+	}
 	return strings.NewReplacer(
 		PlaceholderApplyOffer, applyOffer,
 		PlaceholderQuestionLocation, location,
@@ -135,7 +148,7 @@ func RenderMentionPrompt(req MentionPromptRequest) string {
 		PlaceholderRepoInstructions, req.RepoInstructions,
 		PlaceholderTicketContext, ticketContext,
 		PlaceholderPRDescription, orNoPRDescription(req.PRDescription),
-		PlaceholderDiff, RenderFileGroup(req.Files),
+		PlaceholderDiff, fileGroup,
 		PlaceholderOutputLanguage, OutputLanguageBlock(req.Language),
 	).Replace(req.Template)
 }

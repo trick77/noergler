@@ -195,29 +195,34 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	l := r.languageFor(ctx, comment.Author.Name)
 
 	// Q&A runs without the review's gates and without compression.
+	// A PR with no diff to show is still answered: a question about
+	// noergler needs none. The prompt says why the diff is missing, and the
+	// fixed sentence that used to answer such a PR stands in for an answer
+	// the model does not give.
 	rawDiff, err := r.bitbucket.FetchPRDiff(ctx, project, repo, pr.ID, 0)
 	var tooLarge *bitbucket.ContentTooLarge
-	if errors.As(err, &tooLarge) {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: %v - mention not answered", prTag, err))
-		r.reply(ctx, project, repo, pr.ID, comment.ID, fmt.Sprintf(l.Pick(
+	var files []diff.FileReviewData
+	var diffNote, noDiffReply string
+	switch {
+	case errors.As(err, &tooLarge):
+		mib := tooLarge.Limit / (1024 * 1024)
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: Q&A without a diff - %v", prTag, err))
+		rawDiff = ""
+		diffNote = fmt.Sprintf("The diff exceeds %d MiB and is not shown.", mib)
+		noDiffReply = fmt.Sprintf(l.Pick(
 			"Der Diff dieses PRs ist grösser als %d MiB, zu gross, um Fragen dazu zu beantworten.",
-			"This PR's diff exceeds %d MiB, too large to answer questions about."), tooLarge.Limit/(1024*1024)))
-		engaged(store.EngagementFailed)
-		return false
-	}
-	if err != nil {
+			"This PR's diff exceeds %d MiB, too large to answer questions about."), mib)
+	case err != nil:
 		r.log.ErrorContext(ctx, fmt.Sprintf("Mention Q&A on %s failed: %v", prTag, err))
 		engaged(store.EngagementFailed)
 		return false
-	}
-
-	files := r.prepareFiles(ctx, project, repo, rawDiff, pr.FromRef.LatestCommit, prTag).files
-	if len(files) == 0 {
-		r.log.InfoContext(ctx, prTag+": mention not answered by the model - no reviewable files")
-		r.reply(ctx, project, repo, pr.ID, comment.ID, l.Pick("Dieser PR enthält keine prüfbaren Dateien.",
-			"No reviewable files in this PR."))
-		engaged(store.EngagementFailed)
-		return false
+	default:
+		files = r.prepareFiles(ctx, project, repo, rawDiff, pr.FromRef.LatestCommit, prTag).files
+		if len(files) == 0 {
+			r.log.InfoContext(ctx, prTag+": Q&A without a diff - no reviewable files")
+			diffNote = "This PR has no reviewable files."
+			noDiffReply = l.Pick("Dieser PR enthält keine prüfbaren Dateien.", "No reviewable files in this PR.")
+		}
 	}
 
 	// Unreadable: the answer goes on without it.
@@ -271,6 +276,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		// source answer, never this one: no offer there either.
 		Appliable: anchor != nil && source == 0,
 		Language:  l,
+		DiffNote:  diffNote,
 	})
 
 	job := &mentionJob{
@@ -279,6 +285,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		ask: &mentionAsk{key: key, prTag: prTag, user: comment.Author.Name, text: question, lang: l,
 			from: pr.FromRef.Branch(), to: pr.ToRef.Branch(), prAuthor: pr.Author.User.Name, underOffer: route.underOffer, pickOpen: route.pickOpen, pickTool: route.pickTool},
 		anchor: anchor, source: source, fix: answerFix, team: team, payload: payload, trigger: trigger,
+		noDiffReply: noDiffReply,
 	}
 	req := inference.MentionRequest{
 		Prompt:       prompt,
@@ -368,6 +375,11 @@ type mentionJob struct {
 	payload *webhook.Payload
 	// trigger is how the comment reached noergler, for its engagement.
 	trigger string
+	// noDiffReply is the fixed sentence for a PR with no diff to show (no
+	// reviewable files, diff too large), posted in place of any failure
+	// notice or silence when the model gives no answer; "" on a PR with a
+	// diff.
+	noDiffReply string
 }
 
 // postMention is the Q&A's posting stage, on the worker. handedOff when it
@@ -419,29 +431,46 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 	// posts no findings and has no run row to link. Recording both in one
 	// feed would make "what was reviewed" unanswerable without a second
 	// filter nobody asked for. The Q&A reports itself in the log, as before.
+	// On a PR with no diff to show, the model giving no answer is answered
+	// with the fixed sentence that says why, in place of the notice or the
+	// silence below.
+	noDiff := func() bool {
+		if j.noDiffReply == "" {
+			return false
+		}
+		r.log.InfoContext(ctx, prTag+": no answer from the model on a PR without a diff, fixed reply posted")
+		r.replyNotice(ctx, j, j.noDiffReply)
+		return true
+	}
 	switch result.Outcome {
 	case inference.OutcomeTimedOut:
 		timeout := r.llm.TimeoutOf(result.Err)
 		r.log.ErrorContext(ctx, fmt.Sprintf("Mention Q&A on %s aborted - no response within %.0fs",
 			prTag, timeout.Seconds()))
-		r.replyNotice(ctx, j, fmt.Sprintf(l.Pick(
-			"⚠️ Keine Antwort vom Modell innerhalb von %d Minuten. Bitte nochmals versuchen, oder die Frage "+
-				"vereinfachen, falls sie viel Kontext braucht.",
-			"⚠️ No response from the model within %d minutes. Please try again, or simplify the question "+
-				"if it requires a lot of context."), timeoutMinutes(timeout)))
+		if !noDiff() {
+			r.replyNotice(ctx, j, fmt.Sprintf(l.Pick(
+				"⚠️ Keine Antwort vom Modell innerhalb von %d Minuten. Bitte nochmals versuchen, oder die Frage "+
+					"vereinfachen, falls sie viel Kontext braucht.",
+				"⚠️ No response from the model within %d minutes. Please try again, or simplify the question "+
+					"if it requires a lot of context."), timeoutMinutes(timeout)))
+		}
 		engaged(store.EngagementFailed)
 	case inference.OutcomeRateLimited:
 		// Never counted toward ignoring the PR: that is a review's.
 		r.log.WarnContext(ctx, fmt.Sprintf("Mention Q&A on %s rate limited: %v", prTag, result.Err))
-		r.replyNotice(ctx, j, modelBusyReply(l))
+		if !noDiff() {
+			r.replyNotice(ctx, j, modelBusyReply(l))
+		}
 		engaged(store.EngagementFailed)
 	case inference.OutcomeTooLarge:
 		r.log.WarnContext(ctx, prTag+": mention prompt too large for the model's context window")
-		reply := inference.MentionTooLargeReply(l)
-		if result.ToolOverflow {
-			reply = inference.MentionToolOverflowReply(l)
+		if !noDiff() {
+			reply := inference.MentionTooLargeReply(l)
+			if result.ToolOverflow {
+				reply = inference.MentionToolOverflowReply(l)
+			}
+			r.replyNotice(ctx, j, reply)
 		}
-		r.replyNotice(ctx, j, reply)
 		engaged(store.EngagementFailed)
 	case inference.OutcomeOK:
 		// An empty answer still gets a reply: a mention is never left
@@ -490,6 +519,10 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		answer := sharpS(l, result.Answer)
 		if answer == "" {
 			answer = inference.MentionEmptyReply(l)
+			if j.noDiffReply != "" {
+				r.log.InfoContext(ctx, prTag+": empty answer on a PR without a diff, fixed reply posted")
+				answer = j.noDiffReply
+			}
 		}
 		var nameState string
 		if j.nameWithheld {
@@ -511,6 +544,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		engaged(store.EngagementAnswered)
 	default:
 		r.log.ErrorContext(ctx, fmt.Sprintf("Mention Q&A on %s failed: %v", prTag, result.Err))
+		noDiff()
 		engaged(store.EngagementFailed)
 	}
 	return false
