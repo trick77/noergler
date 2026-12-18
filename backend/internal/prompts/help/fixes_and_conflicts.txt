@@ -1,0 +1,19 @@
+Fixes and merge conflicts
+
+Only the PR author may ask for either. Anyone else who asks is told so kindly; nothing is changed.
+
+Applying a fix:
+- Reply on a finding's thread asking noergler to make the change: "fix it", "flick das", "setz das um". No mention needed there. "I'll fix it" or "fixed" only acknowledges.
+- noergler writes the change in the team's style and commits it to the PR's source branch, with a link to the finding's thread. The answer says "Applied in <sha>"; review the change before you merge.
+- Or it says why not: not feasible (another file, a generator run, a decision only you can make), rejected as unsafe, no write permission, the branch moved, refused by a Bitbucket hook, or the call failed.
+- A Q&A answer to a question asked on a line of code can be applied the same way: reply "apply it" under that answer.
+- A disputing reply ("we do this in the UI") is acknowledged and the finding is not raised again on that PR. When several PRs dispute the same rule, the answer offers an {agents_md_name} line that stops it.
+
+Resolving a merge conflict:
+- When Bitbucket shows a conflict, write "@noergler resolve the merge conflict" ("behebe den Merge-Konflikt"). After a review noergler may also offer it in a comment of its own; a short yes under that offer is enough.
+- Simple conflicts only: a few files and conflicts, short ones, no lockfiles, generated or binary files. Past those limits the request is refused with the reason, nothing pushed.
+- Code resolves what it can; the model only picks which lines to keep from either side, never writes new text. Where both sides changed the same thing differently (each bumped a dependency to its own version), noergler asks you to pick T (target) or S (source) per spot, e.g. "1T 2S".
+- The merge commit is pushed to the source branch without force and triggers a full review. Build and test before merging.
+- A fork PR is refused.
+
+Their model calls count toward the PR's cost cap (topic cost). At the cap a conflict code resolves alone is still resolved; one that needs the model is refused.

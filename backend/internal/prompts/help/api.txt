@@ -1,0 +1,27 @@
+Self-service API
+
+Team admins manage their team through noergler's HTTP API: read the team, change its review settings, bring or drop the team's own Bitbucket bot or Jira token, claim or release projects and repositories and create their webhooks (onboard). Changes take effect immediately.
+
+Base URL: {public_url}
+{public_url_note}
+Team slug in every path: {team}
+
+Authentication: every call sends the team secret as a bearer token, "Authorization: Bearer $SECRET". $SECRET is the team's webhook secret, as issued by the noergler admin to the team admin. Never post it in a PR.
+POST /onboard/{team} also needs "X-Bitbucket-Token: $TOKEN": your own Bitbucket HTTP access token (Manage account, HTTP access tokens) with project admin on what you claim. It proves your admin rights, is used for that request only and never stored. Not the bot's token.
+{api_docs_line}
+
+Operations:
+{api_operations}
+
+Copy-ready template for settings (partial update: a field left out keeps its value, a list replaces the whole list, [] clears it):
+
+curl -sS -X PUT {public_url}/teams/{team}/settings -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' -d '{…}'
+
+Settings fields: agents_md_name (file name of the review rules, default AGENTS.md), use_pr_description (true/false), create_tasks (true/false), auto_review_authors and ignore_authors (Bitbucket usernames), exclude_repos (repo slug globs, default *-infra), exclude_source_branches and exclude_target_branches (branch globs, e.g. dependabot/*, release/*).
+
+Examples for -d: '{"agents_md_name":"REVIEW.md"}', '{"ignore_authors":["ci-bot"]}', '{"auto_review_authors":[]}'.
+
+Read the team (claims, settings, which bot is in use):
+curl -sS {public_url}/teams/{team} -H "Authorization: Bearer $SECRET"
+
+Onboard actions (body field action): status (report only), onboard, grant-bot (onboard plus write access for the bot), remove; "dry_run": true shows what would change. Back to the shared bot or Jira user: DELETE /teams/{team}/credentials/bitbucket or .../jira.
