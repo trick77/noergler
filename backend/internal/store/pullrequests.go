@@ -21,25 +21,36 @@ type PRUpsert struct {
 	// KeepPointer leaves an existing row's pointer as it is: the skip path
 	// could not read the prior one, and passing "" back would NULL it.
 	KeepPointer bool
-	Author      *string
-	Title       *string
-	OpenedAt    *time.Time
+	// ReviewedDiffSHA256 is the fingerprint of the full PR diff at
+	// LastReviewedCommit, never of another commit: it goes in the same
+	// write as the pointer. nil writes NULL (unknown), so a pointer moved
+	// without a fingerprint clears the old one.
+	ReviewedDiffSHA256 *string
+	// KeepFingerprint leaves the stored fingerprint as it is while the
+	// pointer moves: the caller vouches that the PR diff did not change.
+	// KeepPointer keeps it too.
+	KeepFingerprint bool
+	Author          *string
+	Title           *string
+	OpenedAt        *time.Time
 }
 
 // UpsertPullRequest inserts or updates the PR row and returns its id. A new
 // row draws its page's link token; an update keeps the one it has.
 // opened_at is sticky: the first non-NULL value stays. The pointer, author
 // and title are written as given, nil included: the skip paths pass the
-// prior pointer back on purpose (unless KeepPointer). A declined PR that
+// prior pointer back on purpose (unless KeepPointer). The fingerprint
+// follows the pointer unless KeepPointer or KeepFingerprint. A declined PR that
 // sees a review again was reopened: declined_at is cleared.
 func (s *Store) UpsertPullRequest(ctx context.Context, u PRUpsert) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO pull_requests (project_key, repo_slug, pr_id, team_slug, last_reviewed_commit, author, title, opened_at, link_token)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $10)
+		INSERT INTO pull_requests (project_key, repo_slug, pr_id, team_slug, last_reviewed_commit, author, title, opened_at, link_token, reviewed_diff_sha256)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $10, $11)
 		ON CONFLICT (project_key, repo_slug, pr_id) DO UPDATE SET
 			team_slug = EXCLUDED.team_slug,
 			last_reviewed_commit = CASE WHEN $9 THEN pull_requests.last_reviewed_commit ELSE EXCLUDED.last_reviewed_commit END,
+			reviewed_diff_sha256 = CASE WHEN $9 OR $12 THEN pull_requests.reviewed_diff_sha256 ELSE EXCLUDED.reviewed_diff_sha256 END,
 			author = EXCLUDED.author,
 			title = EXCLUDED.title,
 			opened_at = COALESCE(pull_requests.opened_at, EXCLUDED.opened_at),
@@ -47,9 +58,26 @@ func (s *Store) UpsertPullRequest(ctx context.Context, u PRUpsert) (int64, error
 			updated_at = now()
 		RETURNING id`,
 		u.Key.Project, u.Key.Repo, u.Key.PRID, u.TeamSlug, u.LastReviewedCommit, u.Author, u.Title, u.OpenedAt, u.KeepPointer,
-		NewLinkToken(),
+		NewLinkToken(), u.ReviewedDiffSHA256, u.KeepFingerprint,
 	).Scan(&id)
 	return id, err
+}
+
+// ReviewedDiffSHA256 is the fingerprint stored with the open PR's pointer
+// (same rows as GetLastReviewedCommit); "" when NULL or no row.
+func (s *Store) ReviewedDiffSHA256(ctx context.Context, k PRKey) (string, error) {
+	var sum *string
+	err := s.pool.QueryRow(ctx, `
+		SELECT reviewed_diff_sha256 FROM pull_requests
+		WHERE project_key = $1 AND repo_slug = $2 AND pr_id = $3 AND `+activeFilter+` AND declined_at IS NULL`,
+		k.Project, k.Repo, k.PRID).Scan(&sum)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil || sum == nil {
+		return "", err
+	}
+	return *sum, nil
 }
 
 // activeFilter keeps only PRs whose findings are still on Bitbucket: the
