@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { FindingOutcome, Fixes, Metrics, Totals } from "./api";
 import type { ReactNode } from "react";
@@ -189,6 +189,20 @@ export function MetricsPage() {
   // A series id (a team's slug, or the folded tail) the legends and the
   // team table bring forward in every chart that draws it.
   const [focus, setFocus] = useState<string | null>(null);
+  // ?team=<slug> (the link noergler's answer on team cost carries): the
+  // by-team table is scrolled to and that team's row marked. Not a filter:
+  // every card and row stays. Read once; writeParam keeps it in the URL.
+  const [team] = useState(() => readParam("team"));
+  const byTeam = useRef<HTMLParagraphElement>(null);
+  const scrolled = useRef(false);
+  const known = data?.by_team.some((row) => row.team === team) ?? false;
+  // Once: a poll or a new span must not yank the reader back.
+  useEffect(() => {
+    if (!known || scrolled.current) return;
+    scrolled.current = true;
+    // Optional: jsdom has no scrollIntoView.
+    byTeam.current?.scrollIntoView?.({ block: "start" });
+  }, [known]);
 
   if (!data) {
     return (
@@ -965,7 +979,9 @@ export function MetricsPage() {
             </Card>
           </div>
 
-          <p className={eyebrow}>{t("metrics.byTeam")}</p>
+          <p ref={byTeam} className={eyebrow + " scroll-mt-4"}>
+            {t("metrics.byTeam")}
+          </p>
           <Card>
             {data.by_team.length === 0 ? (
               <Empty>{t("metrics.nothingReviewed")}</Empty>
@@ -1021,14 +1037,30 @@ export function MetricsPage() {
                     ).map((row) => {
                       const cost =
                         row.cost_usd === null ? 0 : Number(row.cost_usd);
+                      // The ?team= row: held, not a flash, and apart from
+                      // the hover; an accent bar on its first cell.
+                      const marked = row.team === team;
                       return (
                         <tr
                           key={row.team}
                           onMouseEnter={() => setFocus(seriesOf(row.team))}
                           onMouseLeave={() => setFocus(null)}
-                          className="hover:bg-active/50"
+                          aria-current={marked ? "true" : undefined}
+                          className={
+                            marked
+                              ? "bg-accent/15 hover:bg-accent/20"
+                              : "hover:bg-active/50"
+                          }
                         >
-                          <td className={td} title={row.team}>
+                          <td
+                            className={
+                              marked
+                                ? td +
+                                  " pl-2.5 text-ink shadow-[inset_3px_0_0_var(--color-accent-strong)]"
+                                : td
+                            }
+                            title={row.team}
+                          >
                             {/* The team's hue on every chart, so a row and
                                 its line are found together. */}
                             <i

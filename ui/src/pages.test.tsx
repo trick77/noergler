@@ -1069,6 +1069,76 @@ describe("MetricsPage", () => {
     window.history.replaceState({}, "", "/");
   });
 
+  // ?team=<slug>, the link a team-cost answer carries: the by-team table
+  // scrolled to once and that row marked. Not a filter.
+  describe("?team=", () => {
+    const three: Metrics = {
+      ...metrics,
+      by_team: ["payments", "infra", "search"].map((slug) => ({
+        ...metrics.by_team[0],
+        team: slug,
+        team_name: slug[0].toUpperCase() + slug.slice(1),
+      })),
+    };
+    const scroll = vi.fn();
+    beforeEach(() => {
+      scroll.mockClear();
+      Element.prototype.scrollIntoView = scroll;
+    });
+    afterEach(() => {
+      // jsdom has none: the stub goes, as it was.
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+      window.history.replaceState({}, "", "/");
+    });
+    const marked = () => document.querySelectorAll('tr[aria-current="true"]');
+
+    it("scrolls to the by-team table and marks that team's row", async () => {
+      window.history.replaceState({}, "", "/metrics?days=30&team=infra");
+      serve({ metrics: three });
+      render(<MetricsPage />);
+
+      const row = (await screen.findByTitle("infra")).closest("tr");
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(scroll.mock.contexts[0]).toBe(screen.getByText("By team"));
+      expect(marked()).toHaveLength(1);
+      expect(marked()[0]).toBe(row);
+      // Every team still listed.
+      expect(screen.getByTitle("payments")).toBeDefined();
+      expect(screen.getByTitle("search")).toBeDefined();
+    });
+
+    it.each([
+      ["an unknown team", "/metrics?days=30&team=nope"],
+      ["no team", "/metrics?days=30"],
+    ])("marks nothing and stays put for %s", async (_, url) => {
+      window.history.replaceState({}, "", url);
+      serve({ metrics: three });
+      render(<MetricsPage />);
+
+      await screen.findByTitle("infra");
+      expect(marked()).toHaveLength(0);
+      expect(scroll).not.toHaveBeenCalled();
+    });
+
+    it("keeps the team in the URL when the span changes", async () => {
+      window.history.replaceState({}, "", "/metrics?days=30&team=infra");
+      serve({ metrics: three });
+      render(<MetricsPage />);
+
+      await screen.findByTitle("infra");
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+      await waitFor(() => {
+        const q = new URLSearchParams(window.location.search);
+        expect(q.get("days")).toBe("7");
+        expect(q.get("team")).toBe("infra");
+      });
+      // A new span is no new scroll.
+      await screen.findByTitle("infra");
+      expect(scroll).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // Throughput, cost, LOC (user, 2026-11-11), then fix requests (user,
   // 2026-11-13), tasks beside them (user, 2026-11-16).
   // The finding outcomes come last, below the team table: a reading taken
