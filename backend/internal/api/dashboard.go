@@ -548,7 +548,7 @@ func (d Deps) metrics(w http.ResponseWriter, r *http.Request) {
 		if days <= 0 || days > 90 {
 			days = 14
 		}
-		since = dayStart(now.AddDate(0, 0, -(days - 1)))
+		since = store.DaysWindowStart(now, days)
 	}
 	ctx := r.Context()
 

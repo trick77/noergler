@@ -450,3 +450,134 @@ func TestActivityByTeam(t *testing.T) {
 		t.Errorf("ops = %+v, want its PR, no last run and no last review", a)
 	}
 }
+
+// Midnight of the window's first day in now's location, today included.
+func TestDaysWindowStart(t *testing.T) {
+	t.Parallel()
+	zurich, err := time.LoadLocation("Europe/Zurich")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, c := range []struct {
+		now  time.Time
+		days int
+		want time.Time
+	}{
+		{time.Date(2026, 12, 18, 15, 4, 0, 0, time.UTC), 1, time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)},
+		{time.Date(2026, 12, 18, 15, 4, 0, 0, time.UTC), 30, time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)},
+		{time.Date(2026, 3, 1, 0, 30, 0, 0, time.UTC), 7, time.Date(2026, 2, 23, 0, 0, 0, 0, time.UTC)},
+		// Local midnight, not UTC's: Truncate(24h) would land at 01:00 here.
+		{time.Date(2026, 12, 18, 0, 30, 0, 0, zurich), 1, time.Date(2026, 12, 18, 0, 0, 0, 0, zurich)},
+	} {
+		if got := DaysWindowStart(c.now, c.days); !got.Equal(c.want) || got.Location() != c.now.Location() {
+			t.Errorf("DaysWindowStart(%s, %d) = %s, want %s", c.now, c.days, got, c.want)
+		}
+	}
+}
+
+// One team's totals are exactly its TotalsByTeam row: same spend, same
+// window, nothing of another team. Reviewed PRs count only the team's own.
+func TestTeamTotalsMatchByTeamRow(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	now := time.Now()
+	nextPR := 0
+	// teamRun puts one run, on a PR of its own, ageDays days back.
+	teamRun := func(team string, cost *int64, ageDays int) {
+		t.Helper()
+		nextPR++
+		k := PRKey{Project: "P", Repo: "r", PRID: nextPR}
+		prID, err := s.UpsertPullRequest(ctx, PRUpsert{Key: k, TeamSlug: team, LastReviewedCommit: str("c")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := run(t, s, prID, "c", cost, "gpt-5.5")
+		if _, err := s.pool.Exec(ctx, `UPDATE review_runs SET created_at = $2 WHERE id = $1`,
+			id, now.AddDate(0, 0, -ageDays)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Ages sit well inside or outside the 7, 30 and 90 day windows.
+	for _, age := range []int{2, 20, 60, 120} {
+		teamRun("platform", nano(int64(1000+age)), age)
+		teamRun("payments", nano(int64(5000+age)), age)
+	}
+	teamRun("platform", nil, 2)
+	teamRun("ops", nil, 2)
+	if _, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto,
+		Outcome: "unparseable", CostNanoUSD: nano(7)}); err != nil {
+		t.Fatal(err)
+	}
+
+	same := func(a, b Totals) bool {
+		if (a.CostNanoUSD == nil) != (b.CostNanoUSD == nil) ||
+			a.CostNanoUSD != nil && *a.CostNanoUSD != *b.CostNanoUSD {
+			return false
+		}
+		a.CostNanoUSD, b.CostNanoUSD = nil, nil
+		return a == b
+	}
+	wantReviewed := map[int]map[string]int{
+		7:  {"platform": 2, "payments": 1, "ops": 1},
+		30: {"platform": 3, "payments": 2, "ops": 1},
+		90: {"platform": 4, "payments": 3, "ops": 1},
+	}
+	for _, days := range []int{7, 30, 90} {
+		since := DaysWindowStart(now, days)
+		rows, err := s.TotalsByTeam(ctx, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 3 {
+			t.Fatalf("%dd: by team = %+v, want 3 teams", days, rows)
+		}
+		for _, row := range rows {
+			got, err := s.TeamTotalsSince(ctx, row.TeamSlug, since)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !same(got, row.Totals) {
+				t.Errorf("%dd %s: team totals = %+v, by-team row = %+v", days, row.TeamSlug, got, row.Totals)
+			}
+			reviewed, err := s.TeamReviewedPRsSince(ctx, row.TeamSlug, since)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := wantReviewed[days][row.TeamSlug]; reviewed != want {
+				t.Errorf("%dd %s: reviewed PRs = %d, want %d", days, row.TeamSlug, reviewed, want)
+			}
+		}
+	}
+
+	// Pinned figures, so a filter that leaked another team's rows into both
+	// sides could not pass above.
+	got, err := s.TeamTotalsSince(ctx, "platform", DaysWindowStart(now, 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Runs != 3 || got.Unpriced != 1 || got.CostNanoUSD == nil || *got.CostNanoUSD != 1002+1020+7 {
+		t.Errorf("platform 30d = %+v, want 3 runs, 1 unpriced, cost 2029", got)
+	}
+	got, err = s.TeamTotalsSince(ctx, "payments", DaysWindowStart(now, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Runs != 1 || got.Unpriced != 0 || got.CostNanoUSD == nil || *got.CostNanoUSD != 5002 {
+		t.Errorf("payments 7d = %+v, want 1 run, cost 5002", got)
+	}
+	got, err = s.TeamTotalsSince(ctx, "ops", DaysWindowStart(now, 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CostNanoUSD != nil || got.Unpriced != 1 || got.Runs != 1 {
+		t.Errorf("ops 30d = %+v, want unpriced only: nil cost, 1 unpriced run", got)
+	}
+	got, err = s.TeamTotalsSince(ctx, "nobody", DaysWindowStart(now, 90))
+	if err != nil || got.Runs != 0 || got.CostNanoUSD != nil {
+		t.Errorf("unknown team = %+v, %v, want zero totals", got, err)
+	}
+	if n, err := s.TeamReviewedPRsSince(ctx, "nobody", DaysWindowStart(now, 90)); err != nil || n != 0 {
+		t.Errorf("unknown team reviewed = %d, %v, want 0", n, err)
+	}
+}
