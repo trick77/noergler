@@ -191,6 +191,9 @@ type Store interface {
 	FreezeFinalCost(ctx context.Context, k store.PRKey) (*int64, error)
 	ClaimRollup(ctx context.Context, k store.PRKey, final store.RollupFinal) (*store.RollupSnapshot, error)
 	PRStatus(ctx context.Context, k store.PRKey, team string) (*store.PRStatus, error)
+	// The team's spend and reviewed PRs since a window start, for team_cost.
+	TeamTotalsSince(ctx context.Context, team string, since time.Time) (store.Totals, error)
+	TeamReviewedPRsSince(ctx context.Context, team string, since time.Time) (int, error)
 	UserLanguage(ctx context.Context, userName string) (lang.Lang, error)
 	SetUserLanguage(ctx context.Context, userName string, l lang.Lang) error
 	// The Almanach feed: one note per PR, replaced per round, stamped at

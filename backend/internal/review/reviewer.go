@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/config"
@@ -127,6 +128,8 @@ type Reviewer struct {
 	// publicURL is the instance's base URL (NOERGLER_PUBLIC_URL), for the
 	// footer's link to the run page; empty prints no link.
 	publicURL string
+	// now is the clock team_cost's window is read off; tests pin it.
+	now func() time.Time
 }
 
 // Options builds a Reviewer. Bitbucket, the store, the inference client and
@@ -196,6 +199,7 @@ func New(opt Options) *Reviewer {
 		owns:              opt.Owns,
 		team:              opt.Team,
 		publicURL:         opt.PublicURL,
+		now:               time.Now,
 	}
 	r.usePRDescription.Store(opt.Config.UsePRDescription)
 	r.teamTasks.Store(opt.Config.CreateTasks)

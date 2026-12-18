@@ -450,6 +450,11 @@ type fakeStore struct {
 	// languages is user_settings, keyed by lower-cased user name.
 	languages map[string]lang.Lang
 	status    *store.PRStatus
+	// teamTotals and teamPRs serve team_cost, by team slug; CostSince is
+	// every window start the store was asked for.
+	teamTotals map[string]store.Totals
+	teamPRs    map[string]int
+	CostSince  []time.Time
 
 	attemptErr error
 	failAll    bool
@@ -1129,6 +1134,26 @@ func (f *fakeStore) FindingByComment(_ context.Context, _ store.PRKey, commentID
 		return nil, err
 	}
 	return f.byComment[commentID], nil
+}
+
+func (f *fakeStore) TeamTotalsSince(_ context.Context, team string, since time.Time) (store.Totals, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.CostSince = append(f.CostSince, since)
+	if err := f.err(); err != nil {
+		return store.Totals{}, err
+	}
+	return f.teamTotals[team], nil
+}
+
+func (f *fakeStore) TeamReviewedPRsSince(_ context.Context, team string, since time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.CostSince = append(f.CostSince, since)
+	if err := f.err(); err != nil {
+		return 0, err
+	}
+	return f.teamPRs[team], nil
 }
 
 func (f *fakeStore) PRStatus(context.Context, store.PRKey, string) (*store.PRStatus, error) {

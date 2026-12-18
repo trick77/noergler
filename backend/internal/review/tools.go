@@ -55,14 +55,15 @@ type mentionAsk struct {
 	pickTarget []bool
 }
 
-// mentionTools are the tools a Q&A answer may call: three reads and two
-// writes, the commenter's own language and a stop of this PR, each checked
-// against the commenter's own words; directly under the open merge-conflict
-// offer or question a third write, the yes or the sides, which the posting
-// stage acts on (conflictreply.go: a fetch and a push to the author's
-// branch). Every one runs off the
-// worker, so none calls Bitbucket itself; each returns an explicit struct,
-// never a config or a row.
+// mentionTools are the tools a Q&A answer may call: three reads about this
+// PR and team, two writes, the commenter's own language and a stop of this
+// PR, each checked against the commenter's own words; then three reads about
+// noergler itself, always offered (helptools.go: the handbook, the API
+// contract, the team's cost); directly under the open merge-conflict offer
+// or question a third write, the yes or the sides, which the posting stage
+// acts on (conflictreply.go: a fetch and a push to the author's branch).
+// Every one runs off the worker, so none calls Bitbucket itself; each
+// returns an explicit struct, never a config or a row.
 func (r *Reviewer) mentionTools(ask *mentionAsk) []inference.MentionTool {
 	tools := []inference.MentionTool{
 		{
@@ -108,6 +109,7 @@ func (r *Reviewer) mentionTools(ask *mentionAsk) []inference.MentionTool {
 			Run: func(ctx context.Context, _ string) string { return toolJSON(r.stopReviewing(ctx, ask)) },
 		},
 	}
+	tools = append(tools, r.helpTools()...)
 	// Only directly under the open offer: nowhere else can a model start a
 	// merge.
 	if ask.underOffer {

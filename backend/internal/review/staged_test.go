@@ -213,7 +213,7 @@ func TestQuestionMentionStagesItsCall(t *testing.T) {
 	if len(h.llm.Reviews) != 0 || len(h.st.Runs) != 0 || len(h.st.Attempts) != 0 {
 		t.Error("a Q&A must not review or record an attempt")
 	}
-	if len(h.llm.Mentions[0].Tools) != 5 {
-		t.Errorf("tools offered = %d, want 5", len(h.llm.Mentions[0].Tools))
+	if len(h.llm.Mentions[0].Tools) != 8 {
+		t.Errorf("tools offered = %d, want 8", len(h.llm.Mentions[0].Tools))
 	}
 }
