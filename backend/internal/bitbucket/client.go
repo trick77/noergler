@@ -104,10 +104,15 @@ func (e *ContentTooLarge) Error() string {
 }
 
 // ErrIncrementalDiffUnavailable means a push has no incremental diff of its
-// own: the last reviewed commit is no longer on the PR (rebase, force push),
-// or a merge commit lies in the range. The history may be intact; the
-// caller falls back to a full review.
+// own: the last reviewed commit is no longer on the PR (ErrHistoryRewritten),
+// or a merge commit lies in the range (history intact). The caller falls
+// back to a full review.
 var ErrIncrementalDiffUnavailable = errors.New("incremental diff unavailable")
+
+// ErrHistoryRewritten means the last reviewed commit is no longer a commit of
+// the PR (squash, rebase, force push). It wraps ErrIncrementalDiffUnavailable,
+// so errors.Is on that still holds and existing callers are unchanged.
+var ErrHistoryRewritten = fmt.Errorf("history rewritten: %w", ErrIncrementalDiffUnavailable)
 
 // ErrVersionConflict means a comment was edited concurrently (HTTP 409). The
 // caller posts a fresh comment instead of updating.

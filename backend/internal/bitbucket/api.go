@@ -132,7 +132,8 @@ func (c *Client) FetchPRFileDiff(ctx context.Context, project, repo string, prID
 // push drops fromCommit; a merge of the target branch brings its lines in.
 // Either way a diff would pass upstream lines off as the push's, evidence
 // for a wrong "fixed", so both come back as ErrIncrementalDiffUnavailable
-// and the caller reviews the whole PR. Not compare/diff: it serves JSON only
+// and the caller reviews the whole PR; a dropped fromCommit comes back as
+// ErrHistoryRewritten, which wraps it. Not compare/diff: it serves JSON only
 // and answers text/plain with 406, every time.
 func (c *Client) FetchCommitDiff(ctx context.Context, project, repo string, prID int, fromCommit, toCommit string) (string, error) {
 	onPR, err := c.prHasCommit(ctx, project, repo, prID, fromCommit)
@@ -140,8 +141,8 @@ func (c *Client) FetchCommitDiff(ctx context.Context, project, repo string, prID
 		return "", err
 	}
 	if !onPR {
-		return "", fmt.Errorf("%s is no longer a commit of the PR (history rewritten): %w",
-			shortSHA(fromCommit), ErrIncrementalDiffUnavailable)
+		return "", fmt.Errorf("%s is no longer a commit of the PR: %w",
+			shortSHA(fromCommit), ErrHistoryRewritten)
 	}
 	merge, err := c.firstMerge(ctx, project, repo, fromCommit, toCommit)
 	if err != nil {

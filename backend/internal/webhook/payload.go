@@ -59,6 +59,8 @@ func (r Ref) Branch() string {
 
 // User is a Bitbucket account. Only Name is required.
 type User struct {
+	// ID is Bitbucket's immutable numeric user id; 0 when absent.
+	ID          int    `json:"id"`
 	Name        string `json:"name"`
 	Slug        string `json:"slug"`
 	DisplayName string `json:"displayName"`

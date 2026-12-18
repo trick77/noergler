@@ -227,8 +227,8 @@ func TestFetchCommitDiffRewrittenHistoryIsTyped(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, c := newFake(t, incr{prCommits: prCommits, diff: text("push-diff")}.handler())
 			_, err := c.FetchCommitDiff(context.Background(), "PROJ", "my-repo", 7, from, newHead)
-			if !errors.Is(err, ErrIncrementalDiffUnavailable) {
-				t.Fatalf("err = %v, want ErrIncrementalDiffUnavailable", err)
+			if !errors.Is(err, ErrHistoryRewritten) || !errors.Is(err, ErrIncrementalDiffUnavailable) {
+				t.Fatalf("err = %v, want ErrHistoryRewritten wrapping ErrIncrementalDiffUnavailable", err)
 			}
 			// The message carries the shortened SHA the operator sees in the log.
 			if !strings.Contains(err.Error(), shortSHA(from)) {
@@ -252,6 +252,10 @@ func TestFetchCommitDiffMergeInRangeIsTyped(t *testing.T) {
 	_, err := c.FetchCommitDiff(context.Background(), "PROJ", "my-repo", 7, oldHead, newHead)
 	if !errors.Is(err, ErrIncrementalDiffUnavailable) {
 		t.Fatalf("err = %v, want ErrIncrementalDiffUnavailable", err)
+	}
+	// A merge is not a rewrite: the history is intact.
+	if errors.Is(err, ErrHistoryRewritten) {
+		t.Errorf("err = %v, want not ErrHistoryRewritten", err)
 	}
 	if !strings.Contains(err.Error(), "feedface00") {
 		t.Errorf("err = %v, want the merge's short SHA", err)
