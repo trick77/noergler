@@ -27,6 +27,19 @@ func TestDecodeRealWebhookPayload(t *testing.T) {
 	if project, repo := p.ProjectRepo(); project != "PROJ" || repo != "my-repo" {
 		t.Errorf("ProjectRepo() = (%q, %q), want (PROJ, my-repo)", project, repo)
 	}
+	// The fixture's actor has no id: 0.
+	if p.Actor.ID != 0 {
+		t.Errorf("Actor.ID = %d, want 0 without id", p.Actor.ID)
+	}
+	withID := `{"eventKey":"pr:opened","pullRequest":{"id":1,"title":"t","fromRef":{"id":"a","displayId":"a"},"toRef":{"id":"b","displayId":"b"},"author":{"user":{"name":"u"}}},
+		"actor":{"name":"bob","id":4711,"slug":"bob","displayName":"Bob"}}`
+	p, err = Decode([]byte(withID))
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if p.Actor == nil || p.Actor.ID != 4711 {
+		t.Errorf("Actor = %+v, want ID 4711", p.Actor)
+	}
 }
 
 // A payload missing a required field is refused at the edge. Without
