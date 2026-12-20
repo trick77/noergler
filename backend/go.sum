@@ -80,8 +80,8 @@ github.com/tiktoken-go/tokenizer v0.10.0 h1:xcMbdR1D/rTF2/yEj1GQg3/jl5D9n5aQ546m
 github.com/tiktoken-go/tokenizer v0.10.0/go.mod h1:eLA0t6nGvn9mDc7gt90qt7pMat+gE9ViqwQ6l9B+tA4=
 github.com/trick77/ship/kit v0.25.0 h1:ntAPLZklJpJcAtwPakIdycoZvAGRHALiE9nIcV27ZgM=
 github.com/trick77/ship/kit v0.25.0/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
-github.com/trick77/toolkit v0.18.0 h1:oGytx2f5nWn/VkloP+BVaLXutnY1mQAm7C+ARV5VePM=
-github.com/trick77/toolkit v0.18.0/go.mod h1:8SaMwMh6T/M9QPsK9OzBWA2p87eYqRrm6TG3nUdasFI=
+github.com/trick77/toolkit v0.18.1 h1:InCGeOm9tF9Ng9d+w/qnijTiLc2rSB0Jte8+2qHs+6M=
+github.com/trick77/toolkit v0.18.1/go.mod h1:nA2odIT/C2sz+izChYPn1JQ5VGsUPdyqD/N1sQl1U50=
 github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM=
 github.com/xanzy/ssh-agent v0.3.3/go.mod h1:6dzNDKs0J9rVPHPhaGCukekBHKqfl+L3KghI1Bc68Uw=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
