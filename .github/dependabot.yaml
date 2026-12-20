@@ -5,7 +5,7 @@ updates:
     commit-message: { prefix: deps }   # Go style: "deps: bump …"
     schedule:
       interval: weekly
-      day: sunday
+      day: tuesday
       time: "07:00"
       timezone: Europe/Zurich
     cooldown:
@@ -46,7 +46,7 @@ updates:
     commit-message: { prefix: deps }   # Go style: "deps: bump …"
     schedule:
       interval: weekly
-      day: sunday
+      day: tuesday
       time: "07:00"
       timezone: Europe/Zurich
     cooldown:
@@ -96,7 +96,7 @@ updates:
     commit-message: { prefix: deps }   # Go style: "deps: bump …"
     schedule:
       interval: weekly
-      day: sunday
+      day: tuesday
       time: "07:00"
       timezone: Europe/Zurich
     cooldown:
@@ -121,7 +121,7 @@ updates:
     commit-message: { prefix: deps }   # Go style: "deps: bump …"
     schedule:
       interval: weekly
-      day: sunday
+      day: tuesday
       time: "07:00"
       timezone: Europe/Zurich
     cooldown:
@@ -145,7 +145,7 @@ updates:
     commit-message: { prefix: deps }   # Go style: "deps: bump …"
     schedule:
       interval: weekly
-      day: sunday
+      day: tuesday
       time: "07:00"
       timezone: Europe/Zurich
     cooldown:
