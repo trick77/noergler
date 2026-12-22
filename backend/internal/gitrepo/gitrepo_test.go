@@ -1,9 +1,11 @@
 package gitrepo
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -213,6 +215,44 @@ func TestFetchStopsAtMaxBytes(t *testing.T) {
 			t.Errorf("%s: err = %v, want ErrTooLarge", name, err)
 		}
 	}
+}
+
+// The read that crosses the cap also completes the pack: the parser has all
+// it needs and never reads the error that came with those bytes. Under load
+// the server's response arrives in one piece; wholeBody makes that certain.
+func TestFetchCapHoldsOnTheFinalRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	r := f.remote
+	r.HTTP = &http.Client{Transport: wholeBody{http.DefaultTransport}, CheckRedirect: r.HTTP.CheckRedirect}
+	repo, _, err := Fetch(context.Background(), r, 50, "feature", "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Below the total, inside the pack response: git packs the same
+	// objects a few bytes larger or smaller from one fetch to the next.
+	r.MaxBytes = repo.Read - 100
+	if _, _, err := Fetch(context.Background(), r, 50, "feature", "master"); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("err = %v, want ErrTooLarge", err)
+	}
+}
+
+// wholeBody hands every response body out in as few reads as the caller's
+// buffer allows.
+type wholeBody struct{ rt http.RoundTripper }
+
+func (w wholeBody) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := w.rt.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
 }
 
 func TestPushWithoutWritePermission(t *testing.T) {

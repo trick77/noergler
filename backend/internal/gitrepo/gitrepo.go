@@ -228,7 +228,14 @@ func Fetch(ctx context.Context, r Remote, depth int, branches ...string) (*Repo,
 	if err := packfile.UpdateObjectStorage(st, sidebandReader(req.Capabilities, resp)); err != nil {
 		return nil, nil, wrapRead(err)
 	}
-	return &Repo{st: st, Read: read.Load()}, heads, nil
+	// The read that crosses the cap hands back its bytes with ErrTooLarge;
+	// a buffered reader whose pack is complete with those bytes never asks
+	// again and the error is lost. The count is the authority.
+	n := read.Load()
+	if r.MaxBytes > 0 && n > r.MaxBytes {
+		return nil, nil, ErrTooLarge
+	}
+	return &Repo{st: st, Read: n}, heads, nil
 }
 
 func wrapRead(err error) error {
