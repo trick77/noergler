@@ -73,7 +73,7 @@ func optOutBranchSummaryEN(keyword, branch string) string {
 		"**What to do**\n" +
 		"- Rename the branch to remove the keyword and push again; the " +
 		"next webhook event will trigger a full review.\n" +
-		"- Or @mention the bot explicitly in a comment if you want a " +
+		"- Or mention the bot explicitly in a comment if you want a " +
 		"one-off review on this branch; mentions are not muted.\n\n" +
 		"**Configure**\n" +
 		"- The keyword is set via `REVIEW_OPT_OUT_BRANCH_KEYWORD` on the " +
