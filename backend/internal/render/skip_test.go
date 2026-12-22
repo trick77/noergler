@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -47,6 +48,24 @@ func TestSkipSummariesIsPinned(t *testing.T) {
 	}
 	if got := DiffTooLargeSummary(lang.EN, 10*1024*1024); got != g.DiffTooLarge {
 		t.Errorf("DiffTooLargeSummary\n got:  %q\n want: %q", got, g.DiffTooLarge)
+	}
+}
+
+// Bitbucket turns "@" plus ASCII letters into a real mention and notifies
+// that user: "@erwähnen" tagged a user named erw (the "ä" ends the name).
+func TestSkipSummariesTagNobody(t *testing.T) {
+	tag := regexp.MustCompile(`@[A-Za-z0-9_]`)
+	for _, l := range []lang.Lang{lang.EN, lang.DE} {
+		for what, got := range map[string]string{
+			"opt-out":        OptOutBranchSummary(l, "noergloff", "feature/noergloff-thing"),
+			"missing":        AgentsMDMissingSummary(l, "AGENTS.md"),
+			"diff too large": DiffTooLargeSummary(l, 10*1024*1024),
+			"too large":      AgentsMDTooLargeSummary(l, "AGENTS.md", 12345, 7000, ""),
+		} {
+			if m := tag.FindString(got); m != "" {
+				t.Errorf("%s %s summary tags someone: %q in\n%s", l, what, m, got)
+			}
+		}
 	}
 }
 
