@@ -422,9 +422,9 @@ Foreign keys:
 Indexes:
 
 - `idx_attempts_pr` (`project_key`, `repo_slug`, `pr_id`)
-- `idx_attempts_recent` (`created_at`)
+- `idx_attempts_recent` (`created_at DESC`)
 - `idx_attempts_run` (`review_run_id`) where `review_run_id IS NOT NULL`
-- `idx_attempts_team` (`team_slug`, `created_at`)
+- `idx_attempts_team` (`team_slug`, `created_at DESC`)
 - `review_attempts_link_token_key` (`link_token`) unique
 
 Checks:
@@ -468,7 +468,7 @@ Foreign keys:
 
 Indexes:
 
-- `idx_review_runs_created` (`created_at`)
+- `idx_review_runs_created` (`created_at DESC`)
 - `idx_review_runs_pr` (`pull_request_id`)
 
 Checks:
