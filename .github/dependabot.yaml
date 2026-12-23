@@ -22,13 +22,14 @@ updates:
     allow:
       - dependency-type: all
     groups:
-      # kit is v0.x: a minor may break. Its own PR, never inside the
-      # catch-all (first matching group wins).
-      kit:
-        patterns: ["github.com/trick77/ship/kit", "github.com/trick77/ship/kit/*"]
-      # toolkit is v0.x too: its own PR, same reason.
-      toolkit:
-        patterns: ["github.com/trick77/toolkit", "github.com/trick77/toolkit/*"]
+      # kit and toolkit are ours and v0.x: a minor may break. One PR for both,
+      # never inside the catch-all (first matching group wins).
+      own:
+        patterns:
+          - "github.com/trick77/ship/kit"
+          - "github.com/trick77/ship/kit/*"
+          - "github.com/trick77/toolkit"
+          - "github.com/trick77/toolkit/*"
       gomod-non-major:
         patterns:
           - "*"
@@ -53,25 +54,13 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     groups:
-      # First matching group wins, so the specific groups come first and the
-      # catch-alls stay last. vite, its react plugin, vitest and its coverage
-      # provider are one dependency family: vitest pins a vite major range and
-      # @vitest/coverage-v8 pins vitest's exact version, so bumping any one
-      # alone fails npm ci on ERESOLVE (or nests a second vite). They always
-      # travel together. @tailwindcss/vite peer-depends on vite's major too,
-      # and pins tailwindcss exactly: split, the plugin nests its own core.
-      vite-and-vitest:
-        patterns: ["vite", "@vitejs/*", "vitest", "@vitest/*", "@tailwindcss/vite", "tailwindcss"]
-      # Pinned exact; a release may format differently and fail the gate's
-      # format:check, so it never blocks the other bumps: its own PR,
-      # reformatted there.
-      prettier:
-        patterns: ["prettier"]
-      # A new rule or recommended-set change can fail the gate's lint: its own
-      # PR, findings fixed there. typescript-eslint, @eslint/js and the
-      # eslint-config-*/eslint-plugin-* packages track eslint's major.
-      eslint:
-        patterns: ["eslint", "eslint-*", "typescript-eslint", "@eslint/*"]
+      # No group per tool: every npm PR rewrites package-lock.json, so the
+      # first to land leaves the others waiting for a rebase. Packages that
+      # pin each other (vite, vitest, @vitest/coverage-v8, @tailwindcss/vite
+      # and tailwindcss) fail npm ci when bumped alone: no group for one.
+      # A major needing a plugin's minor is red until npm-non-major landed;
+      # one nothing supports yet blocks the other majors: ship.yaml
+      # dependabot.ignore until then.
       npm-non-major:
         patterns:
           - "*"
