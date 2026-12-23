@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -136,6 +137,11 @@ type Queue struct {
 	// to the pool and not yet through it, running or still waiting for a
 	// slot. Guarded by mu.
 	staged int
+	// slots is who holds each global slot, nil for a free one, so the
+	// dashboard can name the work in it. An entry keeps its index for as long
+	// as it holds the slot. Set after sem is acquired and cleared before it is
+	// given back, so a free index always exists. Guarded by mu.
+	slots []*SlotItem
 
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -175,6 +181,7 @@ func New(review ReviewFunc, global, perTeam int, log *slog.Logger) *Queue {
 		review:   review,
 		log:      log,
 		sem:      make(chan struct{}, global),
+		slots:    make([]*SlotItem, global),
 		perTeam:  perTeam,
 		teamSem:  make(map[string]chan struct{}),
 		pending:  make(map[store.PRKey]*entry),
@@ -409,13 +416,12 @@ func (q *Queue) Stage(ctx context.Context, key store.PRKey, team string, infer, 
 // PR's hold for what it staged.
 func (q *Queue) StageThen(ctx context.Context, key store.PRKey, team string, infer func(context.Context),
 	post func(ctx context.Context, sched Scheduler) (handedOff bool)) {
-	tag := key.Tag()
 	posted := false
-	q.onPool(ctx, team, tag, "inference",
-		func(ctx context.Context) {
+	q.onPool(ctx, key, team, "inference",
+		func(ctx context.Context, release func()) {
 			inferStarted := time.Now()
 			func() {
-				defer q.release(team)
+				defer release()
 				infer(ctx)
 			}()
 			inferred := time.Since(inferStarted)
@@ -469,8 +475,8 @@ func (q *Queue) StageThen(ctx context.Context, key store.PRKey, team string, inf
 // released; nothing else is affected.
 func (q *Queue) Spawn(ctx context.Context, key store.PRKey, team, name string, fn func(context.Context)) {
 	tag := key.Tag()
-	q.onPool(ctx, team, tag, name, func(ctx context.Context) {
-		defer q.release(team)
+	q.onPool(ctx, key, team, name, func(ctx context.Context, release func()) {
+		defer release()
 		started := time.Now()
 		fn(ctx)
 		q.log.InfoContext(ctx, fmt.Sprintf("queue[%s]: %s done in %.1fs", tag, name, time.Since(started).Seconds()))
@@ -482,8 +488,11 @@ func (q *Queue) Spawn(ctx context.Context, key store.PRKey, team, name string, f
 // logged, a panic logged with its stack and the slot given back. body runs
 // with the slot held and is responsible for releasing it (so Stage can
 // release before its tail). onPanic, when set, runs after a panic was
-// logged. tag names the work in the log, what names the wait.
-func (q *Queue) onPool(ctx context.Context, team, tag, what string, body func(context.Context), onPanic func()) {
+// logged. key names the work in the log and on the dashboard, never a hold;
+// what names the wait.
+func (q *Queue) onPool(ctx context.Context, key store.PRKey, team, what string,
+	body func(ctx context.Context, release func()), onPanic func()) {
+	tag := key.Tag()
 	q.infWG.Add(1)
 	q.mu.Lock()
 	q.staged++
@@ -511,11 +520,12 @@ func (q *Queue) onPool(ctx context.Context, team, tag, what string, body func(co
 		}()
 
 		waited := q.acquire(team)
+		slot := q.occupy(SlotItem{Key: key, Team: team, Kind: what, Since: time.Now()})
 		acquired = true
 		if waited > 50*time.Millisecond {
 			q.log.InfoContext(ctx, fmt.Sprintf("queue[%s]: %s waited %.1fs for a pool slot", tag, what, waited.Seconds()))
 		}
-		body(ctx)
+		body(ctx, func() { q.release(team, slot) })
 	}()
 }
 
@@ -530,9 +540,22 @@ func (q *Queue) acquire(team string) time.Duration {
 	return time.Since(started)
 }
 
-// release reverses acquire and frees the prepared-prompt slot, waking a
-// worker that stopped taking reviews because the pool was saturated.
-func (q *Queue) release(team string) {
+// occupy notes who holds the global slot just acquired and returns its index.
+func (q *Queue) occupy(it SlotItem) int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	it.Slot = slices.Index(q.slots, nil)
+	q.slots[it.Slot] = &it
+	return it.Slot
+}
+
+// release reverses occupy and acquire and frees the prepared-prompt slot,
+// waking a worker that stopped taking reviews because the pool was saturated.
+func (q *Queue) release(team string, slot int) {
+	// Before sem: the next holder must find a free index.
+	q.mu.Lock()
+	q.slots[slot] = nil
+	q.mu.Unlock()
 	<-q.sem
 	<-q.teamSemFor(team)
 	q.mu.Lock()
@@ -718,6 +741,21 @@ type Snapshot struct {
 	Depth   int
 	Running []RunningItem
 	Waiting []WaitingItem
+	// Slots is the work holding a pool slot right now, by slot index; free
+	// slots are absent. Not Running: a PR being prepared or posted holds no
+	// slot, and a spawned call holds one with no PR hold.
+	Slots []SlotItem
+}
+
+// SlotItem is one gateway call holding a pool slot.
+type SlotItem struct {
+	Slot int
+	Key  store.PRKey
+	Team string
+	// Kind is "inference", or the name Spawn was given.
+	Kind string
+	// Since is when it got the slot, not when its PR was dequeued.
+	Since time.Time
 }
 
 // RunningItem is one PR whose work has been dequeued and is not finished.
@@ -746,6 +784,11 @@ func (q *Queue) Snapshot() Snapshot {
 		PerTeam:  q.perTeam,
 		Staged:   q.staged,
 		Depth:    len(q.items),
+	}
+	for _, it := range q.slots {
+		if it != nil {
+			s.Slots = append(s.Slots, *it)
+		}
 	}
 	for key, h := range q.inflight {
 		s.Running = append(s.Running, RunningItem{
