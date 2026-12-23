@@ -816,7 +816,7 @@ export function MetricsPage() {
             the four stacked ran four screens long. What each counts per
             day is the card's note, not an eyebrow above it. Every chart is
             one height, so the two in a row end level. */}
-          <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-x-5 xl:grid-cols-2">
+          <div className="mt-7 grid grid-cols-[minmax(0,1fr)] gap-x-5 xl:grid-cols-2">
             <Card
               className="min-w-0"
               title={t("metrics.throughput")}
