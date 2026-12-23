@@ -9,7 +9,6 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { RunCall, RunDetail, RunFinding } from "./api";
 import {
-  commentUrl,
   commitRange,
   duration,
   known,
@@ -26,12 +25,12 @@ import {
   ComplianceCard,
   BlockingCard,
   ContextCard,
-  FindingText,
   InputTab,
   NotPostedCard,
   PreExistingCard,
   StageTimeline,
 } from "./RunPipeline";
+import { FindingList } from "./FindingList";
 import { usePoll } from "./usePoll";
 import { hashValue, writeHash } from "./urlState";
 import {
@@ -43,12 +42,10 @@ import {
   Note,
   Pill,
   Sep,
-  SeverityCell,
   TableScroll,
   Tabs,
   Tile,
   Tiles,
-  WhereCell,
   table,
   td,
   tdNum,
@@ -359,65 +356,36 @@ function TimeBar({
   );
 }
 
-function FindingRows({
+/** PostedFindings is what this run posted, each with what came after: a
+ *  reply, a later fix. moved is validation's moves, matched to a finding by
+ *  file and new line. */
+function PostedFindings({
   rows,
   pr,
-  fixedTable,
-  moved = [],
+  moved,
 }: {
   rows: RunFinding[];
   pr: string | null;
-  fixedTable?: boolean;
-  /** Validation's moves, matched to a posted finding by file and new line. */
-  moved?: { file: string; from: number; to: number }[];
+  moved: { file: string; from: number; to: number }[];
 }) {
   const { t } = useTranslation();
   return (
-    <TableScroll>
-      <table className={table}>
-        <thead>
-          <tr>
-            <th className={th + " w-px"}>{t("run.severity")}</th>
-            <th className={th + " w-px"}>{t("run.where")}</th>
-            <th className={th}>{t("run.finding")}</th>
-            {!fixedTable && <th className={th + " w-px"}>{t("run.result")}</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((f, i) => (
-            <tr key={`${f.file}:${f.line}:${i}`}>
-              <SeverityCell severity={f.severity} />
-              <WhereCell file={f.file} line={f.line} href={commentUrl(pr, f)} />
-              {/* The headline only: the full text is one click away on
-                  the PR, through the location link. */}
-              <td className={td}>
-                <FindingText headline={f.headline} />
-              </td>
-              {/* The fixed table has no result column: every row is
-                  fixed. Which run posted it is the PR page's. */}
-              {!fixedTable && (
-                <td className={td + " whitespace-nowrap text-[12.5px]"}>
-                  <span className="text-online">{t("run.posted")}</span>
-                  {f.replied && (
-                    <div className="text-faint">{t("run.replied")}</div>
-                  )}
-                  {f.fixed && (
-                    <div className="text-faint">{t("run.fixedLater")}</div>
-                  )}
-                  {moved
-                    .filter((m) => m.file === f.file && m.to === f.line)
-                    .map((m, j) => (
-                      <div key={j} className="text-faint">
-                        {t("run.movedFrom", { line: m.from })}
-                      </div>
-                    ))}
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </TableScroll>
+    <FindingList
+      rows={rows}
+      pr={pr}
+      meta={(f) =>
+        moved
+          .filter((m) => m.file === f.file && m.to === f.line)
+          .map((m) => t("run.movedFrom", { line: m.from }))
+          .join(", ")
+      }
+      status={(f) => (
+        <>
+          {f.fixed && <div className="text-online">{t("run.fixedLater")}</div>}
+          {f.replied && <div>{t("run.replied")}</div>}
+        </>
+      )}
+    />
   );
 }
 
@@ -436,7 +404,7 @@ function Findings({ d, pr }: { d: RunDetail; pr: string | null }) {
         {d.findings.length === 0 ? (
           <Empty>{t("run.noFindings")}</Empty>
         ) : (
-          <FindingRows
+          <PostedFindings
             rows={d.findings}
             pr={pr}
             moved={d.detail?.moved ?? []}
@@ -466,7 +434,7 @@ function Findings({ d, pr }: { d: RunDetail; pr: string | null }) {
       {d.detail && <ComplianceCard p={d.detail} />}
       {d.fixed.length > 0 && (
         <Card title={t("run.fixedTitle")}>
-          <FindingRows rows={d.fixed} pr={pr} fixedTable />
+          <FindingList rows={d.fixed} pr={pr} />
         </Card>
       )}
     </>

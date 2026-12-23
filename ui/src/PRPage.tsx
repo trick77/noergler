@@ -14,7 +14,7 @@ import { commentUrl, duration, known, money, num, prUrl, when } from "./format";
 import { onNav, prPath } from "./routing";
 import { RunPane } from "./RunPane";
 import { RunRail } from "./RunRail";
-import { FindingText } from "./RunPipeline";
+import { FindingList } from "./FindingList";
 import { usePoll } from "./usePoll";
 import { hashValue, writeHash } from "./urlState";
 import {
@@ -26,13 +26,11 @@ import {
   Note,
   Pill,
   Sep,
-  SeverityCell,
   TableScroll,
   Tabs,
   TeamPill,
   Tile,
   Tiles,
-  WhereCell,
   column,
   h2,
   page,
@@ -405,66 +403,36 @@ function FindingsTab({
     );
   }
   // Open ones first: what is still to do leads.
-  const rows = [...d.findings].sort(
-    (a, b) => Number(a.fixed) - Number(b.fixed),
-  );
+  const groups = [
+    { title: t("pr.open"), rows: d.findings.filter((f) => !f.fixed) },
+    { title: t("pr.fixed"), rows: d.findings.filter((f) => f.fixed) },
+  ].filter((g) => g.rows.length > 0);
   return (
-    <Card title={t("pr.findingsTitle")}>
-      <TableScroll>
-        <table className={table}>
-          <thead>
-            <tr>
-              <th className={th + " w-px"}>{t("run.severity")}</th>
-              <th className={th + " w-px"}>{t("run.where")}</th>
-              <th className={th}>{t("run.finding")}</th>
-              <th className={th + " w-px"}>{t("pr.postedIn")}</th>
-              <th className={th + " w-px"}>{t("pr.now")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((f: PRFinding, i) => (
-              <tr key={`${f.file}:${f.line}:${i}`}>
-                <SeverityCell severity={f.severity} />
-                <WhereCell
-                  file={f.file}
-                  line={f.line}
-                  href={commentUrl(pr, f)}
-                />
-                {/* The headline only: the full text is on the PR. */}
-                <td className={td}>
-                  <FindingText headline={f.headline} />
-                </td>
-                <td className={td + " whitespace-nowrap text-[12.5px]"}>
-                  {f.posted_in !== null ? (
-                    <RunLink token={token} n={f.posted_in} />
-                  ) : (
-                    "—"
-                  )}
-                </td>
-                <td className={td + " whitespace-nowrap text-[12.5px]"}>
-                  {f.fixed ? (
-                    <>
-                      <span className="text-online">{t("pr.fixed")}</span>
-                      {f.fixed_in !== null && (
-                        <div>
-                          <RunLink token={token} n={f.fixed_in} />
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-ochre">{t("pr.open")}</span>
-                  )}
-                  {f.replied && (
-                    <div className="text-faint">{t("run.replied")}</div>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableScroll>
+    <>
+      {groups.map((g) => (
+        <Card key={g.title} title={g.title} note={num(g.rows.length)}>
+          <FindingList
+            rows={g.rows}
+            pr={pr}
+            meta={(f: PRFinding) =>
+              f.posted_in !== null && <RunLink token={token} n={f.posted_in} />
+            }
+            status={(f: PRFinding) => (
+              <>
+                {f.fixed && f.fixed_in !== null && (
+                  <div>
+                    <span className="text-online">{t("pr.fixedIn")}</span>{" "}
+                    <RunLink token={token} n={f.fixed_in} />
+                  </div>
+                )}
+                {f.replied && <div>{t("run.replied")}</div>}
+              </>
+            )}
+          />
+        </Card>
+      ))}
       <Note>{t("pr.findingsNote2")}</Note>
-    </Card>
+    </>
   );
 }
 

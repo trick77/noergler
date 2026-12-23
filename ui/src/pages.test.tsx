@@ -424,6 +424,28 @@ describe("RunsPage", () => {
     expect(screen.queryByText("PAY/ledger#4")).toBeNull();
   });
 
+  // The strip is the same rows, oldest first, and follows the filters by
+  // dimming: a row left out would read as one that never ran.
+  it("marks every row in the strip and dims what the filter leaves out", async () => {
+    serve({ runs: { runs } });
+    render(<RunsPage />);
+    const strip = await screen.findByRole("img", { name: /newest/ });
+    const marks = () => [...strip.children] as HTMLElement[];
+    expect(marks().map((m) => m.title)).toEqual([
+      "PAY/ledger#4: Timed out",
+      "PAY/ledger#3: Unchanged",
+      "PAY/ledger#2: OK",
+      "PAY/ledger#1: OK",
+    ]);
+    const dimmed = () => marks().map((m) => m.classList.contains("opacity-20"));
+    expect(dimmed()).toEqual([false, false, false, false]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+    expect(dimmed()).toEqual([false, true, true, true]);
+    // A run's page is reached only from its summary comment.
+    expect(strip.querySelector("a")).toBeNull();
+  });
+
   // A review whose run row is missing has no figures, which is a dash; an
   // engagement with an unpriced call reads unpriced, never a partial sum.
   it("keeps missing figures missing and unpriced engagements unpriced", async () => {
