@@ -6,6 +6,7 @@ import { MetricsPage } from "./MetricsPage";
 import { PRPage } from "./PRPage";
 import { RunsPage } from "./RunsPage";
 import { TeamsPage } from "./TeamsPage";
+import mascot from "./assets/noergler.webp";
 import { GitHubMark, LanguageSwitch, REPO_URL } from "./ui";
 import {
   PAGES,
@@ -61,8 +62,11 @@ export default function App() {
     // (569px at a 375px phone) and took main with it.
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[56px_1fr]">
       <header className="flex items-center gap-4 border-b border-border bg-panel px-4 sm:gap-6 sm:px-5">
-        <h1 className="shrink-0 font-serif text-[21px] leading-7 font-medium whitespace-nowrap text-wordmark">
-          noergler
+        <h1 className="flex shrink-0 items-center gap-2 font-serif text-[21px] leading-7 font-medium whitespace-nowrap text-wordmark">
+          {/* The word beside it is the name; the head is decoration. On a
+              phone the head stands alone, so the nav keeps the width. */}
+          <img src={mascot} alt="" width={34} height={34} />
+          <span className="max-sm:sr-only">noergler</span>
         </h1>
         {/* At phone width the pages do not fit: the nav scrolls on its own,
             so the language switch after it stays on screen and the page
