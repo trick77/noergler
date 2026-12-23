@@ -33,11 +33,27 @@ export interface LiveTeam {
   last_reason_label?: string;
 }
 
+/** LiveSlot is a gateway call holding a pool slot right now. */
+export interface LiveSlot {
+  /** The slot's index in the pool, the same for as long as the call runs. */
+  slot: number;
+  tag: string;
+  team: string;
+  team_name: string;
+  /** "inference", or "almanach note" for the note after a review. */
+  kind: string;
+  /** When it got the slot, not when its PR was picked up. */
+  since: string;
+}
+
 export interface Live {
   pool_capacity: number;
   pool_per_team: number;
+  /** Calls in a slot and calls still waiting for one. */
   staged: number;
   depth: number;
+  /** The busy slots; absent from an older server. */
+  slots?: LiveSlot[];
   running: LiveItem[];
   waiting: LiveItem[];
   teams: LiveTeam[];

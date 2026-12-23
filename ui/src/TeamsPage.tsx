@@ -32,6 +32,7 @@ import {
   Pill,
   Sep,
   column,
+  fieldLabel,
   h2,
   page,
   table,
@@ -213,9 +214,7 @@ function ConfigGroup({
 }) {
   return (
     <div className="min-w-0">
-      <h4 className="mb-1 text-[11px] font-medium tracking-[.1em] text-faint uppercase">
-        {title}
-      </h4>
+      <h4 className="mb-1 text-[13px] font-medium text-ink">{title}</h4>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] text-[13px]">
         {children}
       </dl>
@@ -284,7 +283,7 @@ function Configuration({
           aria-hidden
           className="h-[7px] w-[7px] -rotate-45 border-r-[1.5px] border-b-[1.5px] border-muted transition-transform group-open:rotate-45 motion-reduce:transition-none"
         />
-        <span className="text-[11px] font-medium tracking-[.12em] text-faint uppercase group-hover:text-ink-dim">
+        <span className={fieldLabel + " group-hover:text-ink-dim"}>
           {t("teams.configuration")}
         </span>
         <span className="flex flex-wrap gap-1.5 group-open:hidden">
@@ -556,7 +555,12 @@ function Rail({
           const n = group.filter((x) => hits.get(x.slug)?.hit).length;
           return (
             <div key={s} className="contents lg:block">
-              <div className="mt-3 mb-1 ml-2.5 hidden items-center gap-1.5 text-[11px] font-medium tracking-[.12em] text-faint uppercase lg:flex">
+              <div
+                className={
+                  "mt-3 mb-1 ml-2.5 hidden items-center gap-1.5 lg:flex " +
+                  fieldLabel
+                }
+              >
                 <span
                   aria-hidden
                   className={
@@ -884,6 +888,7 @@ function TeamCard({
   const { t } = useTranslation();
   return (
     <Card
+      framed
       id={cardId(team.slug)}
       title={team.name}
       hint={team.slug}

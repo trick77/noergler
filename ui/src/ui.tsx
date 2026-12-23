@@ -127,8 +127,10 @@ export const h2 =
 /** The page's own title, with the gap to what follows. The ledes that sat
  *  under it are gone (user, 2026-11-10: "ai slop"). */
 export const pageTitle = h2 + " mb-6";
-export const eyebrow =
-  "mt-7 mb-2.5 text-[11px] font-medium tracking-[.12em] text-faint uppercase";
+/** The one small label: over a column, a figure, a group. Sentence case and
+ *  muted, never tracked-out capitals in faint: those were the least readable
+ *  text on every page. */
+export const fieldLabel = "text-[12.5px] text-muted";
 
 const toneClass: Record<Tone, string> = {
   ok: "bg-online/15 text-[#82c491]",
@@ -283,6 +285,11 @@ export function TeamPill({ name, slug }: { name: string; slug: string }) {
   );
 }
 
+/** Card is a titled section: the title and its controls sit on the page, the
+ *  panel under them holds only content. framed puts both in one border, with
+ *  the title on a bar: for a card that is itself the thing (a team), which
+ *  the deep-link ring has to go around. bare has no panel, for content that
+ *  draws its own (the pool's slots). */
 export function Card({
   id,
   title,
@@ -292,6 +299,8 @@ export function Card({
   note,
   right,
   className = "",
+  framed = false,
+  bare = false,
   children,
 }: {
   /** An anchor id, for a card a path names (the Teams page's cards). */
@@ -308,20 +317,29 @@ export function Card({
   right?: ReactNode;
   /** Extra classes on the section, e.g. the deep-link ring. */
   className?: string;
+  framed?: boolean;
+  bare?: boolean;
   children: ReactNode;
 }) {
+  const panel = "overflow-hidden rounded-ui border border-border bg-panel ";
   return (
     <section
       id={id}
       className={
-        "group/card mb-5 overflow-hidden rounded-ui border border-border bg-panel " +
-        className
+        "group/card " + (framed ? "mb-5 " + panel : "mb-8 ") + className
       }
     >
-      {/* A card with only `right` still gets the header bar: a control
-          belongs on the rule above the table, not floating in the body. */}
       {(title || right) && (
-        <header className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 border-b border-border bg-active px-3.5 py-2.5">
+        <header
+          className={
+            "flex flex-wrap gap-x-2.5 gap-y-1.5 " +
+            // One height with or without a filter on the right, so the
+            // panels of two cards in a row start level.
+            (framed
+              ? "items-baseline border-b border-border bg-active px-3.5 py-2.5"
+              : "box-content min-h-8 content-center items-center pb-2")
+          }
+        >
           {title && (
             <h3
               title={hint}
@@ -335,7 +353,11 @@ export function Card({
           {right && <span className="ml-auto">{right}</span>}
         </header>
       )}
-      <div className="px-3.5 py-3">{children}</div>
+      {bare ? (
+        children
+      ) : (
+        <div className={(framed ? "" : panel) + "px-3.5 py-3"}>{children}</div>
+      )}
     </section>
   );
 }
@@ -391,14 +413,7 @@ export function Tile({
   // element, which is how the label names it.
   return (
     <div className="relative min-w-0 border-r border-b border-border px-3.5 py-3">
-      <div
-        className={
-          "text-[11px] font-medium tracking-[.12em] text-faint uppercase" +
-          (aside ? " pr-14" : "")
-        }
-      >
-        {label}
-      </div>
+      <div className={fieldLabel + (aside ? " pr-14" : "")}>{label}</div>
       <div className="mt-1 font-serif text-[21px] leading-tight tabular-nums text-ink sm:text-[26px]">
         {value}
         {note && (
@@ -422,11 +437,20 @@ export function Tile({
   );
 }
 
-export const table = "w-full border-separate border-spacing-0 text-[13.5px]";
+// The row under the pointer is lit on every table; a row marked by a link
+// (aria-current) keeps its own fill. The first cell is inset so that fill
+// never touches the text. The panel closes the table, so the last row draws
+// no rule of its own. The inset is all :where(), so it has no specificity and
+// a cell's own padding (a sub-lane's indent) wins over it.
+export const table =
+  "w-full border-separate border-spacing-0 text-[13.5px] " +
+  "[:where(&_tr>*:first-child)]:pl-2 " +
+  "[&>tbody>tr:not([aria-current]):hover]:bg-active/50 " +
+  "[&>:last-child>tr:last-child>td]:border-b-0";
 export const th =
-  "border-b border-border pb-1.5 pr-2.5 text-left text-[11px] font-medium tracking-[.1em] text-faint uppercase";
+  "border-b border-border pb-2 pr-2.5 text-left font-normal " + fieldLabel;
 export const thNum = th + " text-right";
-export const td = "border-b border-border-soft py-1.5 pr-2.5 text-ink-dim";
+export const td = "border-b border-border-soft py-2 pr-2.5 text-ink-dim";
 // nowrap: "12m ago" or "1.2s" split over two lines reads as two values.
 export const tdNum =
   td + " text-right font-mono tabular-nums text-muted whitespace-nowrap";
