@@ -8,10 +8,60 @@ import (
 
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func discardLog() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
+}
+
+// A slot names the call that holds it. Work still waiting for a slot is in
+// Staged and in no slot, and a call that ends, by return or by panic, leaves
+// its slot free without moving the others.
+func TestSnapshotNamesTheSlotHolders(t *testing.T) {
+	q := New(nil, 2, 2, discardLog())
+	pr := func(i int) store.PRKey { return store.PRKey{Project: "PAY", Repo: "ledger", PRID: i} }
+	entered := make(chan int, 3)
+	// Sent true, the call panics.
+	end := map[int]chan bool{1: make(chan bool, 1), 2: make(chan bool, 1), 3: make(chan bool, 1)}
+	spawn := func(i int) {
+		q.Spawn(context.Background(), pr(i), "payments", "note", func(context.Context) {
+			entered <- i
+			if <-end[i] {
+				panic("note exploded")
+			}
+		})
+	}
+
+	spawn(1)
+	waittest.Recv(t, "call 1", entered)
+	spawn(2)
+	waittest.Recv(t, "call 2", entered)
+	spawn(3) // no slot left
+
+	s := q.Snapshot()
+	if s.Staged != 3 || len(s.Slots) != 2 {
+		t.Fatalf("staged %d, slots %+v; want 3 staged, 2 in a slot", s.Staged, s.Slots)
+	}
+	for i, it := range s.Slots {
+		if it.Slot != i || it.Key != pr(i+1) || it.Team != "payments" || it.Kind != "note" || it.Since.IsZero() {
+			t.Errorf("slot %d = %+v", i, it)
+		}
+	}
+
+	end[1] <- true // 3 takes its slot, 2 stays where it is
+	waittest.Recv(t, "call 3", entered)
+	s = q.Snapshot()
+	if len(s.Slots) != 2 || s.Slots[0].Key != pr(3) || s.Slots[1].Key != pr(2) {
+		t.Errorf("after the panic: slots %+v, want 3 then 2", s.Slots)
+	}
+
+	end[2] <- false
+	end[3] <- false
+	q.infWG.Wait()
+	if s = q.Snapshot(); len(s.Slots) != 0 || s.Staged != 0 {
+		t.Errorf("idle pool: staged %d, slots %+v", s.Staged, s.Slots)
+	}
 }
 
 // Depth deliberately excludes the in-flight item, so a snapshot that reported

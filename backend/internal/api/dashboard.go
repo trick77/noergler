@@ -182,11 +182,23 @@ type liveItem struct {
 	WaitedMS int64     `json:"waited_ms,omitempty"`
 }
 
+// liveSlot is a gateway call holding a pool slot. Slot is its index in the
+// pool, the same for as long as it runs.
+type liveSlot struct {
+	Slot     int       `json:"slot"`
+	Tag      string    `json:"tag"`
+	Team     string    `json:"team"`
+	TeamName string    `json:"team_name"`
+	Kind     string    `json:"kind"`
+	Since    time.Time `json:"since"`
+}
+
 type liveBody struct {
 	PoolCapacity int        `json:"pool_capacity"`
 	PoolPerTeam  int        `json:"pool_per_team"`
 	Staged       int        `json:"staged"`
 	Depth        int        `json:"depth"`
+	Slots        []liveSlot `json:"slots"`
 	Running      []liveItem `json:"running"`
 	Waiting      []liveItem `json:"waiting"`
 	Teams        []liveTeam `json:"teams"`
@@ -207,9 +219,16 @@ func (d Deps) live(w http.ResponseWriter, r *http.Request) {
 		PoolPerTeam:  snap.PerTeam,
 		Staged:       snap.Staged,
 		Depth:        snap.Depth,
+		Slots:        make([]liveSlot, 0, len(snap.Slots)),
 		Running:      make([]liveItem, 0, len(snap.Running)),
 		Waiting:      make([]liveItem, 0, len(snap.Waiting)),
 		BitbucketURL: d.BitbucketURL,
+	}
+	for _, it := range snap.Slots {
+		body.Slots = append(body.Slots, liveSlot{
+			Slot: it.Slot, Tag: it.Key.Tag(), Team: it.Team, TeamName: nameOf(it.Team),
+			Kind: it.Kind, Since: it.Since,
+		})
 	}
 	for _, it := range snap.Running {
 		body.Running = append(body.Running, liveItem{

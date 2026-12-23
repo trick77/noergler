@@ -277,6 +277,10 @@ func TestLiveReportsThePoolAndBothLists(t *testing.T) {
 			Key:  store.PRKey{Project: "INF", Repo: "api", PRID: 10},
 			Team: "platform", Since: now,
 		}},
+		Slots: []queue.SlotItem{{
+			Slot: 4, Key: store.PRKey{Project: "INF", Repo: "api", PRID: 9},
+			Team: "platform", Kind: "inference", Since: now,
+		}},
 	}
 
 	var got liveBody
@@ -294,6 +298,10 @@ func TestLiveReportsThePoolAndBothLists(t *testing.T) {
 	}
 	if len(got.Waiting) != 1 || got.Waiting[0].Tag != "INF/api#10" {
 		t.Errorf("waiting = %+v", got.Waiting)
+	}
+	if len(got.Slots) != 1 || got.Slots[0].Slot != 4 || got.Slots[0].Tag != "INF/api#9" ||
+		got.Slots[0].TeamName != "Platform Engineering" || got.Slots[0].Kind != "inference" {
+		t.Errorf("slots = %+v", got.Slots)
 	}
 }
 
