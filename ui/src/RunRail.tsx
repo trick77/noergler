@@ -21,7 +21,7 @@ import {
 } from "./format";
 import type { PRView } from "./PRPage";
 import { onNav, prPath } from "./routing";
-import { Pill, Sep } from "./ui";
+import { Pill, Sep, fieldLabel } from "./ui";
 
 // A bordered card with a chevron, so an entry reads as a button at rest;
 // the selected one carries the accent border and no chevron. The chevron is
@@ -34,7 +34,7 @@ const row = "flex items-center gap-2";
 const name = "font-medium whitespace-nowrap text-ink";
 const sub = "mt-0.5 hidden text-[12.5px] text-muted lg:block";
 const label =
-  "mt-4 mb-1.5 ml-3 hidden items-center gap-1.5 text-[11px] font-medium tracking-[.12em] text-faint uppercase lg:flex";
+  "mt-4 mb-1.5 ml-3 hidden items-center gap-1.5 lg:flex " + fieldLabel;
 
 export function RunRail({
   d,

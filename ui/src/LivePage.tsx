@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { Live } from "./api";
+import type { Live, LiveSlot } from "./api";
 import {
   ago,
   byLastRun,
@@ -31,28 +31,70 @@ import {
   thNum,
 } from "./ui";
 
-/** Slots draws the inference pool as what it is: N slots, some busy. The
- *  pool is six wide by default, so a single "currently reviewing" row would
- *  misreport the instance as doing one thing at a time. */
-function Slots({ capacity, busy }: { capacity: number; busy: number }) {
+/** Slots draws the inference pool as what it is: N slots, each free or
+ *  holding one gateway call. The pool is six wide by default, so a single
+ *  "currently reviewing" row would misreport the instance as doing one thing
+ *  at a time. A call keeps its slot while it runs, so nothing jumps between
+ *  two polls. */
+function Slots({
+  capacity,
+  slots,
+  base,
+  now,
+}: {
+  capacity: number;
+  slots: LiveSlot[];
+  base: string;
+  now: number;
+}) {
   const { t } = useTranslation();
   return (
-    <div
-      className="mb-3.5 flex gap-1.5"
-      aria-label={t("live.slotsBusy", { busy, capacity })}
+    <ul
+      className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-3"
+      aria-label={t("live.slotsBusy", { busy: slots.length, capacity })}
     >
-      {Array.from({ length: capacity }, (_, i) => (
-        <div
-          key={i}
-          className={
-            "h-6.5 flex-1 rounded-[5px] border " +
-            (i < busy
-              ? "border-accent bg-accent-dim"
-              : "border-border bg-panel")
-          }
-        />
-      ))}
-    </div>
+      {Array.from({ length: capacity }, (_, i) => {
+        const it = slots.find((s) => s.slot === i);
+        if (!it)
+          return (
+            <li
+              key={i}
+              className="flex items-center rounded-ui border border-border-soft px-4 py-2.5 text-[13px] text-muted sm:min-h-28 sm:items-end sm:py-3.5"
+            >
+              {t("live.slotFree")}
+            </li>
+          );
+        return (
+          <li
+            key={i}
+            // One line on a phone, where a full pool of tall slots would
+            // push the queue off the screen.
+            className="flex min-w-0 items-center justify-between gap-3 rounded-ui border border-accent bg-accent-dim/45 px-4 py-2.5 sm:min-h-28 sm:flex-col sm:items-start sm:py-3.5"
+          >
+            <span className="min-w-0 sm:max-w-full">
+              <span className="block font-mono text-[13.5px] break-words text-ink">
+                <PrTag tag={it.tag} base={base} />
+              </span>
+              <span
+                className="mt-0.5 block text-[13px] text-ink-dim"
+                title={it.team}
+              >
+                {it.team_name}
+                {it.kind === "almanach note" && (
+                  <>
+                    <Sep />
+                    {t("live.almanachNote")}
+                  </>
+                )}
+              </span>
+            </span>
+            <span className="font-serif text-[18px] leading-none whitespace-nowrap text-ink tabular-nums sm:text-[24px]">
+              {elapsedSince(it.since, now)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -79,7 +121,14 @@ export function LivePage() {
     );
   }
 
-  const busy = Math.min(data.staged, data.pool_capacity);
+  // Absent from an older server.
+  const slots = data.slots ?? [];
+  // A running PR is in a slot only while its gateway call runs. An Almanach
+  // note is not that call: its PR may be in its next run already.
+  const inSlot = new Set(
+    slots.filter((s) => s.kind === "inference").map((s) => s.tag),
+  );
+  const outside = data.running.filter((it) => !inSlot.has(it.tag));
 
   return (
     <div className={page}>
@@ -97,19 +146,29 @@ export function LivePage() {
           // is not owed two slots, it is stopped from taking more than two.
           note={
             <>
-              {t("live.slotsBusy", { busy, capacity: data.pool_capacity })}
+              {t("live.slotsBusy", {
+                busy: slots.length,
+                capacity: data.pool_capacity,
+              })}
               <Sep />
               {t("live.maxPerTeam", { count: data.pool_per_team })}
             </>
           }
+          bare
         >
-          <Slots capacity={data.pool_capacity} busy={busy} />
-          {data.running.length === 0 ? (
-            <Empty>{t("live.nothingRunning")}</Empty>
-          ) : (
+          <Slots
+            capacity={data.pool_capacity}
+            slots={slots}
+            base={data.bitbucket_url}
+            now={now}
+          />
+        </Card>
+
+        {outside.length > 0 && (
+          <Card title={t("live.outside")} note={t("live.outsideNote")}>
             <table className={table}>
               <tbody>
-                {data.running.map((it) => (
+                {outside.map((it) => (
                   <tr key={it.tag}>
                     <td className={tdTag}>
                       <PrTag tag={it.tag} base={data.bitbucket_url} />
@@ -122,8 +181,8 @@ export function LivePage() {
                 ))}
               </tbody>
             </table>
-          )}
-        </Card>
+          </Card>
+        )}
 
         <Card
           title={t("live.queue")}

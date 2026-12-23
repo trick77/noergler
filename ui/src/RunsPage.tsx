@@ -31,7 +31,6 @@ import {
   Tile,
   Tiles,
   column,
-  eyebrow,
   page,
   pageTitle,
   table,
@@ -260,8 +259,9 @@ export function RunsPage() {
           <Tile label={t("runs.tileFixes")} value={num(c.fixes)} />
         </Tiles>
 
-        <p className={eyebrow}>{t("runs.latest", { n: RUNS_LIMIT })}</p>
         <Card
+          className="mt-6"
+          title={t("runs.latest", { n: RUNS_LIMIT })}
           right={
             <span className="flex flex-wrap justify-end gap-2">
               <FilterTrack
@@ -374,8 +374,7 @@ export function RunsPage() {
           )}
         </Card>
 
-        <p className={eyebrow}>{t("runs.whySkipped")}</p>
-        <Card>
+        <Card title={t("runs.whySkipped")}>
           {skips.length === 0 ? (
             <Empty>{t("runs.nothingSkipped")}</Empty>
           ) : (

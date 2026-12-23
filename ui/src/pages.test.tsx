@@ -31,17 +31,35 @@ function serve(table: Record<string, unknown>) {
 const live: Live = {
   pool_capacity: 6,
   pool_per_team: 2,
-  staged: 2,
+  staged: 3,
   depth: 1,
-  running: [
+  // A review's call, and the note after another review: its PR (#3) is
+  // already in its next run, which has no slot yet.
+  slots: [
     {
+      slot: 1,
       tag: "PAY/ledger#1",
       team: "payments",
       team_name: "Payments",
-      kind: "review",
+      kind: "inference",
+      since: new Date().toISOString(),
+    },
+    {
+      slot: 4,
+      tag: "PAY/ledger#3",
+      team: "payments",
+      team_name: "Payments",
+      kind: "almanach note",
       since: new Date().toISOString(),
     },
   ],
+  running: [1, 3].map((n) => ({
+    tag: `PAY/ledger#${n}`,
+    team: "payments",
+    team_name: "Payments",
+    kind: "review",
+    since: new Date().toISOString(),
+  })),
   waiting: [
     {
       tag: "PAY/ledger#2",
@@ -181,10 +199,28 @@ describe("LivePage", () => {
 
     // Six slots, because the pool is six wide: a panel showing one row per
     // running review would report a parallel instance as serial.
+    // Busy is what holds a slot, not the three staged: one still waits.
     const slots = await screen.findByLabelText("2 of 6 slots busy");
     expect(slots.children).toHaveLength(6);
-    expect(await screen.findByText("PAY/ledger#1")).toBeDefined();
+    // Each call in its own slot, by index: it never moves while it runs.
+    expect(slots.children[0].textContent).toBe("Free");
+    expect(slots.children[1].textContent).toContain("PAY/ledger#1");
+    expect(slots.children[4].textContent).toContain("Almanach note");
     expect(await screen.findByText("PAY/ledger#2")).toBeDefined();
+  });
+
+  // Running covers preparing and posting too, which hold no slot. Drawn in a
+  // slot they would claim a gateway call that is not there; left out, the
+  // page would hide them.
+  it("lists a running PR without a slot outside the pool", async () => {
+    serve({ live });
+    render(<LivePage />);
+
+    const card = (await screen.findByText("Outside the slots")).closest(
+      "section",
+    ) as HTMLElement;
+    expect(within(card).getByText("PAY/ledger#3")).toBeDefined();
+    expect(within(card).queryByText("PAY/ledger#1")).toBeNull();
   });
 
   // Most recently run first, skips and failures included: the page answers
@@ -245,13 +281,13 @@ describe("LivePage", () => {
 
     await vi.advanceTimersByTimeAsync(3000);
     expect(await screen.findByText(/Refresh failing/)).toBeDefined();
-    const elapsed = screen.getByText("PAY/ledger#1").closest("tr")
-      ?.lastElementChild?.textContent;
+    const clock = () =>
+      screen.getByText("PAY/ledger#1").closest("li")?.lastElementChild
+        ?.textContent;
+    const elapsed = clock();
+    expect(elapsed).toMatch(/\d/);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(
-      screen.getByText("PAY/ledger#1").closest("tr")?.lastElementChild
-        ?.textContent,
-    ).toBe(elapsed);
+    expect(clock()).toBe(elapsed);
   });
 });
 
@@ -1099,7 +1135,9 @@ describe("MetricsPage", () => {
 
       const row = (await screen.findByTitle("infra")).closest("tr");
       await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
-      expect(scroll.mock.contexts[0]).toBe(screen.getByText("By team"));
+      expect(scroll.mock.contexts[0]).toBe(
+        screen.getByText("By team").closest("section"),
+      );
       expect(marked()).toHaveLength(1);
       expect(marked()[0]).toBe(row);
       // Every team still listed.
@@ -1156,7 +1194,8 @@ describe("MetricsPage", () => {
       "Spend",
       "Code volume",
       "Activity",
-      "By confidence",
+      "By team",
+      "What became of the findings",
     ]);
   });
 

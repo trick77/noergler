@@ -30,6 +30,7 @@ import {
   Card,
   Empty,
   Footer,
+  Note,
   PageLoading,
   RefreshFailing,
   Sep,
@@ -37,7 +38,6 @@ import {
   Tile,
   Tiles,
   column,
-  eyebrow,
   h2,
   page,
   FilterTrack,
@@ -193,7 +193,6 @@ export function MetricsPage() {
   // by-team table is scrolled to and that team's row marked. Not a filter:
   // every card and row stays. Read once; writeParam keeps it in the URL.
   const [team] = useState(() => readParam("team"));
-  const byTeam = useRef<HTMLParagraphElement>(null);
   const scrolled = useRef(false);
   const known = data?.by_team.some((row) => row.team === team) ?? false;
   // Once: a poll or a new span must not yank the reader back.
@@ -201,7 +200,7 @@ export function MetricsPage() {
     if (!known || scrolled.current) return;
     scrolled.current = true;
     // Optional: jsdom has no scrollIntoView.
-    byTeam.current?.scrollIntoView?.({ block: "start" });
+    document.getElementById(BY_TEAM)?.scrollIntoView?.({ block: "start" });
   }, [known]);
 
   if (!data) {
@@ -979,10 +978,11 @@ export function MetricsPage() {
             </Card>
           </div>
 
-          <p ref={byTeam} className={eyebrow + " scroll-mt-4"}>
-            {t("metrics.byTeam")}
-          </p>
-          <Card>
+          <Card
+            id={BY_TEAM}
+            className="scroll-mt-4"
+            title={t("metrics.byTeam")}
+          >
             {data.by_team.length === 0 ? (
               <Empty>{t("metrics.nothingReviewed")}</Empty>
             ) : (
@@ -1049,7 +1049,7 @@ export function MetricsPage() {
                           className={
                             marked
                               ? "bg-accent/15 hover:bg-accent/20"
-                              : "hover:bg-active/50"
+                              : undefined
                           }
                         >
                           <td
@@ -1149,12 +1149,12 @@ export function MetricsPage() {
             )}
           </Card>
 
-          <p className={eyebrow}>{t("metrics.findingOutcomes")}</p>
           <Card
-            title={t("metrics.byConfidence")}
-            note={t("metrics.findingOutcomesNote")}
+            title={t("metrics.findingOutcomes")}
+            note={t("metrics.byConfidence")}
           >
             <FindingOutcomes rows={data.finding_outcomes ?? []} />
+            <Note>{t("metrics.findingOutcomesNote")}</Note>
           </Card>
         </div>
       </div>
@@ -1162,6 +1162,9 @@ export function MetricsPage() {
     </div>
   );
 }
+
+/** The by-team card's anchor, which ?team= scrolls to. */
+const BY_TEAM = "by-team";
 
 /** One chart height for all four, so two cards in a row end level. */
 const CHART_H = 200;
