@@ -199,10 +199,12 @@ describe("PRPage", () => {
       screen.getAllByRole("tab").map((tab) => tab.textContent?.split(/\d/)[0]),
     ).toEqual(["Findings", "Files", "Cost"]);
     // Open first, the runs linked under the PR's page.
-    const rows = screen.getAllByRole("row").slice(1);
+    const rows = screen.getAllByRole("listitem");
+    const group = (row: HTMLElement) =>
+      row.closest("section")?.querySelector("h3")?.textContent;
     expect(rows[0].textContent).toContain("Test sleeps on the wall clock");
-    expect(rows[0].textContent).toContain("open");
-    expect(rows[1].textContent).toContain("fixed");
+    expect(group(rows[0])).toBe("Open");
+    expect(group(rows[1])).toBe("Fixed");
     expect(
       within(rows[1]).getByText("Run 3").closest("a")?.getAttribute("href"),
     ).toBe(`/prs/${TOK}/runs/3`);

@@ -21,7 +21,7 @@ import {
 } from "./format";
 import type { PRView } from "./PRPage";
 import { onNav, prPath } from "./routing";
-import { Pill, Sep, fieldLabel } from "./ui";
+import { Pill, Sep, dotClass, fieldLabel } from "./ui";
 
 // A bordered card with a chevron, so an entry reads as a button at rest;
 // the selected one carries the accent border and no chevron. The chevron is
@@ -29,7 +29,12 @@ import { Pill, Sep, fieldLabel } from "./ui";
 // every link's name.
 const entry =
   "group relative block shrink-0 rounded-ui-sm border border-border bg-panel px-3 py-2 transition-colors hover:bg-active aria-[current=page]:border-accent-strong " +
-  "lg:mb-1.5 lg:pr-8";
+  "lg:pr-8";
+// A run is a stop on the line, not a box of its own: from lg up it has no
+// edge or fill until it is hovered or selected.
+const stop =
+  entry +
+  " lg:border-transparent lg:bg-transparent lg:pl-8 lg:aria-[current=page]:bg-panel";
 const row = "flex items-center gap-2";
 const name = "font-medium whitespace-nowrap text-ink";
 const sub = "mt-0.5 hidden text-[12.5px] text-muted lg:block";
@@ -89,8 +94,16 @@ export function RunRail({
           {num(d.runs_total)}
         </span>
       </div>
-      {runs.map((r) => (
-        <RunEntry key={r.n} r={r} token={token} current={n === r.n} />
+      {runs.map((r, i) => (
+        <RunEntry
+          key={r.n}
+          r={r}
+          token={token}
+          current={n === r.n}
+          newest={i === 0}
+          // A cut history's line runs on: there are older runs below.
+          oldest={i === runs.length - 1 && !d.more_runs}
+        />
       ))}
       {/* Said on the strip too: a cut list with no sign of it reads as
           the whole history. */}
@@ -146,20 +159,43 @@ function RunEntry({
   r,
   token,
   current,
+  newest,
+  oldest,
 }: {
   r: PRRun;
   token: string;
   current: boolean;
+  /** The line starts at the newest run's node and ends at the oldest's. */
+  newest: boolean;
+  oldest: boolean;
 }) {
   const { t } = useTranslation();
   const href = prPath(token, r.n);
+  const tone = outcomeTone(r.outcome);
   return (
     <a
       href={href}
       onClick={onNav(href)}
       aria-current={current ? "page" : undefined}
-      className={entry}
+      className={stop}
     >
+      {!(newest && oldest) && (
+        <span
+          aria-hidden
+          className={
+            "absolute left-[13px] hidden w-px bg-elevated-border lg:block " +
+            (newest ? "top-5 " : "-top-px ") +
+            (oldest ? "h-5" : "-bottom-px")
+          }
+        />
+      )}
+      <span
+        aria-hidden
+        className={
+          "absolute top-[15px] left-[9px] hidden h-[9px] w-[9px] rounded-full lg:block " +
+          dotClass[tone]
+        }
+      />
       <Chevron />
       <div className={row}>
         {/* A run that did not review is dimmed, the sequence stays whole. */}
@@ -167,31 +203,34 @@ function RunEntry({
           {t("run.crumb", { n: r.n })}
         </span>
         <Pill
-          tone={outcomeTone(r.outcome)}
+          tone={tone}
           title={outcomeTitle(r.outcome, r.reason, r.reason_label)}
         >
           {outcomeWord(r.outcome, r.reason)}
         </Pill>
-        <span className="ml-auto hidden font-mono text-[12px] whitespace-nowrap text-faint lg:inline">
-          {when(r.created_at)}
-        </span>
       </div>
+      {/* The date has its own line: beside a long pill it ran out of the
+          entry. */}
       <div className={sub}>
-        {runKindWord(r.kind)}
+        <span className="whitespace-nowrap">{when(r.created_at)}</span>
         <Sep />
-        {r.run ? (
-          <>
-            {r.run.incremental ? t("run.incremental") : t("run.full")}
-            <Sep />
-            {t("pr.scopeFiles", { count: r.run.files_changed })}{" "}
-            <span className="font-mono">
-              +{num(r.run.lines_added)}/−{num(r.run.lines_removed)}
-            </span>
-          </>
-        ) : (
-          duration(r.elapsed_ms)
-        )}
+        {runKindWord(r.kind)}
       </div>
+      {!r.run && r.elapsed_ms !== null && (
+        <div className="mt-1 hidden font-mono text-[12px] text-faint tabular-nums lg:block">
+          {duration(r.elapsed_ms)}
+        </div>
+      )}
+      {r.run && (
+        <div className={sub}>
+          {r.run.incremental ? t("run.incremental") : t("run.full")}
+          <Sep />
+          {t("pr.scopeFiles", { count: r.run.files_changed })}{" "}
+          <span className="font-mono">
+            +{num(r.run.lines_added)}/−{num(r.run.lines_removed)}
+          </span>
+        </div>
+      )}
       {r.run && (
         <div className="mt-1 hidden flex-wrap gap-x-2.5 font-mono text-[12px] text-faint tabular-nums lg:flex">
           <span>{t("pr.railNew", { count: r.run.findings_posted })}</span>

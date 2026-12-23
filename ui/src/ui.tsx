@@ -369,8 +369,8 @@ export function Tiles({
   cols = 4,
   children,
 }: {
-  /** Tiles per row from sm up; five go three to a row until lg. */
-  cols?: 3 | 4 | 5;
+  /** Tiles per row from sm up. */
+  cols?: 3 | 4;
   children: ReactNode;
 }) {
   return (
@@ -380,9 +380,7 @@ export function Tiles({
           "-mr-px -mb-px grid " +
           (cols === 3
             ? "grid-cols-1 sm:grid-cols-3"
-            : cols === 5
-              ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
-              : "grid-cols-2 sm:grid-cols-4")
+            : "grid-cols-2 sm:grid-cols-4")
         }
       >
         {children}
@@ -475,36 +473,37 @@ export function SeverityCell({ severity }: { severity: string }) {
   );
 }
 
-/** WhereCell is a finding's file:line, linked to where it can be read when
- *  there is a link: its comment on the PR, or the line at the reviewed
- *  commit (newTab). */
-export function WhereCell({
-  file,
-  line,
-  href,
-  newTab = false,
-}: {
+interface WhereProps {
   file: string;
   line: number;
   href: string | null;
   newTab?: boolean;
-}) {
+}
+
+/** Where is a finding's file:line, linked to where it can be read when
+ *  there is a link: its comment on the PR, or the line at the reviewed
+ *  commit (newTab). */
+export function Where({ file, line, href, newTab = false }: WhereProps) {
   const where = `${file}:${line}`;
+  if (!href) return <>{where}</>;
+  return (
+    <a
+      href={href}
+      {...(newTab
+        ? { target: "_blank", rel: "noreferrer" }
+        : { rel: "noopener" })}
+      className="hover:text-ink hover:underline"
+    >
+      {where} ↗
+    </a>
+  );
+}
+
+/** WhereCell is Where in its own table cell. */
+export function WhereCell(props: WhereProps) {
   return (
     <td className={tdTag}>
-      {href ? (
-        <a
-          href={href}
-          {...(newTab
-            ? { target: "_blank", rel: "noreferrer" }
-            : { rel: "noopener" })}
-          className="hover:text-ink hover:underline"
-        >
-          {where} ↗
-        </a>
-      ) : (
-        where
-      )}
+      <Where {...props} />
     </td>
   );
 }

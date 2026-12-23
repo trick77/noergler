@@ -28,9 +28,8 @@ import {
   RefreshFailing,
   TableScroll,
   TeamPill,
-  Tile,
-  Tiles,
   column,
+  fieldLabel,
   page,
   pageTitle,
   table,
@@ -177,6 +176,101 @@ function keep(filter: Filter, act: Act, r: Run): boolean {
   return true;
 }
 
+/** A row's mark in the strip, and in the figures' legend under it. */
+type Mark = "reviewed" | "skipped" | "failed" | "other";
+
+/** Height says the outcome as well as the colour: the status hues sit too
+ *  close under protanopia to carry it alone. A failure stands out, a skip
+ *  recedes. */
+const markClass: Record<Mark, string> = {
+  failed: "h-full bg-danger",
+  reviewed: "h-[58%] bg-online",
+  other: "h-[38%] bg-muted",
+  skipped: "h-[18%] bg-ochre",
+};
+
+/** markOf follows counts(): green is what "Reviewed" counts and nothing
+ *  else, so an answered engagement is grey, not another green. */
+function markOf(r: Run): Mark {
+  if (isFailure(r)) return "failed";
+  if (actOf(r) !== "review") return "other";
+  return r.outcome === "skipped" ? "skipped" : "reviewed";
+}
+
+/** ResultStrip is the feed at a glance: one mark per row, newest on the
+ *  right, over the counts that name the marks. A row the filters leave out
+ *  is dimmed. No links: a run's page is reached only from its summary
+ *  comment. */
+function ResultStrip({
+  runs,
+  kept,
+}: {
+  runs: Run[];
+  kept: (r: Run) => boolean;
+}) {
+  const { t } = useTranslation();
+  const c = counts(runs);
+  const figures: { label: string; value: number; mark: Mark }[] = [
+    { label: t("runs.tileReviewed"), value: c.reviewed, mark: "reviewed" },
+    { label: t("runs.tileSkipped"), value: c.skipped, mark: "skipped" },
+    { label: t("runs.tileFailed"), value: c.failed, mark: "failed" },
+    { label: t("runs.tileEngagements"), value: c.engagements, mark: "other" },
+    { label: t("runs.tileFixes"), value: c.fixes, mark: "other" },
+  ];
+  return (
+    <div className="mb-8 rounded-ui border border-border bg-panel px-4 py-4">
+      {runs.length > 0 && (
+        <div
+          role="img"
+          aria-label={t("runs.strip")}
+          className="mb-4 flex h-14 justify-end gap-[2px] border-b border-border sm:gap-0"
+        >
+          {[...runs].reverse().map((r) => (
+            <span
+              key={`${actOf(r)}:${r.id}`}
+              title={`${r.tag}: ${
+                actOf(r) === "review"
+                  ? outcomeWord(r.outcome, r.reason)
+                  : actWord(actOf(r), r.outcome)
+              }`}
+              className={
+                "flex h-full max-w-8 flex-1 items-end justify-center transition-opacity hover:brightness-125 motion-reduce:transition-none " +
+                (kept(r) ? "" : "opacity-20")
+              }
+            >
+              <span
+                className={
+                  "w-full max-w-2 rounded-t-[2px] " + markClass[markOf(r)]
+                }
+              />
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-x-10 gap-y-3 sm:flex sm:flex-wrap">
+        {figures.map((f) => (
+          <div key={f.label}>
+            <div className={fieldLabel}>
+              <span
+                aria-hidden
+                className="mr-1.5 inline-flex h-3 w-1.5 items-end align-[-1px]"
+              >
+                <span
+                  className={"w-full rounded-t-[1px] " + markClass[f.mark]}
+                />
+              </span>
+              {f.label}
+            </div>
+            <div className="mt-0.5 font-serif text-[21px] leading-tight text-ink tabular-nums sm:text-[26px]">
+              {num(f.value)}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function RunsPage() {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<Filter>("");
@@ -199,7 +293,6 @@ export function RunsPage() {
     );
   }
 
-  const c = counts(data.runs);
   const skips = skipReasons(data.runs);
   const rows = data.runs.filter((r) => keep(filter, act, r));
   /** actLabel names a row's act; one this build lacks prints as it came. */
@@ -251,19 +344,12 @@ export function RunsPage() {
           <RefreshFailing at={updatedAt} now={wall} />
         )}
 
-        <Tiles cols={5}>
-          <Tile label={t("runs.tileReviewed")} value={num(c.reviewed)} />
-          <Tile label={t("runs.tileSkipped")} value={num(c.skipped)} />
-          <Tile label={t("runs.tileFailed")} value={num(c.failed)} />
-          <Tile label={t("runs.tileEngagements")} value={num(c.engagements)} />
-          <Tile label={t("runs.tileFixes")} value={num(c.fixes)} />
-        </Tiles>
+        <ResultStrip runs={data.runs} kept={(r) => keep(filter, act, r)} />
 
         <Card
-          className="mt-6"
           title={t("runs.latest", { n: RUNS_LIMIT })}
           right={
-            <span className="flex flex-wrap justify-end gap-2">
+            <span className="flex flex-wrap gap-2 sm:justify-end">
               <FilterTrack
                 label={t("runs.act")}
                 options={ACTS.map((a) => ({
