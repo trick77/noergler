@@ -17,6 +17,7 @@ import (
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/visual"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // maxVisualFetched bounds the screenshot reads one review makes, on the
@@ -90,11 +91,11 @@ func screenshotsOf(cs bitbucket.ChangeSet) []diff.Screenshot {
 // code this run reviews; the PR moved on since means its blob ids are not
 // head's, and the bytes key the store instead. room is what the fit
 // ceiling leaves after the prompt.
-func (r *Reviewer) prepareVisual(ctx context.Context, key store.PRKey, prTag, head string, room int) visualPlan {
+func (r *Reviewer) prepareVisual(ctx context.Context, key store.PRKey, head string, room int) visualPlan {
 	var vp visualPlan
 	cs, err := r.bitbucket.FetchPRChangeSet(ctx, key.Project, key.Repo, key.PRID)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: screenshots not read: the PR's changes did not fetch: %v", prTag, err))
+		r.log.WarnContext(ctx, "screenshots not read: the PR's changes did not fetch", logging.Err(err))
 		vp.unread = true
 		return vp
 	}
@@ -103,11 +104,11 @@ func (r *Reviewer) prepareVisual(ctx context.Context, key store.PRKey, prTag, he
 		return vp
 	}
 	if cs.FromHash == "" {
-		r.log.WarnContext(ctx, prTag+": the PR's changes name no base commit: a screenshot needing a before side is not compared")
+		r.log.WarnContext(ctx, "the PR's changes name no base commit: a screenshot needing a before side is not compared")
 	}
 	if cs.ToHash != "" && cs.ToHash != head {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: the PR moved on to %s since %s: screenshots keyed by their bytes",
-			prTag, render.ShortSHA(cs.ToHash, 10), render.ShortSHA(head, 10)))
+		r.log.InfoContext(ctx, "the PR moved on: screenshots keyed by their bytes",
+			"head_commit", render.ShortSHA(cs.ToHash, 10), "commit", render.ShortSHA(head, 10))
 		for i := range shots {
 			shots[i].BeforeID, shots[i].AfterID = "", ""
 		}
@@ -118,7 +119,7 @@ func (r *Reviewer) prepareVisual(ctx context.Context, key store.PRKey, prTag, he
 	cache := safeDB(ctx, r.log, "VisualChanges", func() (map[store.VisualPair]string, error) {
 		return r.store.VisualChanges(ctx, key)
 	})
-	vs := &visualRun{r: r, ctx: ctx, key: key, prTag: prTag, before: before, after: after,
+	vs := &visualRun{r: r, ctx: ctx, key: key, before: before, after: after,
 		room: room, cache: cache, vp: &vp}
 	vp.pending = map[string]visualPending{}
 	notCompared := map[render.VisualStatus][]string{}
@@ -160,16 +161,17 @@ func (r *Reviewer) prepareVisual(ctx context.Context, key store.PRKey, prTag, he
 
 	vs.addKnown()
 
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: screenshots: %d changed, %d shown, %d sent (~%d tokens), %d from earlier runs, %d unchanged or not visible, %d removed (not shown), %d read(s)",
-		prTag, len(shots), len(vp.lines), len(vp.images), vp.tokens, vs.cached, unchanged, len(removed), vs.fetched))
+	r.log.InfoContext(ctx, "screenshots prepared", "changed", len(shots), "shown", len(vp.lines),
+		"sent", len(vp.images), "sent_tokens", vp.tokens, "from_earlier_runs", vs.cached,
+		"unchanged", unchanged, "removed", len(removed), "reads", vs.fetched)
 	if len(removed) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d screenshot(s) removed, not listed: %s", prTag, len(removed), capPaths(removed)))
+		r.log.InfoContext(ctx, "screenshots removed, not listed", "count", len(removed), "paths", capPaths(removed))
 	}
 	vp.same = vs.same
 	for _, st := range slices.Sorted(maps.Keys(notCompared)) {
 		paths := notCompared[st]
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d screenshot(s) not compared (%s): %s",
-			prTag, len(paths), visualReason(st), capPaths(paths)))
+		r.log.InfoContext(ctx, "screenshots not compared", "count", len(paths),
+			"reason", visualReason(st), "paths", capPaths(paths))
 	}
 	return vp
 }
@@ -179,7 +181,6 @@ type visualRun struct {
 	r             *Reviewer
 	ctx           context.Context
 	key           store.PRKey
-	prTag         string
 	before, after string
 	room          int
 	cache         map[store.VisualPair]string
@@ -231,8 +232,8 @@ func (vs *visualRun) addKnown() {
 		known, cost = append(known, text), c
 	}
 	if left := len(all) - len(known); left > 0 {
-		vs.r.log.InfoContext(vs.ctx, fmt.Sprintf("%s: %d of %d earlier screenshot line(s) not sent (cap %d or no room); new lines may not fold with them",
-			vs.prTag, left, len(all), maxVisualKnown))
+		vs.r.log.InfoContext(vs.ctx, "earlier screenshot lines not sent (over the cap or no room), new lines may not fold with them",
+			"count", left, "total", len(all), "limit", maxVisualKnown)
 	}
 	vp.known = known
 	vp.tokens += cost
@@ -295,7 +296,7 @@ func (vs *visualRun) one(s diff.Screenshot) (line render.VisualLine, out visualO
 	if len(vp.images) == inference.MaxVisualImages || vs.fetched >= maxVisualFetched {
 		return done(render.VisualOverCap)
 	}
-	afterBytes, st, missing := r.fetchScreenshot(ctx, vs.key, vs.prTag, vs.after, s.Path)
+	afterBytes, st, missing := r.fetchScreenshot(ctx, vs.key, vs.after, s.Path)
 	vs.fetched++
 	switch {
 	case missing:
@@ -305,7 +306,7 @@ func (vs *visualRun) one(s diff.Screenshot) (line render.VisualLine, out visualO
 	}
 	var beforeBytes []byte
 	if s.Change != diff.ScreenshotAdded {
-		beforeBytes, st, missing = r.fetchScreenshot(ctx, vs.key, vs.prTag, vs.before, s.OldPath)
+		beforeBytes, st, missing = r.fetchScreenshot(ctx, vs.key, vs.before, s.OldPath)
 		vs.fetched++
 		if !missing && st != render.VisualDescribed {
 			return done(st)
@@ -325,7 +326,7 @@ func (vs *visualRun) one(s diff.Screenshot) (line render.VisualLine, out visualO
 	case errors.Is(err, visual.ErrTooLarge):
 		return done(render.VisualTooLarge)
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: screenshot %s not compared: %v", vs.prTag, s.Path, err))
+		r.log.WarnContext(ctx, "screenshot not compared", "file", s.Path, logging.Err(err))
 		return done(render.VisualUnreadable)
 	case res.Identical:
 		// Re-encoded, same pixels: not a visual change. Stored as such by
@@ -356,7 +357,7 @@ func contentID(b []byte) string {
 // fetchScreenshot reads one version. The status is VisualDescribed when the
 // bytes came back, else why not; missing is a 404, the file not at that
 // commit, which is an answer rather than a fault and is not logged.
-func (r *Reviewer) fetchScreenshot(ctx context.Context, key store.PRKey, prTag, commit, path string) (b []byte, st render.VisualStatus, missing bool) {
+func (r *Reviewer) fetchScreenshot(ctx context.Context, key store.PRKey, commit, path string) (b []byte, st render.VisualStatus, missing bool) {
 	b, err := r.bitbucket.FetchFileBytes(ctx, key.Project, key.Repo, commit, path)
 	var tooLarge *bitbucket.ContentTooLarge
 	var status *bitbucket.StatusError
@@ -366,7 +367,7 @@ func (r *Reviewer) fetchScreenshot(ctx context.Context, key store.PRKey, prTag, 
 	case errors.As(err, &status) && status.Status == http.StatusNotFound:
 		return nil, render.VisualUnreadable, true
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: screenshot %s at %s not fetched: %v", prTag, path, render.ShortSHA(commit, 10), err))
+		r.log.WarnContext(ctx, "screenshot not fetched", "file", path, "commit", render.ShortSHA(commit, 10), logging.Err(err))
 		return nil, render.VisualUnreadable, false
 	}
 	return b, render.VisualDescribed, false
@@ -441,8 +442,8 @@ func (r *Reviewer) visualLines(ctx context.Context, plan *reviewPlan, answers []
 	}
 	if len(invisible) > 0 {
 		slices.Sort(invisible)
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d screenshot(s) with no visible change, not listed: %s",
-			plan.prTag, len(invisible), capPaths(invisible)))
+		r.log.InfoContext(ctx, "screenshots with no visible change, not listed",
+			"count", len(invisible), "paths", capPaths(invisible))
 		kept := lines[:0]
 		for i, l := range lines {
 			if !hidden[i] {
@@ -452,8 +453,8 @@ func (r *Reviewer) visualLines(ctx context.Context, plan *reviewPlan, answers []
 		lines = kept
 	}
 	if len(unknown) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: visual_changes for unknown or repeated id(s) dropped: %s",
-			plan.prTag, strings.Join(unknown, ", ")))
+		r.log.InfoContext(ctx, "visual_changes for unknown or repeated ids dropped",
+			"ids", strings.Join(unknown, ", "))
 	}
 	var skipped []string
 	for id, p := range vp.pending {
@@ -463,8 +464,8 @@ func (r *Reviewer) visualLines(ctx context.Context, plan *reviewPlan, answers []
 	}
 	slices.Sort(skipped)
 	if len(skipped) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d screenshot(s) sent and not described by the model: %s",
-			plan.prTag, len(skipped), capPaths(skipped)))
+		r.log.InfoContext(ctx, "screenshots sent and not described by the model",
+			"count", len(skipped), "paths", capPaths(skipped))
 	}
 	return lines
 }

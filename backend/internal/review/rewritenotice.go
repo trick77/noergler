@@ -2,11 +2,11 @@ package review
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // rewriteNoticeAfter is the full review forced by rewritten history that
@@ -32,13 +32,12 @@ func (r *Reviewer) countRewriteReview(ctx context.Context, plan *reviewPlan, prR
 	if !plan.rewriteFull || plan.mention || prReviewID == 0 {
 		return
 	}
-	prTag := plan.prTag
 	count, noticed, err := r.store.IncrementRewriteFullReviews(ctx, prReviewID)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: rewrite full review not counted, no notice: %v", prTag, err))
+		r.log.WarnContext(ctx, "rewrite full review not counted, no notice", logging.Err(err))
 		return
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: full review %d on this PR forced by rewritten history", prTag, count))
+	r.log.InfoContext(ctx, "full review forced by rewritten history", "count", count)
 	if count < rewriteNoticeAfter || noticed {
 		return
 	}
@@ -51,29 +50,30 @@ func (r *Reviewer) countRewriteReview(ctx context.Context, plan *reviewPlan, prR
 // the post fails, so the next rewrite full review tries again. No bot-reply
 // record: a reply under it without a mention stays unanswered.
 func (r *Reviewer) postRewriteNotice(ctx context.Context, plan *reviewPlan, prReviewID int64, count int) {
-	prTag, key := plan.prTag, plan.key
+	key := plan.key
 	actor := plan.pusher
 	if actor == nil || actor.ID == 0 || actor.Name == "" {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: rewrite notice not posted: the push names no pusher id (%d rewrite full reviews)", prTag, count))
+		r.log.InfoContext(ctx, "rewrite notice not posted: the push names no pusher id", "count", count)
 		return
 	}
 	res, ok, err := r.store.ReserveRewriteNotice(ctx, prReviewID, actor.ID, time.Now())
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: rewrite notice to %s not posted: reserving it failed: %v", prTag, actor.Name, err))
+		r.log.WarnContext(ctx, "rewrite notice not posted: reserving it failed", "user", actor.Name, logging.Err(err))
 		return
 	}
 	if !ok {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: rewrite notice to %s not posted: the PR had one, or the pusher one within 7 days", prTag, actor.Name))
+		r.log.InfoContext(ctx, "rewrite notice not posted: the PR had one, or the pusher one within 7 days", "user", actor.Name)
 		return
 	}
 	l := r.languageFor(ctx, actor.Name)
 	id, _, err := r.bitbucket.PostPRComment(ctx, key.Project, key.Repo, key.PRID, render.WrapProse(render.RewriteNotice(l, actor.Name, count)))
 	if err != nil {
-		r.log.ErrorContext(ctx, fmt.Sprintf("%s: rewrite notice to %s: post failed, reservation given back: %v", prTag, actor.Name, err))
+		r.log.ErrorContext(ctx, "rewrite notice failed to post, reservation given back", "user", actor.Name, logging.Err(err))
 		if rerr := r.store.ReleaseRewriteNotice(ctx, prReviewID, actor.ID, res); rerr != nil {
-			r.log.ErrorContext(ctx, fmt.Sprintf("%s: rewrite notice to %s: giving the reservation back failed, the PR's and the pusher's slot stay taken: %v", prTag, actor.Name, rerr))
+			r.log.ErrorContext(ctx, "giving the rewrite notice's reservation back failed, the PR's and the pusher's slot stay taken",
+				"user", actor.Name, logging.Err(rerr))
 		}
 		return
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: rewrite notice posted to %s (comment %d, %d rewrite full reviews)", prTag, actor.Name, id, count))
+	r.log.InfoContext(ctx, "rewrite notice posted", "user", actor.Name, "comment_id", id, "count", count)
 }

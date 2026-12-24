@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/noergler/internal/diff"
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // An AGENTS.md below the root holds the rules of one part of a monorepo.
@@ -153,7 +154,7 @@ func rulesQuery(name, project, repo string) string {
 // search failed, or the search holds more files than it returned. A failed
 // search is not remembered; one holding more is (a nil entry), so lookups
 // at the commit do not search again.
-func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target, prTag, name string) (dirs map[string]bool, why string) {
+func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target, name string) (dirs map[string]bool, why string) {
 	over := fmt.Sprintf("the search holds over %d files", rulesSearchFiles)
 	def, err := r.defaultBranch(ctx, project, repo)
 	if err != nil {
@@ -188,7 +189,7 @@ func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target,
 			dirs[d+"/"] = true
 		}
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: nested %s lookup: 1 search, %d file(s) below the root", prTag, name, len(dirs)))
+	r.log.InfoContext(ctx, "nested rules files looked up by one search", "rules_file", name, "count", len(dirs))
 	r.nestedMemo.putDirs(key, dirs)
 	return dirs, ""
 }
@@ -204,14 +205,14 @@ func (r *Reviewer) rulesDirs(ctx context.Context, project, repo, commit, target,
 // adds elsewhere, and the index can lag or skip a file (over 512 KiB); a
 // task resolved on such an answer would be missing information taken for
 // a removal. Its ancestors stay under the probe cap.
-func (r *Reviewer) nestedDirs(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string, quiet bool) (dirs []string, cut int) {
+func (r *Reviewer) nestedDirs(ctx context.Context, project, repo, commit, target, name string, paths []string, quiet bool) (dirs []string, cut int) {
 	if target == "" {
 		return nestedCandidates(paths)
 	}
-	held, why := r.rulesDirs(ctx, project, repo, commit, target, prTag, name)
+	held, why := r.rulesDirs(ctx, project, repo, commit, target, name)
 	if why != "" {
 		if !quiet && ctx.Err() == nil {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: nested %s looked up directory by directory: %s", prTag, name, why))
+			r.log.InfoContext(ctx, "nested rules files looked up directory by directory", "rules_file", name, "reason", why)
 		}
 		return nestedCandidates(paths)
 	}
@@ -296,7 +297,7 @@ func (c *nestedMemo) put(key, dir string, p nestedProbe) {
 // memo. ok is false for a read that failed for a reason other than a 404:
 // logged, not remembered, so the next lookup at the same commit reads
 // again.
-func (r *Reviewer) probeNested(ctx context.Context, project, repo, commit, prTag, dir, name string) (p nestedProbe, ok bool) {
+func (r *Reviewer) probeNested(ctx context.Context, project, repo, commit, dir, name string) (p nestedProbe, ok bool) {
 	key := project + "/" + repo + "@" + commit + ":" + name
 	if p, held := r.nestedMemo.get(key, dir); held {
 		return p, true
@@ -308,7 +309,7 @@ func (r *Reviewer) probeNested(ctx context.Context, project, repo, commit, prTag
 	case errors.As(err, &status) && status.Status == http.StatusNotFound:
 	case err != nil:
 		if ctx.Err() == nil {
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: %s not read, reviewing without it: %v", prTag, file, err))
+			r.log.WarnContext(ctx, "nested rules file not read, reviewing without it", "rules_file", file, logging.Err(err))
 		}
 		return nestedProbe{}, false
 	case blankRules(content):
@@ -339,22 +340,23 @@ func (r *Reviewer) probeNested(ctx context.Context, project, repo, commit, prTag
 // target is the PR's target ref id (refID) for a lookup over the whole
 // PR's paths: the search answers for the default branch only. "" probes
 // (nestedDirs).
-func (r *Reviewer) fetchNestedAgentsMD(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
-	return r.lookupNested(ctx, project, repo, commit, target, prTag, name, paths, false)
+func (r *Reviewer) fetchNestedAgentsMD(ctx context.Context, project, repo, commit, target, name string, paths []string) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
+	return r.lookupNested(ctx, project, repo, commit, target, name, paths, false)
 }
 
 // lookupNested is fetchNestedAgentsMD; quiet leaves out the lines about
 // what was found, cut or left out, for a lookup that only checks a rule
 // (stillMarked): they would repeat the prompt's per task and read as if
 // the files went to the model. A failed read is logged either way.
-func (r *Reviewer) lookupNested(ctx context.Context, project, repo, commit, target, prTag, name string, paths []string, quiet bool) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
+func (r *Reviewer) lookupNested(ctx context.Context, project, repo, commit, target, name string, paths []string, quiet bool) (found []nestedAgentsMD, left []store.AgentsMDLeft, incomplete string) {
 	if commit == "" {
 		return nil, nil, ""
 	}
-	dirs, cut := r.nestedDirs(ctx, project, repo, commit, target, prTag, name, paths, quiet)
+	dirs, cut := r.nestedDirs(ctx, project, repo, commit, target, name, paths, quiet)
 	if cut > 0 {
 		if !quiet {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: %d director(ies) not probed for a %s (cap %d)", prTag, cut, name, nestedAgentsProbes))
+			r.log.InfoContext(ctx, "directories not probed for a rules file, over the cap",
+				"count", cut, "rules_file", name, "limit", nestedAgentsProbes)
 		}
 		incomplete = render.LookupProbeCap
 	}
@@ -363,17 +365,18 @@ probe:
 		if ctx.Err() != nil {
 			return nil, nil, ""
 		}
-		p, ok := r.probeNested(ctx, project, repo, commit, prTag, dir, name)
+		p, ok := r.probeNested(ctx, project, repo, commit, dir, name)
 		switch {
 		case !ok:
 			if rest := len(dirs) - i - 1; rest > 0 {
-				r.log.WarnContext(ctx, fmt.Sprintf("%s: nested %s lookup stopped, %d director(ies) not probed", prTag, name, rest))
+				r.log.WarnContext(ctx, "nested rules file lookup stopped, directories not probed", "rules_file", name, "count", rest)
 			}
 			incomplete = render.LookupUnreadable
 			break probe
 		case p.oversize > 0:
 			if !quiet {
-				r.log.WarnContext(ctx, fmt.Sprintf("%s: %s%s left out: %d bytes, over %d", prTag, dir, name, p.oversize, nestedAgentsMaxBytes))
+				r.log.WarnContext(ctx, "nested rules file left out, too large", "rules_file", dir+name,
+					"size_bytes", p.oversize, "limit_bytes", nestedAgentsMaxBytes)
 			}
 			left = append(left, store.AgentsMDLeft{Path: dir + name, Reason: render.LeftOversize})
 		case p.content != "":
@@ -384,7 +387,7 @@ probe:
 	slices.SortFunc(left, func(a, b store.AgentsMDLeft) int { return strings.Compare(a.Path, b.Path) })
 	if !quiet {
 		for _, n := range found {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: loaded %s", prTag, n.Path()))
+			r.log.InfoContext(ctx, "nested rules file loaded", "rules_file", n.Path())
 		}
 	}
 	return found, left, incomplete

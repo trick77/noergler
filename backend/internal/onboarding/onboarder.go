@@ -11,6 +11,7 @@ import (
 
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/config"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // repoHookConcurrency bounds the per-repo webhook listings in flight. One
@@ -105,19 +106,18 @@ func (o *Onboarder) claim(ctx context.Context, target Target) Claim {
 		err = o.bot.GetRepo(ctx, target.Project, target.Repo)
 	}
 	if err != nil {
-		o.log.InfoContext(ctx, fmt.Sprintf("bot cannot reach %s: %s", target.Key(), err))
+		o.log.InfoContext(ctx, "bot cannot reach the target", "target", target.Key(), logging.Err(err))
 		return Claim{Owned: true, Kind: kind}
 	}
 
 	perm, err := o.admin.UserPermissionOn(ctx, target.Project, target.Repo, o.bot.BotUsername())
 	if err != nil {
-		o.log.InfoContext(ctx, fmt.Sprintf("cannot read the bot's permission on %s: %s", target.Key(), err))
+		o.log.InfoContext(ctx, "cannot read the bot's permission on the target", "target", target.Key(), logging.Err(err))
 		return Claim{Owned: true, Kind: kind}
 	}
 	if !perm.CanWrite() {
-		o.log.InfoContext(ctx, fmt.Sprintf(
-			"bot cannot write to %s: permission is %q, needs %s",
-			target.Key(), perm, target.BotPermission()))
+		o.log.InfoContext(ctx, "bot cannot write to the target",
+			"target", target.Key(), "permission", string(perm), "needs", target.BotPermission())
 		return Claim{Owned: true, Kind: kind}
 	}
 	return Claim{Owned: true, Kind: kind, BotCanWrite: true}
@@ -308,7 +308,7 @@ func (o *Onboarder) UpsertWebhook(ctx context.Context, target Target) (int, []st
 	}
 	body := o.buildWebhookBody()
 	if existing == nil {
-		o.log.InfoContext(ctx, fmt.Sprintf("[%s] creating webhook %s", target.Key(), quoted(o.opts.WebhookName)))
+		o.log.InfoContext(ctx, "creating webhook", "target", target.Key(), "webhook", o.opts.WebhookName)
 		if o.opts.DryRun {
 			return -1, []string{"create"}, nil
 		}
@@ -325,10 +325,10 @@ func (o *Onboarder) UpsertWebhook(ctx context.Context, target Target) (int, []st
 	}
 	diff := o.diffWebhook(existing)
 	if len(diff) == 0 {
-		o.log.InfoContext(ctx, fmt.Sprintf("[%s] webhook already up to date", target.Key()))
+		o.log.InfoContext(ctx, "webhook already up to date", "target", target.Key())
 		return id, diff, nil
 	}
-	o.log.InfoContext(ctx, fmt.Sprintf("[%s] updating webhook id=%d changes=%s", target.Key(), id, quotedList(diff)))
+	o.log.InfoContext(ctx, "updating webhook", "target", target.Key(), "webhook_id", id, "changes", quotedList(diff))
 	if !o.opts.DryRun {
 		if _, err := o.admin.UpdateWebhook(ctx, target.Project, target.Repo, id, body); err != nil {
 			return 0, nil, err
@@ -418,8 +418,7 @@ func (o *Onboarder) PruneRepoHooks(ctx context.Context, project string) ([]strin
 		return nil, err
 	}
 	for _, entry := range foreign {
-		o.log.WarnContext(ctx, fmt.Sprintf(
-			"[%s] hook named %s points at another noergler, left alone", entry, quoted(o.opts.WebhookName)))
+		o.log.WarnContext(ctx, "webhook points at another noergler, left alone", "target", entry, "webhook", o.opts.WebhookName)
 	}
 	pruned := []string{}
 	for _, s := range stray {
@@ -427,7 +426,7 @@ func (o *Onboarder) PruneRepoHooks(ctx context.Context, project string) ([]strin
 			if err := o.admin.DeleteWebhook(ctx, project, s.Target.Repo, s.ID); err != nil {
 				return nil, err
 			}
-			o.log.InfoContext(ctx, fmt.Sprintf("[%s] deleted stray repo webhook id=%d", s.Target.Key(), s.ID))
+			o.log.InfoContext(ctx, "deleted stray repo webhook", "target", s.Target.Key(), "webhook_id", s.ID)
 		}
 		pruned = append(pruned, s.Target.Key())
 	}

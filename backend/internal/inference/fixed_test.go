@@ -129,7 +129,7 @@ func TestParseReviewReadsFixed(t *testing.T) {
 	}
 	skipped := 0
 	for _, d := range got.Diagnostics {
-		if strings.HasPrefix(d.Message, "Skipping malformed fixed entry") {
+		if d.Message == "skipping malformed entry" && d.Args[1] == "fixed" {
 			skipped++
 		}
 	}
@@ -144,7 +144,7 @@ func TestParseReviewWarnsOnAMalformedFixedList(t *testing.T) {
 	got := ParseReview(`{"overview": "o", "findings": [], "fixed": {"id": "F3"}}`)
 	warned := false
 	for _, d := range got.Diagnostics {
-		warned = warned || strings.HasPrefix(d.Message, "Skipping malformed fixed list")
+		warned = warned || d.Message == "skipping malformed list" && d.Args[1] == "fixed"
 	}
 	if len(got.Fixed) != 0 || !warned {
 		t.Errorf("claims %+v, diagnostics %+v", got.Fixed, got.Diagnostics)

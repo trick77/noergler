@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // The PR author can have noergler apply the suggestion of its own Q&A
@@ -91,7 +92,7 @@ func usableAnchor(c *bitbucket.Comment, head string) *store.BotReplyAnchor {
 // question replies to an inline root), the line kept with noergler's
 // answer it replies to (a further round in the thread), or, for a question
 // that is the root itself, its own line, one fetch. nil when none.
-func (r *Reviewer) questionAnchor(ctx context.Context, key store.PRKey, prTag string, commentID, parentID int,
+func (r *Reviewer) questionAnchor(ctx context.Context, key store.PRKey, commentID, parentID int,
 	parent *bitbucket.Comment, parentBot *store.BotReply, head string) *store.BotReplyAnchor {
 	if a := usableAnchor(parent, head); a != nil {
 		return a
@@ -105,7 +106,7 @@ func (r *Reviewer) questionAnchor(ctx context.Context, key store.PRKey, prTag st
 	}
 	c, err := r.bitbucket.FetchPRComment(ctx, key.Project, key.Repo, key.PRID, commentID)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: question %d not fetched, its answer keeps no code line: %v", prTag, commentID, err))
+		r.log.WarnContext(ctx, "question not fetched, its answer keeps no code line", "comment_id", commentID, logging.Err(err))
 		return nil
 	}
 	return usableAnchor(c, head)
@@ -117,7 +118,7 @@ func (r *Reviewer) questionAnchor(ctx context.Context, key store.PRKey, prTag st
 // nor a reply of the fix flow about one (then its source is applied: "apply
 // it" under "only the PR author can" or "please ask again" works). Only the
 // PR author may have it applied; anyone else is told so, with no call paid.
-func (r *Reviewer) prepareAnswerFix(ctx context.Context, pr webhook.PullRequest, key store.PRKey, prTag, commenter string,
+func (r *Reviewer) prepareAnswerFix(ctx context.Context, pr webhook.PullRequest, key store.PRKey, commenter string,
 	parentID int, parent *bitbucket.Comment, parentBot *store.BotReply, agentsMD, request string, l lang.Lang) *answerFix {
 	if parent == nil || parentBot == nil || parentBot.Kind != store.BotReplyAnswer {
 		return nil
@@ -136,7 +137,7 @@ func (r *Reviewer) prepareAnswerFix(ctx context.Context, pr webhook.PullRequest,
 	sha, err := r.store.AnswerFixCommit(ctx, answerID)
 	switch {
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: whether %s was applied could not be read, no fix: %v", prTag, x.where, err))
+		r.log.WarnContext(ctx, "whether the answer was applied could not be read, no fix", "fix_of", x.where, logging.Err(err))
 		x.plan = &fixPlan{unavailable: "state_unread"}
 		return x
 	case sha != "":
@@ -155,7 +156,7 @@ func (r *Reviewer) prepareAnswerFix(ctx context.Context, pr webhook.PullRequest,
 		// applied, one fetch.
 		c, err := r.bitbucket.FetchPRComment(ctx, key.Project, key.Repo, key.PRID, answerID)
 		if err != nil {
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: %s not fetched for its fix: %v", prTag, x.where, err))
+			r.log.WarnContext(ctx, "answer not fetched for its fix", "fix_of", x.where, logging.Err(err))
 			x.plan = &fixPlan{unavailable: "unreadable"}
 			return x
 		}
@@ -171,7 +172,7 @@ func (r *Reviewer) prepareAnswerFix(ctx context.Context, pr webhook.PullRequest,
 			return content, path, err == nil
 		}()
 	}
-	x.plan = r.prepareFix(ctx, pr, key.Project, key.Repo, prTag, f, run)
+	x.plan = r.prepareFix(ctx, pr, key.Project, key.Repo, f, run)
 	if x.plan.unavailable != "" {
 		return x
 	}
@@ -199,9 +200,9 @@ func (r *Reviewer) prepareAnswerFix(ctx context.Context, pr webhook.PullRequest,
 // worker, never silently: not the PR author, or the finding's fix flow.
 // prefix is what the same turn confirmed (a language switch, a stop).
 func (r *Reviewer) postAnswerFix(ctx context.Context, j *mentionJob, prefix string) {
-	x, prTag := j.fix, j.ask.prTag
+	x := j.fix
 	if x.gate == "not_author" {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: fix of %s asked by %s, not the PR author: not applied", prTag, x.where, j.ask.user))
+		r.log.InfoContext(ctx, "fix not asked by the PR author, not applied", "fix_of", x.where, "user", j.ask.user)
 		// Kept as a reply about the answer: the author's "apply it" under
 		// this notice applies the answer. Off a code line no fix is
 		// possible, so the notice points nowhere.
@@ -220,7 +221,7 @@ func (r *Reviewer) postAnswerFix(ctx context.Context, j *mentionJob, prefix stri
 	}
 	// The commit message links to the answer applied.
 	r.postFix(ctx, &fixTarget{key: j.ask.key, team: j.team, project: j.project, repo: j.repo, prID: j.prID,
-		prTag: prTag, where: x.where, replyTo: j.replyTo, threadID: &x.answerID, lang: j.lang,
+		where: x.where, replyTo: j.replyTo, threadID: &x.answerID, lang: j.lang,
 		plan: x.plan, res: j.res.Fix, answerID: x.answerID, anchor: x.anchor, done: x.done, prefix: prefix,
 		trigger: j.trigger})
 }

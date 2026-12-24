@@ -3,7 +3,6 @@ package review
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -66,7 +65,6 @@ const almanachDrain = 10
 // one prompt per spawned call, the documented cost of the piggyback.
 type almanachJob struct {
 	key          store.PRKey
-	prTag        string
 	team         string
 	runID        int64
 	sourceCommit string
@@ -103,11 +101,11 @@ func (r *Reviewer) spawnAlmanachNote(ctx context.Context, plan *reviewPlan, team
 		skip = "empty review answer"
 	}
 	if skip != "" {
-		r.log.InfoContext(ctx, plan.prTag+": almanach note skipped, "+skip)
+		r.log.InfoContext(ctx, "almanach note skipped", "reason", skip)
 		return
 	}
 	job := almanachJob{
-		key: plan.key, prTag: plan.prTag, team: team, runID: plan.runID,
+		key: plan.key, team: team, runID: plan.runID,
 		sourceCommit: plan.sourceCommit, prTitle: deref(plan.upsert.Title),
 		prompt: plan.prompt, answer: plan.result.Raw,
 	}
@@ -124,8 +122,8 @@ func (r *Reviewer) spawnAlmanachNote(ctx context.Context, plan *reviewPlan, team
 	job.promptTokens = plan.promptTokens + r.tokens.Count(job.answer) + r.tokens.Count(job.instruction) +
 		r.almanachSchemaTokens()
 	if r.llm.Ready() && job.promptTokens > r.llm.FitCeiling() {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: almanach note skipped, %d tokens exceed the fit ceiling of %d",
-			plan.prTag, job.promptTokens, r.llm.FitCeiling()))
+		r.log.InfoContext(ctx, "almanach note skipped", "reason", "prompt exceeds the fit ceiling",
+			"prompt_tokens", job.promptTokens, "limit_tokens", r.llm.FitCeiling())
 		return
 	}
 	r.almanachInflight.add(plan.key)
@@ -158,7 +156,7 @@ func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
 	ctx, counter := httpstats.WithScope(ctx)
 	defer func() {
 		if n := counter.Summarize()["inference"]; n > 0 {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: almanach note HTTP totals - inference=%d", job.prTag, n))
+			r.log.InfoContext(ctx, "almanach note HTTP totals", "inference_calls", n)
 		}
 	}()
 
@@ -166,7 +164,7 @@ func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
 		ReviewPrompt: job.prompt, ReviewAnswer: job.answer, Instruction: job.instruction, PromptTokens: job.promptTokens,
 	})
 	if res.Cost.Answered {
-		r.logCost(ctx, job.prTag+": almanach note", res.Cost)
+		r.logCost(ctx, "almanach note", res.Cost)
 	}
 
 	status := inference.AlmanachNoAnswer
@@ -181,7 +179,7 @@ func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
 			status = inference.AlmanachTooLong
 		}
 	default:
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: almanach note not written: %s (%v)", job.prTag, res.Outcome, res.Err))
+		r.log.InfoContext(ctx, "almanach note not written", "outcome", res.Outcome.String(), logging.Err(res.Err))
 	}
 	runID := job.runID
 	safeDBErr(ctx, r.log, "InsertAlmanachCall", func() error {
@@ -190,7 +188,7 @@ func (r *Reviewer) almanachNote(ctx context.Context, job almanachJob) {
 			NoteStatus: status, Call: r.llmCall(res.Cost),
 		})
 	})
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: almanach note %s (run %d)", job.prTag, status, job.runID))
+	r.log.InfoContext(ctx, "almanach note round ended", "note_status", status, "run_id", job.runID)
 
 	// Set first: a panic inside the landing must not land it twice (a
 	// second remove would take another round's count).
@@ -216,7 +214,7 @@ func (r *Reviewer) almanachLand(ctx context.Context, job almanachJob) {
 	case st.Finalized && !st.HasNote && !r.almanachInflight.has(job.key):
 		// The merge deferred its emit to the rounds; this last one wrote
 		// nothing. With another still in flight, that one may.
-		r.log.InfoContext(ctx, job.prTag+": merged without an almanach note, nothing to send")
+		r.log.InfoContext(ctx, "merged without an almanach note, nothing to send")
 	}
 }
 
@@ -234,7 +232,7 @@ func (r *Reviewer) storeAlmanachNote(ctx context.Context, job almanachJob, res i
 	}
 	if r.owns != nil && !r.owns(job.key.Project, job.key.Repo) {
 		// The release purged the PR's rows; the note has no row to land on.
-		r.log.InfoContext(ctx, job.prTag+": almanach note not written, repo no longer claimed by the team")
+		r.log.InfoContext(ctx, "almanach note not written, repo no longer claimed by the team")
 		return store.NoteNoRow
 	}
 	raw, err := json.Marshal(note)
@@ -259,7 +257,7 @@ func (r *Reviewer) storeAlmanachNote(ctx context.Context, job almanachJob, res i
 // finalizeAlmanach stamps the PR's note at merge and, unless this PR's
 // round is still in flight, sends the team's pending notes on. No model
 // call: the merge only ships what the rounds prepared.
-func (r *Reviewer) finalizeAlmanach(ctx context.Context, key store.PRKey, prTag string, payload *webhook.Payload) {
+func (r *Reviewer) finalizeAlmanach(ctx context.Context, key store.PRKey, payload *webhook.Payload) {
 	if !r.almanachOn() {
 		return
 	}
@@ -270,23 +268,23 @@ func (r *Reviewer) finalizeAlmanach(ctx context.Context, key store.PRKey, prTag 
 	if err != nil {
 		// Not final, so never pending: this PR's note is not sent by this
 		// merge or any later drain. The team's other notes still go.
-		r.log.WarnContext(ctx, prTag+": almanach note not final, FinalizeAlmanachNote failed", logging.Err(err))
+		r.log.WarnContext(ctx, "almanach note not final, FinalizeAlmanachNote failed", logging.Err(err))
 		r.emitAlmanach(ctx, r.TeamSlug, nil)
 		return
 	}
 	if stamped {
-		r.log.InfoContext(ctx, prTag+": almanach note final")
+		r.log.InfoContext(ctx, "almanach note final")
 	}
 	if r.almanachInflight.has(key) {
 		// This PR's own note lands in a moment and emits itself, alone; the
 		// team's other pending notes wait for the next merge's drain.
-		r.log.InfoContext(ctx, prTag+": almanach note still in flight, emit deferred to it")
+		r.log.InfoContext(ctx, "almanach note still in flight, emit deferred to it")
 		return
 	}
 	// Read before the drain, so Emitted means sent by an earlier merge.
 	st, found, err := r.store.AlmanachNoteStatus(ctx, key)
 	if err != nil {
-		r.log.WarnContext(ctx, prTag+": almanach note state unread, AlmanachNoteStatus failed", logging.Err(err))
+		r.log.WarnContext(ctx, "almanach note state unread, AlmanachNoteStatus failed", logging.Err(err))
 		r.emitAlmanach(ctx, r.TeamSlug, nil)
 		return
 	}
@@ -296,18 +294,18 @@ func (r *Reviewer) finalizeAlmanach(ctx context.Context, key store.PRKey, prTag 
 	switch {
 	case !found:
 		// The store writes no stub without a pull_requests row.
-		r.log.InfoContext(ctx, prTag+": no almanach note, no PR row (never reviewed, or purged)")
+		r.log.InfoContext(ctx, "no almanach note, no PR row (never reviewed, or purged)")
 	case st.Emitted:
-		r.log.InfoContext(ctx, prTag+": almanach note already sent")
+		r.log.InfoContext(ctx, "almanach note already sent")
 	case !st.HasNote:
-		// A stub: no round wrote a note (its "almanach note <status>" or
+		// A stub: no round wrote a note (its "almanach note round ended" or
 		// "skipped" line says why), or none has run yet and a late one
 		// fills it and sends itself.
-		r.log.InfoContext(ctx, prTag+": almanach note final without a note, nothing to send")
+		r.log.InfoContext(ctx, "almanach note final without a note, nothing to send")
 	case !slices.Contains(sent, key) && !r.emittedSince(ctx, key):
 		// Sent, the emitter logged "taken"; sent by a round that finished
 		// beside this drain, its own line says so; else this one.
-		r.log.InfoContext(ctx, prTag+": almanach note not sent (refused or behind older notes), left for the next merge")
+		r.log.InfoContext(ctx, "almanach note not sent (refused or behind older notes), left for the next merge")
 	}
 }
 
@@ -337,11 +335,12 @@ func (r *Reviewer) dropAlmanachNote(ctx context.Context, key store.PRKey) {
 func (r *Reviewer) emitAlmanach(ctx context.Context, team string, only *store.PRKey) []store.PRKey {
 	pending, err := r.store.PendingAlmanachNotes(ctx, team, almanachDrain)
 	if err != nil {
-		what := "the team's pending almanach notes"
+		// pr_key only when the emit was for one PR's note alone.
+		args := []any{logging.Err(err)}
 		if only != nil {
-			what = only.Tag() + "'s almanach note"
+			args = append(args, "pr_key", only.Tag())
 		}
-		r.log.WarnContext(ctx, what+" not sent, PendingAlmanachNotes failed", logging.Err(err))
+		r.log.WarnContext(ctx, "pending almanach notes not sent, PendingAlmanachNotes failed", args...)
 		return nil
 	}
 	if only != nil {
@@ -349,7 +348,7 @@ func (r *Reviewer) emitAlmanach(ctx context.Context, team string, only *store.PR
 		if i < 0 {
 			// Behind the oldest almanachDrain (the next merge's drain sends
 			// it), or a concurrent merge already sent it.
-			r.log.InfoContext(ctx, only.Tag()+": almanach note not in this drain (behind older notes or already sent), nothing sent")
+			r.log.InfoContext(ctx, "almanach note not in this drain (behind older notes or already sent), nothing sent", "pr_key", only.Tag())
 			return nil
 		}
 		pending = pending[i : i+1]

@@ -222,8 +222,8 @@ func TestOpenCredentials_OrphanRowsAreIgnored(t *testing.T) {
 	if _, ok := opened["gone"]; ok {
 		t.Error("an orphan row was opened")
 	}
-	if !strings.Contains(buf.String(), "unknown team ignored team=gone") {
-		t.Error("the orphan is not logged")
+	if lines := logLabels(t, buf, "team credentials for an unknown team ignored"); len(lines) == 0 || lines[0]["team"] != "gone" {
+		t.Errorf("the orphan is not logged: %v", lines)
 	}
 }
 
@@ -303,7 +303,7 @@ func TestAccounts_BootStateIsPerTeam(t *testing.T) {
 	if got := a.get(KindBitbucket); !got.Own || got.Status != StatusRejected || !got.blocking() {
 		t.Errorf("alpha = %+v, want own and rejected", got)
 	}
-	if !strings.Contains(aLog.String(), "status=rejected") || strings.Contains(aLog.String(), "revoked") {
+	if !strings.Contains(aLog.String(), `"account_status":"rejected"`) || strings.Contains(aLog.String(), "revoked") {
 		t.Errorf("alpha's log must name the status and never the token:\n%s", aLog)
 	}
 	if got := b.get(KindBitbucket); got.Status != StatusOK || got.blocking() || b.bot.BotUsername() != "b-bot" {
@@ -349,7 +349,7 @@ func TestAccounts_RevokedTokenFlipsAfterARecheck(t *testing.T) {
 	if got := a.get(KindBitbucket); got.Status != StatusRejected {
 		t.Fatalf("after a 401 and a refused recheck: %+v", got)
 	}
-	if n := strings.Count(buf.String(), "status=rejected"); n != 1 {
+	if n := strings.Count(buf.String(), `"account_status":"rejected"`); n != 1 {
 		t.Errorf("logged %d status changes for two 401s, want one", n)
 	}
 	u.restore("tok", "a-bot")

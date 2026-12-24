@@ -31,14 +31,15 @@ func TestFilesSentLineIsBiggestFirstAndSumsToThePromptFigure(t *testing.T) {
 		sentFile("big.go", strings.Repeat("x\n", 40), 5),
 		sentFile("mid.go", strings.Repeat("y\n", 10), 3),
 	}
-	got, _ := renderFilesSent(files, linesAsTokens)
+	pairs, _ := renderFilesSent(files, linesAsTokens)
+	got := fmt.Sprint(pairs...)
 
 	want := 0
 	for _, f := range files {
 		want += linesAsTokens(inference.FormatFileEntry(f))
 	}
-	if !strings.HasPrefix(got, fmt.Sprintf("files sent: 3, %d tokens - ", want)) {
-		t.Fatalf("header: %s", got)
+	if len(pairs) != 6 || pairs[1] != 3 || pairs[3] != want {
+		t.Fatalf("want 3 files, %d tokens: %v", want, pairs)
 	}
 	big, mid, small := strings.Index(got, "big.go "), strings.Index(got, "mid.go "), strings.Index(got, "small.go ")
 	if big > mid || mid > small {

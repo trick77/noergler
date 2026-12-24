@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // HandleMention answers an @mention, or re-runs the review when the comment
@@ -35,18 +36,18 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	}
 	// Self-loop prevention: our own comments are not mentions.
 	if strings.EqualFold(comment.Author.Name, r.bitbucket.BotUsername()) {
-		r.log.DebugContext(ctx, "Ignoring own comment (bot)")
+		r.log.DebugContext(ctx, "ignoring own comment (bot)")
 		return false
 	}
 	pr := payload.PullRequest
 	if pr.State != "" && pr.State != "OPEN" {
-		r.log.InfoContext(ctx, "Ignoring mention on non-open PR (state="+pr.State+")")
+		r.log.InfoContext(ctx, "ignoring mention on non-open PR", "state", pr.State)
 		return false
 	}
 
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
-		r.log.ErrorContext(ctx, "Could not extract project/repo from webhook payload")
+		r.log.ErrorContext(ctx, "could not extract project/repo from webhook payload")
 		return false
 	}
 	project, repo := key.Project, key.Repo
@@ -61,7 +62,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	staged := false
 	defer func() {
 		if !staged {
-			r.logHTTPTotals(ctx, prTag, httpCounter)
+			r.logHTTPTotals(ctx, httpCounter)
 		}
 	}()
 
@@ -75,7 +76,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// by code, never by the model, and no inference call. A setting, not
 	// engagement with the PR, so it does not reactivate an ignored one.
 	if l, ok := languageKeyword(question); ok {
-		r.setLanguage(ctx, project, repo, pr.ID, comment.ID, prTag, comment.Author.Name, l)
+		r.setLanguage(ctx, project, repo, pr.ID, comment.ID, comment.Author.Name, l)
 		engaged(store.EngagementAnswered)
 		return false
 	}
@@ -92,12 +93,12 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		asker := r.languageFor(ctx, comment.Author.Name)
 		if pr.Author.User.Name != "" && !strings.EqualFold(comment.Author.Name, pr.Author.User.Name) &&
 			(changeRequest(question) || conflictRequest(question)) {
-			r.log.InfoContext(ctx, prTag+": change asked by someone other than the PR's author: told only the author may")
+			r.log.InfoContext(ctx, "change asked by someone other than the PR's author: told only the author may")
 			r.reply(ctx, project, repo, pr.ID, comment.ID, authorOnlyReply(asker))
 			engaged(store.EngagementAuthorOnly)
 			return false
 		}
-		r.log.InfoContext(ctx, prTag+": mention not answered: PR ignored after the rate limit on a large prompt")
+		r.log.InfoContext(ctx, "mention not answered: PR ignored after the rate limit on a large prompt")
 		r.reply(ctx, project, repo, pr.ID, comment.ID, rateLimitIgnoredReply(asker))
 		engaged(store.EngagementRefused)
 		return false
@@ -107,7 +108,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// model call, so before the cap (a stop costs nothing and must work
 	// there too).
 	if stopRequest(question) {
-		r.handleStop(ctx, key, prTag, comment.ID, comment.Author.Name, pr.Author.User.Name, pr.Title, pr.CreatedDate)
+		r.handleStop(ctx, key, comment.ID, comment.Author.Name, pr.Author.User.Name, pr.Title, pr.CreatedDate)
 		engaged(store.EngagementAnswered)
 		return false
 	}
@@ -117,14 +118,14 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// runs at the cap too; one the model must answer is refused there,
 	// with an answer.
 	if conflictRequest(question) {
-		staged = r.handleConflict(ctx, payload, key, prTag, team, sched, httpCounter, nil)
+		staged = r.handleConflict(ctx, payload, key, team, sched, httpCounter, nil)
 		return staged
 	}
 	// Directly under the open offer or question: the table's code rows
 	// (conflictreply.go), before the cap. Anyone's: handleConflict tells
 	// others only the author may. What code leaves goes on to the Q&A with
 	// the tool its parent allows.
-	route := r.routeConflictReply(ctx, payload, key, prTag, team, sched, httpCounter, state, question, engaged)
+	route := r.routeConflictReply(ctx, payload, key, team, sched, httpCounter, state, question, engaged)
 	if route.done {
 		staged = route.staged
 		return staged
@@ -135,7 +136,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// reply about that answer (postAnswerFix).
 	if pr.Author.User.Name != "" && !strings.EqualFold(comment.Author.Name, pr.Author.User.Name) && changeRequest(question) &&
 		!r.underQAAnswer(ctx, key, payload.CommentParentID) {
-		r.log.InfoContext(ctx, prTag+": change asked by someone other than the PR's author: told only the author may")
+		r.log.InfoContext(ctx, "change asked by someone other than the PR's author: told only the author may")
 		r.reply(ctx, project, repo, pr.ID, comment.ID, authorOnlyReply(r.languageFor(ctx, comment.Author.Name)))
 		engaged(store.EngagementAuthorOnly)
 		return false
@@ -151,7 +152,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		(state.Stopped() && resumeRequest(question))
 	rowID, cumulative, over := r.overCap(ctx, key)
 	if over {
-		r.refuseOverCap(ctx, key, prTag, pr.Author.User.Name, "mention", rowID, cumulative, isReview)
+		r.refuseOverCap(ctx, key, pr.Author.User.Name, "mention", rowID, cumulative, isReview)
 		if isReview {
 			// The dashboard shows a blocked mention review like a blocked
 			// push: a skipped attempt with its reason. Not abort: the
@@ -175,7 +176,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// the review guard from re-ignoring the PR. A stopped PR comes back on a
 	// review or resume request only: a question is answered, the PR stays
 	// stopped.
-	r.reactivate(ctx, key, prTag, isReview, state)
+	r.reactivate(ctx, key, isReview, state)
 
 	// An empty question, or one of the review keywords, means "review this".
 	// It is a review like any other, so it takes the staged path: the
@@ -183,13 +184,13 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// and the PR's queue hold covers it, so it cannot run alongside a review
 	// of the same PR already in flight.
 	if isReview {
-		r.log.InfoContext(ctx, fmt.Sprintf("Mention triggers full review (question=%q)", question))
+		r.log.InfoContext(ctx, "mention triggers full review", "question", question)
 		// The caller must keep the PR held: the staged posting is what
 		// releases it, so a push or a merge for this PR cannot run
 		// alongside the inference.
 		return r.ReviewPullRequestStaged(ctx, payload, team, true, sched)
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("Handling mention Q&A on %s: %q", prTag, question))
+	r.log.InfoContext(ctx, "handling mention Q&A", "question", question)
 	// The answer is the asker's, so it is in their language, not the
 	// PR author's.
 	l := r.languageFor(ctx, comment.Author.Name)
@@ -206,20 +207,20 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	switch {
 	case errors.As(err, &tooLarge):
 		mib := tooLarge.Limit / (1024 * 1024)
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: Q&A without a diff - %v", prTag, err))
+		r.log.InfoContext(ctx, "Q&A without a diff: too large", logging.Err(err))
 		rawDiff = ""
 		diffNote = fmt.Sprintf("The diff exceeds %d MiB and is not shown.", mib)
 		noDiffReply = fmt.Sprintf(l.Pick(
 			"Der Diff dieses PRs ist grösser als %d MiB, zu gross, um Fragen dazu zu beantworten.",
 			"This PR's diff exceeds %d MiB, too large to answer questions about."), mib)
 	case err != nil:
-		r.log.ErrorContext(ctx, fmt.Sprintf("Mention Q&A on %s failed: %v", prTag, err))
+		r.log.ErrorContext(ctx, "mention Q&A failed", logging.Err(err))
 		engaged(store.EngagementFailed)
 		return false
 	default:
-		files = r.prepareFiles(ctx, project, repo, rawDiff, pr.FromRef.LatestCommit, prTag).files
+		files = r.prepareFiles(ctx, project, repo, rawDiff, pr.FromRef.LatestCommit).files
 		if len(files) == 0 {
-			r.log.InfoContext(ctx, prTag+": Q&A without a diff - no reviewable files")
+			r.log.InfoContext(ctx, "Q&A without a diff: no reviewable files")
 			diffNote = "This PR has no reviewable files."
 			noDiffReply = l.Pick("Dieser PR enthält keine prüfbaren Dateien.", "No reviewable files in this PR.")
 		}
@@ -228,15 +229,16 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// Unreadable: the answer goes on without it.
 	md := r.fetchRepoInstructions(ctx, project, repo, pr.FromRef.LatestCommit, pr.ToRef.Branch())
 	// The nested ones for the PR's paths, as a review reads them.
-	nested, _, _ := r.fetchNestedAgentsMD(ctx, project, repo, pr.FromRef.LatestCommit, refID(pr.ToRef), prTag, md.name, prPaths(rawDiff))
+	nested, _, _ := r.fetchNestedAgentsMD(ctx, project, repo, pr.FromRef.LatestCommit, refID(pr.ToRef), md.name, prPaths(rawDiff))
 	repoInstructions, _, left := withNested(md.text, nested, r.cfg.AgentsMDMaxTokens, r.tokens.Count)
 	if len(left) > 0 {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: left out over the %s limit: %s", prTag, md.name, strings.Join(left, ", ")))
+		r.log.WarnContext(ctx, "nested rules files left out over the token limit", "rules_file", md.name,
+			"paths", strings.Join(left, ", "), "limit_tokens", r.cfg.AgentsMDMaxTokens)
 	}
-	ticket, parent, jiraDown := r.fetchTicket(ctx, pr.FromRef.Branch(), pr.Title, prTag)
+	ticket, parent, jiraDown := r.fetchTicket(ctx, pr.FromRef.Branch(), pr.Title)
 	ticketContext := ticketContextFor(ticket, parent, jiraDown)
 	name := firstName(r.displayName, comment.Author.DisplayName)
-	replied, byOther, parentName, parentC := r.parentComment(ctx, key, prTag, payload.CommentParentID, state, comment.Author.Name)
+	replied, byOther, parentName, parentC := r.parentComment(ctx, key, payload.CommentParentID, state, comment.Author.Name)
 	if byOther {
 		// The answer is to someone else's comment: naming the asker would
 		// address the wrong person, so it names no one (user, 2026-10-20).
@@ -251,15 +253,15 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 			return r.store.BotReplyByComment(ctx, key, payload.CommentParentID)
 		})
 	}
-	anchor := r.questionAnchor(ctx, key, prTag, comment.ID, payload.CommentParentID, parentC, parentBot, pr.FromRef.LatestCommit)
-	files, location := r.questionContext(ctx, prTag, rawDiff, files, anchor, pr.FromRef.LatestCommit)
+	anchor := r.questionAnchor(ctx, key, comment.ID, payload.CommentParentID, parentC, parentBot, pr.FromRef.LatestCommit)
+	files, location := r.questionContext(ctx, rawDiff, files, anchor, pr.FromRef.LatestCommit)
 	// An answer under a reply of the fix flow is about that reply's answer
 	// too: "apply it" under it applies the answer, never this explanation.
 	source := 0
 	if parentBot != nil && parentBot.Kind == store.BotReplyAnswer {
 		source = parentBot.Source
 	}
-	answerFix := r.prepareAnswerFix(ctx, pr, key, prTag, comment.Author.Name, payload.CommentParentID, parentC, parentBot,
+	answerFix := r.prepareAnswerFix(ctx, pr, key, comment.Author.Name, payload.CommentParentID, parentC, parentBot,
 		repoInstructions, question, l)
 
 	prompt := inference.RenderMentionPrompt(inference.MentionPromptRequest{
@@ -268,7 +270,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		Files:            files,
 		RepoInstructions: repoInstructions,
 		TicketContext:    ticketContext,
-		PRDescription:    r.prDescription(ctx, prTag, pr),
+		PRDescription:    r.prDescription(ctx, pr),
 		ParentComment:    replied,
 		QuestionLocation: location,
 		AskerFirstName:   name,
@@ -282,7 +284,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	job := &mentionJob{
 		project: project, repo: repo, prID: pr.ID, replyTo: comment.ID, lang: l, counter: httpCounter,
 		name: name, namesOn: r.displayName != nil, nameWithheld: byOther, parentName: parentName,
-		ask: &mentionAsk{key: key, prTag: prTag, user: comment.Author.Name, text: question, lang: l,
+		ask: &mentionAsk{key: key, user: comment.Author.Name, text: question, lang: l,
 			from: pr.FromRef.Branch(), to: pr.ToRef.Branch(), prAuthor: pr.Author.User.Name, underOffer: route.underOffer, pickOpen: route.pickOpen, pickTool: route.pickTool},
 		anchor: anchor, source: source, fix: answerFix, team: team, payload: payload, trigger: trigger,
 		noDiffReply: noDiffReply,
@@ -312,7 +314,7 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 // around it to files, bounded (diff.HunkExcerpt), never the whole file: the
 // review's filter stays as it is. An anchor counted on another commit names
 // its file only: its number may point at other code.
-func (r *Reviewer) questionContext(ctx context.Context, prTag, rawDiff string, files []diff.FileReviewData,
+func (r *Reviewer) questionContext(ctx context.Context, rawDiff string, files []diff.FileReviewData,
 	a *store.BotReplyAnchor, head string) ([]diff.FileReviewData, string) {
 	if a == nil {
 		return files, ""
@@ -334,8 +336,8 @@ func (r *Reviewer) questionContext(ctx context.Context, prTag, rawDiff string, f
 		if excerpt == "" {
 			break
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: question sits in a file not reviewed, excerpt of %s around line %d added",
-			prTag, a.Path, a.Line))
+		r.log.InfoContext(ctx, "question sits in a file not reviewed, excerpt around its line added",
+			"file", a.Path, "line", a.Line)
 		return append(files, diff.FileReviewData{Path: a.Path, Diff: excerpt}), location
 	}
 	return files, location
@@ -385,11 +387,10 @@ type mentionJob struct {
 // postMention is the Q&A's posting stage, on the worker. handedOff when it
 // started a merge-conflict resolution the tool accepted, staged in turn.
 func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJob) (handedOff bool) {
-	prTag := j.ask.prTag
 	// A staged resolution logs the scope's totals when its own post ends.
 	defer func() {
 		if !handedOff {
-			r.logHTTPTotals(ctx, prTag, j.counter)
+			r.logHTTPTotals(ctx, j.counter)
 		}
 	}()
 	project, repo, prID, replyTo := j.project, j.repo, j.prID, j.replyTo
@@ -403,25 +404,25 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 	// round only when its stream was billed. A tool loop logs its total too; the rows sum to
 	// it, so the total itself is never stored.
 	for _, c := range result.Rounds {
-		r.logCost(ctx, prTag, c)
+		r.logCost(ctx, "question", c)
 		r.recordCommentCall(ctx, j.ask.key, store.CallQuestion, replyTo, c)
 	}
-	r.recordFixCall(ctx, j.ask.key, prTag, replyTo, result.Fix)
+	r.recordFixCall(ctx, j.ask.key, replyTo, result.Fix)
 	// Which way the tools went: without them a settings question is
 	// answered with "cannot see", and prod once ran a model so unnoticed.
 	switch {
 	case result.ToolsOff != "":
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: Q&A tools withheld: %s", prTag, result.ToolsOff))
+		r.log.InfoContext(ctx, "Q&A tools withheld", "reason", result.ToolsOff)
 	case len(result.Rounds) > 1:
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: Q&A took %d calls, tools %v (%d refused over the cap), total %s",
-			prTag, len(result.Rounds), result.ToolCalls, result.CappedCalls, costTotal(result.Cost)))
+		r.log.InfoContext(ctx, "Q&A took several calls", "calls", len(result.Rounds),
+			"tool_calls", fmt.Sprint(result.ToolCalls), "capped_calls", result.CappedCalls, "cost_usd", costTotal(result.Cost))
 	case len(result.Rounds) == 1:
-		r.log.InfoContext(ctx, prTag+": Q&A tools offered, none called")
+		r.log.InfoContext(ctx, "Q&A tools offered, none called")
 	}
 	// A tool loop can run for minutes: the team may have given the repo up
 	// meanwhile, as in a review's post.
 	if r.owns != nil && !r.owns(project, repo) {
-		r.log.InfoContext(ctx, prTag+": repo no longer claimed by the team, Q&A not posted")
+		r.log.InfoContext(ctx, "repo no longer claimed by the team, Q&A not posted")
 		return false
 	}
 	// No review_attempts row on THIS path, deliberately. A mention asking
@@ -438,15 +439,14 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		if j.noDiffReply == "" {
 			return false
 		}
-		r.log.InfoContext(ctx, prTag+": no answer from the model on a PR without a diff, fixed reply posted")
+		r.log.InfoContext(ctx, "no answer from the model on a PR without a diff, fixed reply posted")
 		r.replyNotice(ctx, j, j.noDiffReply)
 		return true
 	}
 	switch result.Outcome {
 	case inference.OutcomeTimedOut:
 		timeout := r.llm.TimeoutOf(result.Err)
-		r.log.ErrorContext(ctx, fmt.Sprintf("Mention Q&A on %s aborted - no response within %.0fs",
-			prTag, timeout.Seconds()))
+		r.log.ErrorContext(ctx, "mention Q&A aborted, no response in time", "timeout", timeout)
 		if !noDiff() {
 			r.replyNotice(ctx, j, fmt.Sprintf(l.Pick(
 				"⚠️ Keine Antwort vom Modell innerhalb von %d Minuten. Bitte nochmals versuchen, oder die Frage "+
@@ -457,13 +457,13 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		engaged(store.EngagementFailed)
 	case inference.OutcomeRateLimited:
 		// Never counted toward ignoring the PR: that is a review's.
-		r.log.WarnContext(ctx, fmt.Sprintf("Mention Q&A on %s rate limited: %v", prTag, result.Err))
+		r.log.WarnContext(ctx, "mention Q&A rate limited", logging.Err(result.Err))
 		if !noDiff() {
 			r.replyNotice(ctx, j, modelBusyReply(l))
 		}
 		engaged(store.EngagementFailed)
 	case inference.OutcomeTooLarge:
-		r.log.WarnContext(ctx, prTag+": mention prompt too large for the model's context window")
+		r.log.WarnContext(ctx, "mention prompt too large for the model's context window")
 		if !noDiff() {
 			reply := inference.MentionTooLargeReply(l)
 			if result.ToolOverflow {
@@ -479,7 +479,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		// language, whatever the model wrote about it.
 		prefix := ""
 		if s := j.ask.switched; s != "" {
-			if r.storeLanguage(ctx, prTag, j.ask.user, s) == nil {
+			if r.storeLanguage(ctx, j.ask.user, s) == nil {
 				l, prefix = s, languageConfirmation(s)+"\n\n"
 			} else {
 				prefix = l.Pick("Die Sprache konnte gerade nicht gespeichert werden. Bitte später nochmals versuchen.",
@@ -490,7 +490,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		// switch, and confirmed by code whatever the model wrote about it.
 		if j.ask.stop {
 			// The Q&A wrote the PR's row before its call.
-			o := r.stopReviews(ctx, j.ask.key, prTag, j.ask.user, j.ask.prAuthor, nil)
+			o := r.stopReviews(ctx, j.ask.key, j.ask.user, j.ask.prAuthor, nil)
 			prefix += stopReply(l, o, r.bitbucket.BotUsername()) + "\n\n"
 		}
 		// The table's model rows (conflictreply.go): a yes or the sides
@@ -509,7 +509,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 				r.postAnswerFix(ctx, j, prefix)
 				return
 			}
-			r.log.InfoContext(ctx, prTag+": apply asked where no Q&A answer of noergler's is replied to: not applied")
+			r.log.InfoContext(ctx, "apply asked where no Q&A answer of noergler's is replied to: not applied")
 			r.reply(ctx, project, repo, prID, replyTo, prefix+l.Pick(
 				"Das kann ich hier nicht umsetzen. Umsetzen lasse ich mich nur vom PR-Autor, unter einem Finding oder unter meiner Antwort auf eine Frage an einer Code-Zeile.", //nolint:misspell // German "Autor", not a typo of "Author"
 				"I can't apply that here. Only the PR author can have me apply a change, under a finding or under my answer to a question on a line of code."))
@@ -520,7 +520,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		if answer == "" {
 			answer = inference.MentionEmptyReply(l)
 			if j.noDiffReply != "" {
-				r.log.InfoContext(ctx, prTag+": empty answer on a PR without a diff, fixed reply posted")
+				r.log.InfoContext(ctx, "empty answer on a PR without a diff, fixed reply posted")
 				answer = j.noDiffReply
 			}
 		}
@@ -540,10 +540,10 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 			engaged(store.EngagementFailed)
 			return false
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("Posted Q&A reply on %s (name=%s)", prTag, nameState))
+		r.log.InfoContext(ctx, "Q&A reply posted", "name_state", nameState)
 		engaged(store.EngagementAnswered)
 	default:
-		r.log.ErrorContext(ctx, fmt.Sprintf("Mention Q&A on %s failed: %v", prTag, result.Err))
+		r.log.ErrorContext(ctx, "mention Q&A failed", logging.Err(result.Err))
 		noDiff()
 		engaged(store.EngagementFailed)
 	}
@@ -555,7 +555,7 @@ func costTotal(c inference.CallCost) string {
 	if c.NanoUSD == nil {
 		return "unpriced"
 	}
-	return "$" + inference.FormatUSD3(*c.NanoUSD)
+	return inference.FormatUSD3(*c.NanoUSD)
 }
 
 // rateLimitIgnoredReply is the fixed answer to every mention and finding
@@ -584,8 +584,8 @@ func (r *Reviewer) skipState(ctx context.Context, key store.PRKey) *store.SkipSt
 }
 
 // reactivateIfIgnored is reactivate on a state it reads itself.
-func (r *Reviewer) reactivateIfIgnored(ctx context.Context, key store.PRKey, prTag string, resume bool) {
-	r.reactivate(ctx, key, prTag, resume, r.skipState(ctx, key))
+func (r *Reviewer) reactivateIfIgnored(ctx context.Context, key store.PRKey, resume bool) {
+	r.reactivate(ctx, key, resume, r.skipState(ctx, key))
 }
 
 // reactivate clears the ignored state a removed summary left, so a mention
@@ -593,7 +593,7 @@ func (r *Reviewer) reactivateIfIgnored(ctx context.Context, key store.PRKey, prT
 // comes back only when resume is set (a review or resume request); its
 // summary loses the stopped banner. state is as read before, nil when
 // unread.
-func (r *Reviewer) reactivate(ctx context.Context, key store.PRKey, prTag string, resume bool, state *store.SkipState) {
+func (r *Reviewer) reactivate(ctx context.Context, key store.PRKey, resume bool, state *store.SkipState) {
 	if state == nil || state.IgnoredAt == nil {
 		return
 	}
@@ -603,14 +603,14 @@ func (r *Reviewer) reactivate(ctx context.Context, key store.PRKey, prTag string
 	}
 	if state.Stopped() {
 		if !resume {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: PR stays stopped (by %s): the mention asks no review", prTag, state.StoppedBy))
+			r.log.InfoContext(ctx, "PR stays stopped: the mention asks no review", "stopped_by", state.StoppedBy)
 			return
 		}
-		r.resume(ctx, key, prTag, state)
+		r.resume(ctx, key, state)
 		return
 	}
 	safeDBErr(ctx, r.log, "Reactivate", func() error { return r.store.Reactivate(ctx, key) })
-	r.log.InfoContext(ctx, prTag+": reactivating ignored PR via @mention")
+	r.log.InfoContext(ctx, "reactivating ignored PR via @mention")
 }
 
 // maxParentRunes caps the replied-to comment in the prompt: a question is
@@ -627,7 +627,7 @@ const maxParentRunes = 4096
 // author's first name ("" when unknown). state is the PR's skip state as
 // HandleMention read it, nil when unread. c is the comment as fetched, nil
 // when there is none.
-func (r *Reviewer) parentComment(ctx context.Context, key store.PRKey, prTag string, parentID int,
+func (r *Reviewer) parentComment(ctx context.Context, key store.PRKey, parentID int,
 	state *store.SkipState, asker string) (text string, byOther bool, otherName string, c *bitbucket.Comment) {
 	if parentID == 0 {
 		return "", false, "", nil
@@ -637,7 +637,7 @@ func (r *Reviewer) parentComment(ctx context.Context, key store.PRKey, prTag str
 	}
 	c, err := r.bitbucket.FetchPRComment(ctx, key.Project, key.Repo, key.PRID, parentID)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: replied-to comment %d not fetched, answered without it: %v", prTag, parentID, err))
+		r.log.WarnContext(ctx, "replied-to comment not fetched, answered without it", "comment_id", parentID, logging.Err(err))
 		return "", false, "", nil
 	}
 	bot := strings.EqualFold(c.Author.Name, r.bitbucket.BotUsername())
@@ -678,8 +678,8 @@ func (r *Reviewer) parentComment(ctx context.Context, key store.PRKey, prTag str
 		body += "\n[... cut]"
 	}
 	b.WriteString("\n" + body)
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: mention replies to comment %d (bot=%t, anchored=%t)",
-		prTag, parentID, bot, c.Anchor != nil && c.Anchor.Path != ""))
+	r.log.InfoContext(ctx, "mention replies to a comment", "comment_id", parentID,
+		"by_bot", bot, "anchored", c.Anchor != nil && c.Anchor.Path != "")
 	if bot || strings.EqualFold(c.Author.Name, asker) {
 		return b.String(), false, "", c
 	}
@@ -700,7 +700,7 @@ func (r *Reviewer) reply(ctx context.Context, project, repo string, prID, parent
 func (r *Reviewer) postReply(ctx context.Context, project, repo string, prID, parentID int, text string) (int, bool) {
 	id, err := r.bitbucket.ReplyToComment(ctx, project, repo, prID, parentID, text)
 	if err != nil {
-		r.log.ErrorContext(ctx, fmt.Sprintf("Failed to post reply on %s/%s#%d: %v", project, repo, prID, err))
+		r.log.ErrorContext(ctx, "failed to post reply", "comment_id", parentID, logging.Err(err))
 		return 0, false
 	}
 	return id, true
@@ -719,12 +719,12 @@ func (r *Reviewer) replyNotice(ctx context.Context, j *mentionJob, text string) 
 
 // recordFixCall logs and records a fix call's cost, from a finding reply or
 // a Q&A: one place bills it.
-func (r *Reviewer) recordFixCall(ctx context.Context, key store.PRKey, prTag string, commentID int, fix *inference.FindingFixResult) {
+func (r *Reviewer) recordFixCall(ctx context.Context, key store.PRKey, commentID int, fix *inference.FindingFixResult) {
 	if fix == nil {
 		return
 	}
 	if fix.Cost.Answered {
-		r.logCost(ctx, prTag, fix.Cost)
+		r.logCost(ctx, "fix", fix.Cost)
 	}
 	r.recordCommentCall(ctx, key, store.CallFix, commentID, fix.Cost)
 }

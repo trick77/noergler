@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
@@ -24,14 +23,14 @@ import (
 // is rare and bounded by what was posted, as the fixed-thread retirement
 // already does per finding.
 func (r *Reviewer) HandleReadyForReview(ctx context.Context, payload *webhook.Payload) {
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
-		r.log.ErrorContext(ctx, "Could not extract project/repo from webhook payload")
+		r.log.ErrorContext(ctx, "could not extract project/repo from webhook payload")
 		return
 	}
 	pr := payload.PullRequest
 	if pr.State != "" && pr.State != "OPEN" {
-		r.log.DebugContext(ctx, fmt.Sprintf("%s: draft -> ready ignored: PR is %s", prTag, pr.State))
+		r.log.DebugContext(ctx, "draft -> ready ignored: PR is not open", "state", pr.State)
 		return
 	}
 	if r.store == nil {
@@ -41,7 +40,7 @@ func (r *Reviewer) HandleReadyForReview(ctx context.Context, payload *webhook.Pa
 		return r.store.GetSkipState(ctx, key)
 	})
 	if st == nil || st.IgnoredAt != nil || st.Summary == nil {
-		r.log.DebugContext(ctx, prTag+": draft -> ready, no summary to annotate (never reviewed, or ignored)")
+		r.log.DebugContext(ctx, "draft -> ready, no summary to annotate (never reviewed, or ignored)")
 		return
 	}
 
@@ -50,7 +49,7 @@ func (r *Reviewer) HandleReadyForReview(ctx context.Context, payload *webhook.Pa
 	summary, err := r.bitbucket.FetchPRComment(ctx, key.Project, key.Repo, key.PRID, st.Summary.ID)
 	if err != nil {
 		// A deleted summary is the comment-deleted handler's to act on.
-		r.log.ErrorContext(ctx, "Failed to fetch the summary for the handoff banner: "+err.Error())
+		r.log.ErrorContext(ctx, "failed to fetch the summary for the handoff banner", logging.Err(err))
 		return
 	}
 	// Not safeDB: its fallback is "no findings", which would read as "all
@@ -58,12 +57,12 @@ func (r *Reviewer) HandleReadyForReview(ctx context.Context, payload *webhook.Pa
 	// summary as it is.
 	findings, err := r.store.ExistingFindings(ctx, key)
 	if err != nil {
-		r.log.WarnContext(ctx, prTag+": draft -> ready, findings unreadable, summary left as it is", logging.Err(err))
+		r.log.WarnContext(ctx, "draft -> ready, findings unreadable, summary left as it is", logging.Err(err))
 		return
 	}
 	// An applied suggestion is fixed: not open here, not in the count, and
 	// left for the next review to retire.
-	threads, applied, posted := r.closeThreads(ctx, key, prTag, findings, 0, true)
+	threads, applied, posted := r.closeThreads(ctx, key, findings, 0, true)
 	posted -= len(applied)
 	var open []render.HandoffThread
 	for _, f := range openOnly(threads) { // a row with no thread is closed there
@@ -72,7 +71,7 @@ func (r *Reviewer) HandleReadyForReview(ctx context.Context, payload *webhook.Pa
 			URL: r.bitbucket.CommentURL(key.Project, key.Repo, key.PRID, *f.BitbucketCommentID),
 		})
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: draft -> ready, %d of %d noergler threads open", prTag, len(open), posted))
+	r.log.InfoContext(ctx, "draft -> ready, noergler threads counted", "open_count", len(open), "posted_count", posted)
 
 	banner := ""
 	if len(open) > 0 {
@@ -91,7 +90,7 @@ func (r *Reviewer) HandleReadyForReview(ctx context.Context, payload *webhook.Pa
 	newVersion, err := r.bitbucket.UpdatePRComment(ctx, key.Project, key.Repo, key.PRID, st.Summary.ID, version, body)
 	if err != nil {
 		if !r.repostOtherAuthors(ctx, key.Project, key.Repo, key.PRID, st.ID, err, body, "the summary with the handoff banner") {
-			r.log.ErrorContext(ctx, "Failed to update the summary with the handoff banner: "+err.Error())
+			r.log.ErrorContext(ctx, "failed to update the summary with the handoff banner", logging.Err(err))
 		}
 		return
 	}

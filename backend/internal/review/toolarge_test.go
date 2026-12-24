@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,23 +19,51 @@ func TestTooLargeReportNamesEveryFileWithStatus(t *testing.T) {
 	head := fileDiff("fixtures/huge.json", 5000) + fileDiff("diagrams/flow.puml", 800) +
 		fileDiff("src/app.ts", 300)
 
-	got := tooLargeReport([]byte(head), 1000, nil)
+	got := recordLines(tooLargeReport([]byte(head), 1000, nil))
 
-	for _, want := range []string{"fixtures/huge.json", "diagrams/flow.puml", "src/app.ts"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("got %q, want %s named", got, want)
+	app := len(fileDiff("src/app.ts", 300))
+	fixture, diagram := len(fileDiff("fixtures/huge.json", 5000)), len(fileDiff("diagrams/flow.puml", 800))
+	want := []string{
+		// Last file in the head, so its size is a lower bound.
+		fmt.Sprintf("file of the too large diff file=src/app.ts reviewable=true size_bytes=%d size_cut=true", app),
+		// .json and .puml are both in the skip lists.
+		fmt.Sprintf("file of the too large diff file=fixtures/huge.json reviewable=false size_bytes=%d", fixture),
+		fmt.Sprintf("file of the too large diff file=diagrams/flow.puml reviewable=false size_bytes=%d", diagram),
+		fmt.Sprintf("files counted in the head of the too large diff files=3 reviewable_files=1 filtered_files=2 limit_bytes=1000 reviewable_bytes=%d filtered_bytes=%d",
+			app, fixture+diagram),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// recordLines renders records as message and key=value pairs.
+func recordLines(recs []logRecord) []string {
+	var out []string
+	for _, rec := range recs {
+		line := rec.msg
+		for i := 0; i+1 < len(rec.args); i += 2 {
+			line += fmt.Sprintf(" %v=%v", rec.args[i], rec.args[i+1])
 		}
+		out = append(out, line)
 	}
-	// Last file in the head, so its size is a lower bound.
-	if !strings.Contains(got, "src/app.ts  >=") || !strings.Contains(got, "REVIEWED") {
-		t.Errorf("got %q, want src/app.ts marked REVIEWED", got)
+	return out
+}
+
+// With nothing sized there are no byte totals, and a PR without a single
+// reviewable file says so in a line of its own; nothing known is no line.
+func TestTooLargeReportWithoutSizesOrReviewableFiles(t *testing.T) {
+	got := recordLines(tooLargeReport(nil, 1000, []string{"fixtures/a.json"}))
+	want := []string{
+		"file of the too large diff file=fixtures/a.json reviewable=false",
+		"files counted in the PR of the too large diff files=1 reviewable_files=0 filtered_files=1 limit_bytes=1000",
+		"no reviewable files: every file would have been filtered",
 	}
-	// .json and .puml are both in the skip lists.
-	if !strings.Contains(got, "FILTERED") || strings.Count(got, "FILTERED") != 2 {
-		t.Errorf("got %q, want exactly the two skip-listed files FILTERED", got)
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if !strings.Contains(got, "1 reviewable") || !strings.Contains(got, "2 filtered") {
-		t.Errorf("got %q, want the totals split by status", got)
+	if got := tooLargeReport(nil, 1000, nil); got != nil {
+		t.Errorf("nothing known: got %v, want none", got)
 	}
 }
 
@@ -44,19 +73,20 @@ func TestTooLargeReportCoversFilesPastTheCap(t *testing.T) {
 	head := fileDiff("src/seen.go", 100)
 	paths := []string{"src/seen.go", "src/past-the-cap.go", "fixtures/past.json"}
 
-	got := tooLargeReport([]byte(head), 1000, paths)
+	lines := recordLines(tooLargeReport([]byte(head), 1000, paths))
+	got := strings.Join(lines, "\n")
 
-	if !strings.Contains(got, "src/past-the-cap.go  ?  REVIEWED") {
-		t.Errorf("got %q, want the unseen source file named with an unknown size", got)
+	if !slices.Contains(lines, "file of the too large diff file=src/past-the-cap.go reviewable=true") {
+		t.Errorf("got\n%s\nwant the unseen source file named without a size", got)
 	}
-	if !strings.Contains(got, "fixtures/past.json  ?  FILTERED") {
-		t.Errorf("got %q, want the unseen fixture filtered", got)
+	if !slices.Contains(lines, "file of the too large diff file=fixtures/past.json reviewable=false") {
+		t.Errorf("got\n%s\nwant the unseen fixture filtered", got)
 	}
 	// seen.go appears in both sources and must not be listed twice.
 	if n := strings.Count(got, "src/seen.go"); n != 1 {
-		t.Errorf("got %q, listed src/seen.go %d times, want 1", got, n)
+		t.Errorf("got\n%s\nlisted src/seen.go %d times, want 1", got, n)
 	}
-	if !strings.Contains(got, "3 file(s) in the PR") {
-		t.Errorf("got %q, want the count to describe the PR, not the head", got)
+	if !strings.Contains(got, "files counted in the PR of the too large diff files=3 ") {
+		t.Errorf("got\n%s\nwant the count to describe the PR, not the head", got)
 	}
 }

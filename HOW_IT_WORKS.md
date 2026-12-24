@@ -600,7 +600,7 @@ store without a read. A new one is read at both commits (at most 20 reads a
 run, under `BITBUCKET_MAX_FILE_BYTES`); a 404 says added or deleted where
 the type does not, and bytes key the store where the ids are missing. A
 model whose profile has no vision is sent none and nothing is read for it
-(startup logs `vision=yes|no`). A baseline kept in Git LFS comes back as
+(startup logs `vision` as true or false). A baseline kept in Git LFS comes back as
 its pointer and is named as such. The pixel diff runs in noergler, not the
 model: an exact compare finds the changed region, both versions are cropped
 to it (at least 256 px a side) and downscaled to 1024 px; an image over 16
@@ -658,7 +658,7 @@ the posted summary, never a dispute or evidence)
 and `set_my_language` (the asker's language, only when their own comment names
 it). Up to three tool rounds, four calls each, then a final round without
 tools. Each answer logs whether the tools were offered, called or withheld and
-why, and team startup logs `tools=yes|no`: a model without them answers a
+why, and team startup logs `tools` as true or false: a model without them answers a
 settings, handbook, API or cost question with "cannot see". The gateway calls are staged off the worker like a review; the reply is
 posted back on it. Every call is recorded and counts toward the PR's cost; at
 the cap a question is not answered. A mention writes the PR's row first (its

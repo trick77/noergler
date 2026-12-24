@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"path"
 	"strings"
@@ -63,7 +62,7 @@ type fetchedFile struct {
 // head; otherwise the line is found by its text in the file read at that
 // commit, the one nearest the old number (a later push moves lines). No
 // such file, no text: no fix, never a guess.
-func (r *Reviewer) prepareFix(ctx context.Context, pr webhook.PullRequest, project, repo, prTag string, f *store.Finding, run fetchedFile) *fixPlan {
+func (r *Reviewer) prepareFix(ctx context.Context, pr webhook.PullRequest, project, repo string, f *store.Finding, run fetchedFile) *fixPlan {
 	p := &fixPlan{project: project, repo: repo, branch: pr.FromRef.Branch(), head: pr.FromRef.LatestCommit,
 		path: f.FilePath}
 	if src := pr.FromRef.Repository; src != nil && src.Project.Key != "" && src.Slug != "" {
@@ -94,7 +93,7 @@ func (r *Reviewer) prepareFix(ctx context.Context, pr webhook.PullRequest, proje
 		p.unavailable = "too_large"
 		return p
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: file for a fix on %s unavailable: %v", prTag, f.FilePath, err))
+		r.log.WarnContext(ctx, "file for a fix unavailable", "file", f.FilePath, logging.Err(err))
 		p.unavailable = "unreadable"
 		return p
 	case bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content):
@@ -218,7 +217,6 @@ type fixTarget struct {
 	team          string
 	project, repo string
 	prID          int
-	prTag         string
 	// where names the source in the log: "finding a.go:12", "answer 950".
 	where string
 	// replyTo is the author's request, the answer goes under it; threadID is
@@ -260,18 +258,19 @@ func (r *Reviewer) postFix(ctx context.Context, t *fixTarget) (posted bool) {
 		TeamSlug: t.team, Outcome: outcome, CommitSHA: sha})
 	switch {
 	case err != nil:
-		r.log.WarnContext(ctx, "DB operation failed, using fallback: RecordFindingFix", logging.Err(err))
+		r.log.WarnContext(ctx, "DB operation failed, using fallback", "op", "RecordFindingFix", logging.Err(err))
 	case !inserted && sha != "":
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: fix on %s committed as %s but not recorded: it has a committed fix already, or its PR no row", t.prTag, t.where, sha))
+		r.log.WarnContext(ctx, "fix committed but not recorded: it has a committed fix already, or its PR no row",
+			"fix_of", t.where, "commit", sha)
 	case !inserted:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: fix request on %s (%s) not recorded: its PR has no row", t.prTag, t.where, outcome))
+		r.log.WarnContext(ctx, "fix request not recorded: its PR has no row", "fix_of", t.where, "outcome", outcome)
 	}
 	posted = r.postFixAnswer(ctx, t, sha, body)
-	suffix := ""
+	args := []any{"fix_of", t.where, "outcome", outcome}
 	if sha != "" {
-		suffix = " " + sha
+		args = append(args, "commit", sha)
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: fix requested on %s: %s%s", t.prTag, t.where, outcome, suffix))
+	r.log.InfoContext(ctx, "fix requested", args...)
 	return posted
 }
 
@@ -288,18 +287,18 @@ func (r *Reviewer) applyFix(ctx context.Context, t *fixTarget) (outcome, sha, bo
 		if p != nil {
 			why = p.unavailable
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: fix on %s not asked for: %s", t.prTag, t.where, why))
+		r.log.InfoContext(ctx, "fix not asked for", "fix_of", t.where, "reason", why)
 		return store.FixNotFeasible, "", cannot(unavailableText(t.lang, why))
 	}
 	res := t.res
 	if res != nil && res.Outcome == inference.OutcomeTooLarge {
 		// Deterministic: asking again would fail the same way, and pay.
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: fix call on %s too large: %v", t.prTag, t.where, res.Err))
+		r.log.InfoContext(ctx, "fix call too large", "fix_of", t.where, logging.Err(res.Err))
 		return store.FixNotFeasible, "", cannot(unavailableText(t.lang, "too_large"))
 	}
 	if res == nil || res.Outcome != inference.OutcomeOK {
 		if res != nil {
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: fix call on %s failed: %s %v", t.prTag, t.where, res.Outcome, res.Err))
+			r.log.WarnContext(ctx, "fix call failed", "fix_of", t.where, "outcome", res.Outcome.String(), logging.Err(res.Err))
 		}
 		return store.FixError, "", pick("Der Fix ist fehlgeschlagen, bitte nochmals versuchen.", "Writing the fix failed, please ask again.")
 	}
@@ -312,7 +311,7 @@ func (r *Reviewer) applyFix(ctx context.Context, t *fixTarget) (outcome, sha, bo
 	}
 	content, reason := inference.ValidateFix(p.content, p.from, p.to, res.Fix)
 	if reason != "" {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: fix on %s dropped: %s", t.prTag, t.where, reason))
+		r.log.InfoContext(ctx, "fix dropped", "fix_of", t.where, "reason", reason)
 		return store.FixRejected, "", pick("Kann ich nicht sicher selbst ändern. Bitte passe die Stelle selbst an.",
 			"I can't change this safely myself. Please make the change yourself.")
 	}
@@ -327,7 +326,7 @@ func (r *Reviewer) applyFix(ctx context.Context, t *fixTarget) (outcome, sha, bo
 	sha, err := r.bitbucket.EditFile(ctx, p.project, p.repo, p.branch, p.path, p.head, message, content)
 	if err != nil {
 		status := bitbucket.Status(err)
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: fix commit on %s refused: %v", t.prTag, t.where, err))
+		r.log.WarnContext(ctx, "fix commit refused", "fix_of", t.where, logging.Err(err))
 		switch {
 		case status == http.StatusUnauthorized || status == http.StatusForbidden:
 			return store.FixNoWrite, "", pick("Kann ich nicht selbst committen: mir fehlen die Schreibrechte auf diesen Branch.",
@@ -374,11 +373,11 @@ func (r *Reviewer) postFixAnswer(ctx context.Context, t *fixTarget, sha, body st
 	body = t.prefix + lang.TruncateRunes(body, replyPostRunes)
 	posted, err := r.bitbucket.ReplyToComment(ctx, t.project, t.repo, t.prID, t.replyTo, body)
 	if err != nil {
-		msg := fmt.Sprintf("%s: answer to a fix request on %s failed to post: %v", t.prTag, t.where, err)
 		if sha != "" {
-			msg = fmt.Sprintf("%s: fix on %s committed as %s, but its confirmation failed to post: %v", t.prTag, t.where, sha, err)
+			r.log.ErrorContext(ctx, "fix committed, but its confirmation failed to post", "fix_of", t.where, "commit", sha, logging.Err(err))
+		} else {
+			r.log.ErrorContext(ctx, "answer to a fix request failed to post", "fix_of", t.where, logging.Err(err))
 		}
-		r.log.ErrorContext(ctx, msg)
 		return false
 	}
 	if t.findingID != 0 {

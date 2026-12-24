@@ -165,7 +165,7 @@ See [CONFIGURATION.md](CONFIGURATION.md) for the complete reference of both laye
 
 ```yaml
 teams:
-  - slug: platform                                    # /webhook/platform, pr_reviews.team_slug, log field team=
+  - slug: platform                                    # /webhook/platform, pr_reviews.team_slug, log label team
     webhook_secret_env: TEAM_PLATFORM_WEBHOOK_SECRET  # env var holding the team's HMAC secret
     projects:                                         # seed only: copied to the DB on first start, then the team claims via the API
       - key: PLAT
@@ -212,9 +212,11 @@ Rules:
   Only file-level faults (file missing or unparseable, zero teams, duplicate slug) and
   shared-layer faults (database, Bitbucket, malformed `JIRA_URL`) abort startup. Jira down
   only warns; reviews then skip the ticket check and say so in the summary.
-- **Logs:** every line about a team carries `team=<slug>` (Splunk auto-extracts it).
-  Disabling logs `team_disabled team=<slug> reason=...`; startup ends with
-  `teams_ready enabled=[...] disabled=[...]` (at `WARNING` when any team is disabled).
+- **Logs:** one ECS JSON object per line (`@timestamp`, `log.level`, `message`,
+  `service.name`); a line's own values sit under `labels`, and every line about a team
+  carries `labels.team`. Disabling logs `team_disabled` with the labels `team` and
+  `reason`; startup ends with `teams_ready` with the labels `enabled` and `disabled`
+  (at `warn` when any team is disabled).
 - **Probes:** `/healthz` is liveness and always `200` while the process is up;
   `/readyz` is readiness and answers `503` while no team is enabled. Neither names a
   team: the dashboard's teams page and the startup log do. Both answer a loopback

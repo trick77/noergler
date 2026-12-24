@@ -22,6 +22,7 @@ import (
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // The PR author can have noergler resolve a simple merge conflict ("behebe
@@ -186,7 +187,7 @@ func (r *Reviewer) underOpenOffer(ctx context.Context, st *store.SkipState, pare
 // is detached.
 type conflictJob struct {
 	key                    store.PRKey
-	prTag, team            string
+	team                   string
 	commentID              int
 	lang                   lang.Lang
 	source, target         string
@@ -237,12 +238,12 @@ type conflictRef struct {
 // author's answer to the open question. handedOff as for a staged Q&A: the
 // model's call went to the pool, and the post logs the HTTP totals of
 // counter.
-func (r *Reviewer) handleConflict(ctx context.Context, payload *webhook.Payload, key store.PRKey, prTag, team string,
+func (r *Reviewer) handleConflict(ctx context.Context, payload *webhook.Payload, key store.PRKey, team string,
 	sched Scheduler, counter *httpstats.Counter, pick *conflictPick) (handedOff bool) {
 	comment, pr := payload.Comment, payload.PullRequest
 	l := r.languageFor(ctx, comment.Author.Name)
 	if pr.Author.User.Name == "" || !strings.EqualFold(comment.Author.Name, pr.Author.User.Name) {
-		r.log.InfoContext(ctx, prTag+": merge conflict request not from the PR's author: not resolved")
+		r.log.InfoContext(ctx, "merge conflict request not from the PR's author: not resolved")
 		r.reply(ctx, key.Project, key.Repo, pr.ID, comment.ID, l.Pick(
 			"Merge-Konflikte löse ich nur auf Anfrage des PR-Autors auf.", //nolint:misspell // German "Autors"
 			"I resolve merge conflicts only when the PR's author asks."))
@@ -257,8 +258,8 @@ func (r *Reviewer) handleConflict(ctx context.Context, payload *webhook.Payload,
 		// The request's row is the PR's: a PR never reviewed gets one.
 		r.ensurePRRow(ctx, key, pr.Author.User.Name, pr.Title, pr.CreatedDate)
 	}
-	r.reactivateIfIgnored(ctx, key, prTag, false)
-	j := &conflictJob{key: key, prTag: prTag, team: team, commentID: comment.ID, replyTo: comment.ID, lang: l,
+	r.reactivateIfIgnored(ctx, key, false)
+	j := &conflictJob{key: key, team: team, commentID: comment.ID, replyTo: comment.ID, lang: l,
 		source: pr.FromRef.Branch(), target: pr.ToRef.Branch(), counter: counter, pick: pick}
 	if pick != nil {
 		if pick.choice.RequestID != 0 {
@@ -267,7 +268,7 @@ func (r *Reviewer) handleConflict(ctx context.Context, payload *webhook.Payload,
 		// The PR's branch moved since the question, as the event says:
 		// refused before any fetch.
 		if head := pr.FromRef.LatestCommit; head != "" && head != pick.choice.SourceHead {
-			r.log.InfoContext(ctx, prTag+": merge conflict answer not applied: the PR's branch moved")
+			r.log.InfoContext(ctx, "merge conflict answer not applied", "reason", "the PR's branch moved")
 			r.finishConflict(ctx, j, store.FixConflict, "", pickMoved(l))
 			return false
 		}
@@ -284,24 +285,24 @@ func (r *Reviewer) handleConflict(ctx context.Context, payload *webhook.Payload,
 	}
 	if pick != nil {
 		if why := j.bindPick(); why != "" {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict answer not applied: %s", prTag, why))
+			r.log.InfoContext(ctx, "merge conflict answer not applied", "reason", why)
 			r.finishConflict(ctx, j, store.FixConflict, "", pickMoved(l))
 			return false
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict settled by the author's pick: %d conflicts", prTag, j.count()))
+		r.log.InfoContext(ctx, "merge conflict settled by the author's pick", "count", j.count())
 		r.commitConflict(ctx, j)
 		return false
 	}
 	if len(j.pending) == 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict resolved by code alone: %d conflicts", prTag, j.count()))
+		r.log.InfoContext(ctx, "merge conflict resolved by code alone", "count", j.count())
 		r.commitConflict(ctx, j)
 		return false
 	}
 	// The model costs money: at the cap the request is answered, never
 	// left silent, as a fix request is.
 	if over {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: PR cost $%.2f >= limit $%.2f - merge conflict needs the model, not resolved",
-			prTag, cumulative, r.cfg.MaxPRCostUSD))
+		r.log.InfoContext(ctx, "PR cost at the limit, merge conflict needs the model, not resolved",
+			"cost_usd", logUSD(cumulative), "limit_usd", logUSD(r.cfg.MaxPRCostUSD))
 		r.finishConflict(ctx, j, store.FixNotFeasible, "", l.Pick(
 			"Diesen Merge-Konflikt kann ich nicht auflösen: das Kostenlimit dieses PRs ist erreicht.",
 			"I can't resolve this merge conflict: this PR has reached its cost limit."))
@@ -341,7 +342,7 @@ func (r *Reviewer) prepareConflict(ctx context.Context, j *conflictJob, pr webho
 		return failed("merge status", err)
 	}
 	if !status.Conflicted {
-		r.log.InfoContext(ctx, j.prTag+": merge conflict requested, Bitbucket reports none")
+		r.log.InfoContext(ctx, "merge conflict requested, Bitbucket reports none")
 		return store.FixNotFeasible, pick("Bitbucket meldet für diesen PR keinen Merge-Konflikt.",
 			"Bitbucket reports no merge conflict on this PR.")
 	}
@@ -377,9 +378,9 @@ func conflictFromFork(pr webhook.PullRequest, key store.PRKey) bool {
 // request's answer; an offer (j.offer) only logs it.
 func (r *Reviewer) conflictRefused(ctx context.Context, j *conflictJob, logWhy, why string) (string, string) {
 	if j.offer {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict offer: none (%s)", j.prTag, logWhy))
+		r.log.InfoContext(ctx, "no merge conflict offer", "reason", logWhy)
 	} else {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict not resolved: %s", j.prTag, logWhy))
+		r.log.InfoContext(ctx, "merge conflict not resolved", "reason", logWhy)
 	}
 	return store.FixNotFeasible, conflictCannot(j.lang, why)
 }
@@ -388,9 +389,9 @@ func (r *Reviewer) conflictError(ctx context.Context, j *conflictJob, what strin
 	if j.offer {
 		// A review's own check: tried again at the next one, no request
 		// failed.
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict offer: %s failed: %v", j.prTag, what, err))
+		r.log.InfoContext(ctx, "merge conflict offer check failed", "step", what, logging.Err(err))
 	} else {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict: %s failed: %v", j.prTag, what, err))
+		r.log.WarnContext(ctx, "merge conflict check failed", "step", what, logging.Err(err))
 	}
 	return store.FixError, conflictFailed(j.lang)
 }
@@ -444,7 +445,8 @@ func (r *Reviewer) mergeConflict(ctx context.Context, j *conflictJob, overCap bo
 		return failed("merge base", err)
 	}
 	j.sourceHead, j.targetHead = heads[0], heads[1]
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict: fetched %d bytes, base %s", j.prTag, repo.Read, render.ShortSHA(base.String(), 8)))
+	r.log.InfoContext(ctx, "merge conflict branches fetched", "fetched_bytes", repo.Read,
+		"base_commit", render.ShortSHA(base.String(), 8))
 
 	files := make([]map[string]gitrepo.Entry, 3)
 	for i, h := range []plumbing.Hash{base, j.sourceHead, j.targetHead} {
@@ -613,24 +615,24 @@ func conflictCannot(l lang.Lang, why string) string {
 
 // postConflict is the model's answer checked and committed, on the worker.
 func (r *Reviewer) postConflict(ctx context.Context, j *conflictJob) {
-	defer r.logHTTPTotals(ctx, j.prTag, j.counter)
+	defer r.logHTTPTotals(ctx, j.counter)
 	pick := j.lang.Pick
 	res := j.res
 	if res.Cost.Answered {
-		r.logCost(ctx, j.prTag, res.Cost)
+		r.logCost(ctx, "merge conflict", res.Cost)
 	}
 	r.recordCommentCall(ctx, j.key, store.CallFix, j.commentID, res.Cost)
 	if r.owns != nil && !r.owns(j.key.Project, j.key.Repo) {
-		r.log.InfoContext(ctx, j.prTag+": repo no longer claimed by the team, merge conflict not resolved")
+		r.log.InfoContext(ctx, "repo no longer claimed by the team, merge conflict not resolved")
 		return
 	}
 	switch {
 	case res.Outcome == inference.OutcomeTooLarge:
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict call too large: %v", j.prTag, res.Err))
+		r.log.InfoContext(ctx, "merge conflict call too large", logging.Err(res.Err))
 		r.finishConflict(ctx, j, store.FixNotFeasible, "", conflictCannot(j.lang, pick("er ist zu gross.", "it is too large.")))
 		return
 	case res.Outcome != inference.OutcomeOK:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict call failed: %s %v", j.prTag, res.Outcome, res.Err))
+		r.log.WarnContext(ctx, "merge conflict call failed", "outcome", res.Outcome.String(), logging.Err(res.Err))
 		r.finishConflict(ctx, j, store.FixError, "", conflictFailed(j.lang))
 		return
 	case !res.Resolution.Feasible:
@@ -638,12 +640,12 @@ func (r *Reviewer) postConflict(ctx context.Context, j *conflictJob) {
 		if why == "" {
 			why = pick("er braucht mehr als die Wahl bestehender Zeilen.", "it needs more than choosing existing lines.")
 		}
-		r.log.InfoContext(ctx, j.prTag+": merge conflict not resolved: the model says not feasible")
+		r.log.InfoContext(ctx, "merge conflict not resolved", "reason", "the model says not feasible")
 		r.finishConflict(ctx, j, store.FixNotFeasible, "", conflictCannot(j.lang, lang.TruncateRunes(why, replyPostRunes/2)))
 		return
 	}
 	rejected := func(why string) {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict resolution dropped: %s", j.prTag, why))
+		r.log.InfoContext(ctx, "merge conflict resolution dropped", "reason", why)
 		r.finishConflict(ctx, j, store.FixRejected, "", conflictUnsafe(j.lang))
 	}
 	asked := make([]*merge.Conflict, len(j.pending))
@@ -677,7 +679,7 @@ func (r *Reviewer) commitConflict(ctx context.Context, j *conflictJob) {
 	for _, f := range j.merged {
 		out, err := merge.Assemble(f.chunks, f.resolutions)
 		if err != nil {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict resolution dropped: %s: %v", j.prTag, f.path, err))
+			r.log.InfoContext(ctx, "merge conflict resolution dropped", "file", f.path, logging.Err(err))
 			r.finishConflict(ctx, j, store.FixRejected, "", conflictUnsafe(j.lang))
 			return
 		}
@@ -689,7 +691,7 @@ func (r *Reviewer) commitConflict(ctx context.Context, j *conflictJob) {
 	commit, objects, err := j.repo.Commit(j.files, content, []plumbing.Hash{j.sourceHead, j.targetHead}, j.sig,
 		j.commitMessage(r.bitbucket.CommentURL(j.key.Project, j.key.Repo, j.key.PRID, j.commentID)), time.Now())
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict: commit failed: %v", j.prTag, err))
+		r.log.WarnContext(ctx, "merge conflict commit failed", logging.Err(err))
 		r.finishConflict(ctx, j, store.FixError, "", conflictFailed(j.lang))
 		return
 	}
@@ -698,28 +700,28 @@ func (r *Reviewer) commitConflict(ctx context.Context, j *conflictJob) {
 	switch {
 	case err == nil:
 	case errors.Is(err, gitrepo.ErrMoved):
-		r.log.InfoContext(ctx, j.prTag+": merge conflict push refused: the branch moved")
+		r.log.InfoContext(ctx, "merge conflict push refused: the branch moved")
 		r.finishConflict(ctx, j, store.FixConflict, "", pick("Der Branch hat sich inzwischen bewegt. Bitte nochmals fragen.",
 			"The branch has moved in the meantime. Please ask again."))
 		return
 	case errors.Is(err, gitrepo.ErrNoWrite):
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict push refused: %v", j.prTag, err))
+		r.log.WarnContext(ctx, "merge conflict push refused", logging.Err(err))
 		r.finishConflict(ctx, j, store.FixNoWrite, "", pick("Ich kann den Merge nicht pushen: mir fehlen die Schreibrechte auf diesen Branch.",
 			"I can't push the merge: I have no write permission on this branch."))
 		return
 	case errors.As(err, &rejected):
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict push refused: %v", j.prTag, err))
+		r.log.WarnContext(ctx, "merge conflict push refused", logging.Err(err))
 		r.finishConflict(ctx, j, store.FixRefused, "", pick("Bitbucket hat den Push des Merges abgelehnt.", "Bitbucket refused the merge's push."))
 		return
 	default:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict push failed: %v", j.prTag, err))
+		r.log.WarnContext(ctx, "merge conflict push failed", logging.Err(err))
 		r.finishConflict(ctx, j, store.FixError, "", pick("Der Push des Merges ist fehlgeschlagen, bitte nochmals versuchen.",
 			"Pushing the merge failed, please ask again."))
 		return
 	}
 	sha := commit.String()
 	r.finishConflict(ctx, j, store.FixCommitted, sha, j.answer(sha, r.bitbucket.CommitURL(j.key.Project, j.key.Repo, sha)))
-	r.conflictResolvedOffer(ctx, j.key, j.prTag)
+	r.conflictResolvedOffer(ctx, j.key)
 }
 
 // answerFits reports whether the confirmation of j's resolutions quotes
@@ -731,7 +733,7 @@ func (r *Reviewer) answerFits(ctx context.Context, j *conflictJob) bool {
 	if n <= conflictAnswerRunes {
 		return true
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict not resolved: answer of %d runes, over %d", j.prTag, n, conflictAnswerRunes))
+	r.log.InfoContext(ctx, "merge conflict not resolved", "reason", "answer too long", "runes", n, "limit_runes", conflictAnswerRunes)
 	r.finishConflict(ctx, j, store.FixNotFeasible, "", conflictCannot(j.lang, j.lang.Pick(
 		"die verworfenen Zeilen sind zu lang, um sie hier vollständig zu zeigen.",
 		"the dropped lines are too long to show here in full.")))
@@ -841,12 +843,11 @@ func (r *Reviewer) finishConflict(ctx context.Context, j *conflictJob, outcome, 
 			}
 		}
 	}
-	tail := ""
+	args := []any{"outcome", outcome, "by_code", code, "by_model", model, "by_author", author, "clean", len(j.clean)}
 	if sha != "" {
-		tail = " " + sha
+		args = append(args, "commit", sha)
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict request: %s%s (%d code, %d model, %d author, %d clean)",
-		j.prTag, outcome, tail, code, model, author, len(j.clean)))
+	r.log.InfoContext(ctx, "merge conflict request done", args...)
 	r.reply(ctx, j.key.Project, j.key.Repo, j.key.PRID, j.replyTo, lang.TruncateRunes(body, conflictAnswerRunes))
 }
 

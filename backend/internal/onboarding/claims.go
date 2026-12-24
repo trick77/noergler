@@ -131,8 +131,8 @@ func ClaimAndOnboard(
 			return nil, err
 		}
 	}
-	log.InfoContext(ctx, fmt.Sprintf("onboard by=%s action=%s claimed=%v targets=%d dry_run=%t",
-		caller, actionFor(opts), out.Claimed, len(targets), opts.DryRun))
+	log.InfoContext(ctx, "onboard", "user", caller, "action", string(actionFor(opts)),
+		"claimed", out.Claimed, "target_count", len(targets), "dry_run", opts.DryRun)
 
 	var rows []TargetResult
 	if len(targets) > 0 {
@@ -293,8 +293,8 @@ func RemoveAndUnclaim(
 		}
 		out.Claims = fresh
 	}
-	log.InfoContext(ctx, fmt.Sprintf("onboard by=%s action=remove unclaimed=%v purged_prs=%d dry_run=%t",
-		caller, out.Unclaimed, out.PurgedPRs, opts.DryRun))
+	log.InfoContext(ctx, "onboard", "user", caller, "action", "remove",
+		"unclaimed", out.Unclaimed, "purged_prs", out.PurgedPRs, "dry_run", opts.DryRun)
 
 	out.Results = results
 	out.Text = RenderResults(results)

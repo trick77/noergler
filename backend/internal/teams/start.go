@@ -92,24 +92,20 @@ func Boot(ctx context.Context, app *config.App, d Deps) (*Registry, error) {
 			continue
 		}
 		g.enabled[slug] = rt
-		d.Log.InfoContext(teamCtx, fmt.Sprintf("team_ready team=%s model=%s riptide=%s",
-			slug,
-			modelLabel(rt, team),
-			onOff(rt.Riptide != nil && rt.Riptide.Enabled())))
+		d.Log.InfoContext(teamCtx, "team_ready", "team", slug, "model", modelLabel(rt, team),
+			"riptide", onOff(rt.Riptide != nil && rt.Riptide.Enabled()))
 	}
 
 	enabled, disabled := g.Status()
-	// The three startup lines are alerted on in Splunk, which matches the
-	// rendered message, so the lists stay inside the string in the exact
-	// ['a', 'b'] form the alert matches. Do not move them to attributes.
-	summary := fmt.Sprintf("teams_ready enabled=%s disabled=%s", config.QuotedList(enabled), config.QuotedList(disabled))
+	// The three startup lines are alerted on by their message; the lists keep
+	// the ['a', 'b'] form.
+	lvl := slog.LevelInfo
 	if len(disabled) > 0 {
-		d.Log.WarnContext(ctx, summary)
-	} else {
-		d.Log.InfoContext(ctx, summary)
+		lvl = slog.LevelWarn
 	}
+	d.Log.Log(ctx, lvl, "teams_ready", "enabled", config.QuotedList(enabled), "disabled", config.QuotedList(disabled))
 	if len(enabled) == 0 {
-		d.Log.ErrorContext(ctx, "no team is enabled; /readyz reports 503 until the config is fixed")
+		d.Log.ErrorContext(ctx, "no team is enabled, /readyz reports 503 until the config is fixed")
 	}
 	return g, nil
 }
@@ -130,7 +126,7 @@ func safeStart(ctx context.Context, app *config.App, team *config.Team, d Deps, 
 
 func (g *Registry) disable(ctx context.Context, slug, reason string) {
 	g.disabled[slug] = reason
-	g.log.ErrorContext(ctx, fmt.Sprintf("team_disabled team=%s reason=%s", slug, reason))
+	g.log.ErrorContext(ctx, "team_disabled", "team", slug, "reason", reason)
 }
 
 // modelLabel is the started client's label, which names the reasoning level
@@ -158,14 +154,14 @@ func onOff(b bool) string {
 func (d Deps) verifyForwarder(ctx context.Context, slug, name string, enabled bool,
 	verify func(context.Context) (string, error), errAuth error, off string) string {
 	if !enabled {
-		d.Log.InfoContext(ctx, name+" disabled for this team; "+off, "team", slug)
+		d.Log.InfoContext(ctx, "forwarder disabled for this team", "area", name, "team", slug, "effect", off)
 		return ""
 	}
 	if _, err := verify(ctx); err != nil {
 		if errors.Is(err, errAuth) {
 			return fmt.Sprintf("%s check failed: %v", name, err)
 		}
-		d.Log.WarnContext(ctx, name+" ping failed, team stays enabled", "team", slug, logging.Err(err))
+		d.Log.WarnContext(ctx, "forwarder ping failed, team stays enabled", "area", name, "team", slug, logging.Err(err))
 	}
 	return ""
 }
@@ -189,7 +185,7 @@ func Start(ctx context.Context, app *config.App, team *config.Team, d Deps, open
 		Env:             d.Env,
 		// Without this llmwire falls back to slog.Default(), so its per-call
 		// line (tokens, cost, provenance, gateway call id) never reaches the
-		// Splunk handler at all.
+		// service's own handler at all.
 		//
 		// The slug is bound onto the LOGGER, not taken from the context the
 		// way the rest of the service does it: llmwire logs through plain
@@ -207,13 +203,13 @@ func Start(ctx context.Context, app *config.App, team *config.Team, d Deps, open
 	// the per-PR cap never fires. Cost fails open, so this
 	// log line is the only signal an operator gets.
 	if pc := llm.PingCost(); pc.Priced() {
-		d.Log.InfoContext(ctx, fmt.Sprintf("Model %s ping priced by the gateway: $%s",
-			llm.Label(), inference.FormatUSD3(*pc.NanoUSD)))
+		d.Log.InfoContext(ctx, "model ping priced by the gateway",
+			"model", llm.Label(), "cost_usd", inference.FormatUSD3(*pc.NanoUSD))
 	} else {
-		d.Log.WarnContext(ctx, fmt.Sprintf("Model %s is not priced by the gateway "+
+		d.Log.WarnContext(ctx, "model not priced by the gateway "+
 			"(no usable cost on the ping; a stream carries it only with LiteLLM's "+
 			"include_cost_in_streaming_usage): summaries will carry no cost and the "+
-			"per-PR cost cap never applies", llm.Label()))
+			"per-PR cost cap never applies", "model", llm.Label())
 	}
 
 	// The team's own accounts never disable it: a bad one is reported and

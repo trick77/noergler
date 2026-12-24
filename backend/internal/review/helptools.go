@@ -205,12 +205,12 @@ func (r *Reviewer) teamCost(ctx context.Context, args string) any {
 	unavailable := map[string]string{"error": "noergler's records are unavailable right now; say so, do not guess"}
 	totals, err := r.store.TeamTotalsSince(ctx, r.TeamSlug, since)
 	if err != nil {
-		r.log.WarnContext(ctx, "DB operation failed: TeamTotalsSince", logging.Err(err))
+		r.log.WarnContext(ctx, "DB operation failed", "op", "TeamTotalsSince", logging.Err(err))
 		return unavailable
 	}
 	prs, err := r.store.TeamReviewedPRsSince(ctx, r.TeamSlug, since)
 	if err != nil {
-		r.log.WarnContext(ctx, "DB operation failed: TeamReviewedPRsSince", logging.Err(err))
+		r.log.WarnContext(ctx, "DB operation failed", "op", "TeamReviewedPRsSince", logging.Err(err))
 		return unavailable
 	}
 	v := teamCostView{Team: r.TeamSlug, Days: days, Since: since.Format(time.RFC3339),

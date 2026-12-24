@@ -16,7 +16,6 @@ package queue
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"slices"
@@ -179,7 +178,7 @@ func New(review ReviewFunc, global, perTeam int, log *slog.Logger) *Queue {
 	}
 	q := &Queue{
 		review:   review,
-		log:      log,
+		log:      log.With("area", "queue"),
 		sem:      make(chan struct{}, global),
 		slots:    make([]*SlotItem, global),
 		perTeam:  perTeam,
@@ -203,7 +202,7 @@ func (q *Queue) Start(ctx context.Context) {
 	q.mu.Unlock()
 
 	go q.run(ctx)
-	q.log.Info("ReviewQueue worker started")
+	q.log.Info("worker started")
 }
 
 // Stop drains everything already accepted and then stops the worker.
@@ -265,7 +264,7 @@ func (q *Queue) Stop() {
 	q.mu.Unlock()
 
 	<-q.done
-	q.log.Info("ReviewQueue worker stopped")
+	q.log.Info("worker stopped")
 }
 
 // Submit enqueues a review, returning StatusQueued for a fresh entry or
@@ -283,12 +282,12 @@ func (q *Queue) Submit(key store.PRKey, payload *webhook.Payload, team string) s
 		e.team = team
 		e.payload = payload
 		e.at = time.Now()
-		q.log.InfoContext(teamCtx(team), fmt.Sprintf("queue[%s]: superseded pending payload (depth=%d)", key.Tag(), len(q.items)))
+		q.log.InfoContext(teamCtx(team), "superseded pending payload", "pr_tag", key.Tag(), "job", "review", "depth", len(q.items))
 		return StatusSuperseded
 	}
 
 	q.pending[key] = &entry{team: team, payload: payload, at: time.Now()}
-	q.put(teamCtx(team), item{key: key}, key.Tag(), "enqueued")
+	q.put(teamCtx(team), item{key: key}, "enqueued", "job", "review")
 	return StatusQueued
 }
 
@@ -309,19 +308,18 @@ func (q *Queue) SubmitJob(key store.PRKey, team, name string, fn JobFunc) string
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
-	tag := key.Tag()
-	q.put(teamCtx(team), item{key: key, job: &job{team: team, name: name, run: fn, at: time.Now()}}, tag, name+" enqueued")
+	q.put(teamCtx(team), item{key: key, job: &job{team: team, name: name, run: fn, at: time.Now()}}, "enqueued", "job", name)
 	return StatusQueued
 }
 
 // put appends an item and logs what happened with the depth. Caller holds
 // the lock. ctx carries team=, and for a staged tail the review's pr_tag.
-func (q *Queue) put(ctx context.Context, it item, tag, what string) {
+func (q *Queue) put(ctx context.Context, it item, msg string, args ...any) {
 	q.items = append(q.items, it)
 	depth := len(q.items)
-	q.log.InfoContext(ctx, fmt.Sprintf("queue[%s]: %s (depth=%d)", tag, what, depth))
+	q.log.InfoContext(ctx, msg, append(args, "pr_tag", it.key.Tag(), "depth", depth)...)
 	if depth >= BacklogWarnThreshold {
-		q.log.Warn(fmt.Sprintf("ReviewQueue backlog: %d entries pending", depth))
+		q.log.Warn("queue backlog", "depth", depth)
 	}
 	// Broadcast, not Signal: Stop waits on the same condition, so a Signal
 	// can wake the drain instead of the worker and the new item sits there
@@ -451,7 +449,7 @@ func (q *Queue) StageThen(ctx context.Context, key store.PRKey, team string, inf
 
 // Spawn runs fn on the inference pool, under the team's slot and then the
 // global one, with no worker tail and no PR hold. key is the PR the work
-// belongs to, for the log's `queue[<tag>]` bracket only: it is never held.
+// belongs to, for the log's pr_tag only: it is never held.
 // name is what the log calls the work ("almanach note").
 //
 // For a gateway call that posts nothing to Bitbucket and whose result lands
@@ -479,7 +477,7 @@ func (q *Queue) Spawn(ctx context.Context, key store.PRKey, team, name string, f
 		defer release()
 		started := time.Now()
 		fn(ctx)
-		q.log.InfoContext(ctx, fmt.Sprintf("queue[%s]: %s done in %.1fs", tag, name, time.Since(started).Seconds()))
+		q.log.InfoContext(ctx, "job done", "pr_tag", tag, "job", name, "took", time.Since(started))
 	}, nil)
 }
 
@@ -511,8 +509,8 @@ func (q *Queue) onPool(ctx context.Context, key store.PRKey, team, what string,
 				q.cond.Broadcast()
 			}
 			if r := recover(); r != nil {
-				q.log.ErrorContext(ctx, fmt.Sprintf("queue[%s]: %s panicked: %v", tag, what, r),
-					slog.String("stack", string(debug.Stack())))
+				q.log.ErrorContext(ctx, "job panicked", "pr_tag", tag, "job", what, "panic", r,
+					"stack", string(debug.Stack()))
 				if onPanic != nil {
 					onPanic()
 				}
@@ -523,7 +521,7 @@ func (q *Queue) onPool(ctx context.Context, key store.PRKey, team, what string,
 		slot := q.occupy(SlotItem{Key: key, Team: team, Kind: what, Since: time.Now()})
 		acquired = true
 		if waited > 50*time.Millisecond {
-			q.log.InfoContext(ctx, fmt.Sprintf("queue[%s]: %s waited %.1fs for a pool slot", tag, what, waited.Seconds()))
+			q.log.InfoContext(ctx, "job waited for a pool slot", "pr_tag", tag, "job", what, "waited", waited)
 		}
 		body(ctx, func() { q.release(team, slot) })
 	}()
@@ -586,9 +584,8 @@ func (q *Queue) teamSemFor(team string) chan struct{} {
 func (q *Queue) submitInternal(ctx context.Context, key store.PRKey, team string, inferred time.Duration, fn JobFunc) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	tag := key.Tag()
-	q.put(ctx, item{key: key, job: &job{team: team, name: "post", run: fn, at: time.Now(), internal: true}}, tag,
-		fmt.Sprintf("inference done in %.1fs, post enqueued", inferred.Seconds()))
+	q.put(ctx, item{key: key, job: &job{team: team, name: "post", run: fn, at: time.Now(), internal: true}},
+		"inference done, post enqueued", "job", "post", "took", inferred)
 }
 
 // done1 releases a key's hold and wakes the worker, which may have parked
@@ -639,7 +636,7 @@ func (q *Queue) run(ctx context.Context) {
 				q.running = false
 				q.cond.Broadcast()
 				q.mu.Unlock()
-				q.log.Warn(fmt.Sprintf("queue[%s]: dequeued with no payload, skipping", tag))
+				q.log.Warn("dequeued with no payload, skipping", "pr_tag", tag)
 				continue
 			}
 			delete(q.pending, it.key)
@@ -670,8 +667,8 @@ func (q *Queue) run(ctx context.Context) {
 		// explicit per item: nothing else would ever clear it.
 		jobCtx := logging.With(ctx, "team", team)
 		waited := time.Since(at)
-		q.log.InfoContext(jobCtx, fmt.Sprintf("queue[%s]: starting %s (waited %.1fs, depth=%d)",
-			tag, what, waited.Seconds(), depth))
+		log := q.log.With("pr_tag", tag, "job", what)
+		log.InfoContext(jobCtx, "job starting", "waited", waited, "depth", depth)
 
 		started := time.Now()
 		recovered := q.runOne(jobCtx, run, tag, what)
@@ -681,16 +678,16 @@ func (q *Queue) run(ctx context.Context) {
 		// what the worker turn did. A review that did not hand off exited
 		// in prepare (production stages every review), so it ran no
 		// inference, and the reason is on the review's own line above.
-		secs := time.Since(started).Seconds()
+		took := time.Since(started)
 		switch {
 		case recovered:
-			q.log.InfoContext(jobCtx, fmt.Sprintf("queue[%s]: %s failed in %.1fs (panic above)", tag, what, secs))
+			log.InfoContext(jobCtx, "job failed (panic above)", "took", took)
 		case handedOff:
-			q.log.InfoContext(jobCtx, fmt.Sprintf("queue[%s]: %s prepared in %.1fs, inference running", tag, what, secs))
+			log.InfoContext(jobCtx, "job prepared, inference running", "took", took)
 		case it.job == nil:
-			q.log.InfoContext(jobCtx, fmt.Sprintf("queue[%s]: review ended in %.1fs, no inference", tag, secs))
+			log.InfoContext(jobCtx, "review ended, no inference", "took", took)
 		default:
-			q.log.InfoContext(jobCtx, fmt.Sprintf("queue[%s]: %s done in %.1fs", tag, what, secs))
+			log.InfoContext(jobCtx, "job done", "took", took)
 		}
 
 		// Wake Stop: it alternates between an empty queue and an idle
@@ -713,8 +710,8 @@ func (q *Queue) runOne(ctx context.Context, run func(context.Context), tag, what
 	defer func() {
 		if r := recover(); r != nil {
 			recovered = true
-			q.log.ErrorContext(ctx, fmt.Sprintf("queue[%s]: %s panicked: %v", tag, what, r),
-				slog.String("stack", string(debug.Stack())))
+			q.log.ErrorContext(ctx, "job panicked", "pr_tag", tag, "job", what, "panic", r,
+				"stack", string(debug.Stack()))
 		}
 	}()
 	run(ctx)

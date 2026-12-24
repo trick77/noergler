@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/lang"
@@ -30,12 +29,11 @@ func (r *Reviewer) confirmCompliance(ctx context.Context, plan *reviewPlan, reqs
 		// still shows.
 		secret := inference.AnySecret(req.Requirement, req.File, req.Quote)
 		if c.Drop != "" {
-			what := fmt.Sprintf("%q", lang.TruncateRunes(req.Requirement, 120))
+			what := lang.TruncateRunes(req.Requirement, 120)
 			if secret {
 				what = "(withheld: secret-like text)"
 			}
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: ticket requirement %s left out of the summary: %s",
-				plan.prTag, what, c.Drop))
+			r.log.InfoContext(ctx, "ticket requirement left out of the summary", "requirement", what, "reason", string(c.Drop))
 		}
 		rec := store.ComplianceCheck{Requirement: req.Requirement, File: req.File, Quote: req.Quote, Drop: string(c.Drop)}
 		if secret {

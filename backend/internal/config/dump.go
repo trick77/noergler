@@ -10,9 +10,10 @@ import (
 	"strings"
 )
 
-// Dump logs the effective configuration, one line per field, secrets masked
-// as ***. Section headers are fixed so runbooks and Splunk
-// searches still match.
+// Dump logs the effective configuration, one line per section, secrets
+// masked as ***. Section names are fixed so runbooks and log searches still
+// match. The fields go in the group "config" (labels config_url, …), rendered
+// as text: context_window is a number elsewhere and may be words here.
 //
 // Two fields deliberately do not render their raw value, because 0 means the
 // opposite of what it reads as: context_window is 0 "from gateway" (the limit
@@ -37,16 +38,15 @@ func Dump(app *App, log *slog.Logger) {
 		kv{"inference_concurrency_per_team", app.Queue.InferenceConcurrencyPerTeam},
 		kv{"inference_call_timeout", app.Queue.InferenceCallTimeout})
 	section(log, "config.almanach", kv{"note_max_chars", app.AlmanachLimits.NoteMaxChars})
-	log.Info(fmt.Sprintf("[config.teams] path = %s", app.TeamsConfigPath))
+	section(log, "config.teams", kv{"path", app.TeamsConfigPath})
 	for _, slug := range app.Order {
 		team := app.Teams[slug]
-		log.Info(fmt.Sprintf("[config.teams.%s] name = %s", slug, team.Name))
-		log.Info("  webhook_secret = ***")
+		log := log.With("team", slug)
 		scopes := make([]string, len(team.Projects))
 		for i, p := range team.Projects {
 			scopes[i] = p.String()
 		}
-		log.Info(fmt.Sprintf("  projects = %s", QuotedList(scopes)))
+		section(log, "config.teams."+slug, kv{"name", team.Name}, kv{"webhook_secret", mask}, kv{"projects", scopes})
 		llmSection(log, "config.teams."+slug+".llm", team.LLM)
 		reviewSection(log, "config.teams."+slug+".review", team.Review)
 		jiraSection(log, "config.teams."+slug+".jira", team.Jira)
@@ -54,7 +54,7 @@ func Dump(app *App, log *slog.Logger) {
 		forwarderSection(log, "config.teams."+slug+".almanach", team.Almanach)
 	}
 	for _, slug := range slices.Sorted(maps.Keys(app.Disabled)) {
-		log.Error(fmt.Sprintf("[config.teams.%s] DISABLED: %s", slug, app.Disabled[slug]))
+		log.Error("team config DISABLED", "section", "config.teams."+slug, "team", slug, "reason", app.Disabled[slug])
 	}
 }
 
@@ -66,10 +66,11 @@ type kv struct {
 }
 
 func section(log *slog.Logger, label string, fields ...kv) {
-	log.Info(fmt.Sprintf("[%s]", label))
-	for _, f := range fields {
-		log.Info(fmt.Sprintf("  %s = %v", f.k, render(f.v)))
+	attrs := make([]any, len(fields))
+	for i, f := range fields {
+		attrs[i] = slog.String(f.k, render(f.v))
 	}
+	log.Info("effective config", "section", label, slog.Group("config", attrs...))
 }
 
 func render(v any) string {
@@ -95,7 +96,7 @@ func render(v any) string {
 }
 
 // QuotedList renders a list of strings as ['a', 'b'], single-quoted, [] when
-// empty: the shape the Splunk searches (teams_ready among them) match on.
+// empty: the shape the log searches (teams_ready among them) match on.
 func QuotedList(items []string) string {
 	quoted := make([]string, len(items))
 	for i, s := range items {
@@ -170,7 +171,7 @@ func reviewSection(log *slog.Logger, label string, r Review) {
 // none.
 func forwarderSection(log *slog.Logger, label string, f *Forwarder) {
 	if f == nil {
-		log.Info("[" + label + "] disabled")
+		log.Info("config section disabled", "section", label)
 		return
 	}
 	section(log, label, kv{"url", f.URL}, kv{"token", mask})

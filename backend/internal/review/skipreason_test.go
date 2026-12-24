@@ -46,14 +46,14 @@ func TestSkipReasonNamesTheListThatDecided(t *testing.T) {
 			name:     "an author the instance globs ignore names the globs",
 			globs:    []string{"*renovate*"},
 			author:   "tech-renovate",
-			want:     "(ignored author, instance REVIEW_IGNORE_AUTHOR_GLOBS)",
+			want:     `"reason":"ignored author, instance REVIEW_IGNORE_AUTHOR_GLOBS"`,
 			unwanted: "not in auto-review authors",
 		},
 		{
 			name:     "an ignored author is reported as ignored",
 			ignore:   []string{"renovate_diecibaerg"},
 			author:   "renovate_diecibaerg",
-			want:     "(ignored author)",
+			want:     `"reason":"ignored author"`,
 			unwanted: "not in auto-review authors",
 		},
 		{
@@ -61,14 +61,14 @@ func TestSkipReasonNamesTheListThatDecided(t *testing.T) {
 			auto:     []string{"alice", "renovate_diecibaerg"},
 			ignore:   []string{"renovate_diecibaerg"},
 			author:   "renovate_diecibaerg",
-			want:     "(ignored author)",
+			want:     `"reason":"ignored author"`,
 			unwanted: "not in auto-review authors",
 		},
 		{
 			name:     "an author merely absent from the allow list keeps the old wording",
 			auto:     []string{"alice"},
 			author:   "bob",
-			want:     "(not in auto-review authors)",
+			want:     `"reason":"not in auto-review authors"`,
 			unwanted: "ignored author",
 		},
 	}
@@ -89,10 +89,10 @@ func TestSkipReasonNamesTheListThatDecided(t *testing.T) {
 				t.Errorf("log %q should not contain %q", out, tc.unwanted)
 			}
 			// The author and the PR tag stay in the line either way.
-			if !strings.Contains(out, tc.author) {
+			if !strings.Contains(out, `"author":"`+tc.author+`"`) {
 				t.Errorf("log %q does not name the author", out)
 			}
-			if !strings.Contains(out, "M2M_BETRIEBE/m2m-service#79") {
+			if !strings.Contains(out, `"pr_tag":"M2M_BETRIEBE/m2m-service#79"`) {
 				t.Errorf("log %q does not carry the pr tag", out)
 			}
 		})

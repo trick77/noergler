@@ -3,7 +3,6 @@ package review
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -22,8 +21,7 @@ import (
 // comes from the webhook, never from a model argument, so no call can name
 // another team, PR or user.
 type mentionAsk struct {
-	key   store.PRKey
-	prTag string
+	key store.PRKey
 	// user is the commenter's Bitbucket name, text their comment with the
 	// mention stripped.
 	user, text string
@@ -148,7 +146,7 @@ func (r *Reviewer) mentionTools(ask *mentionAsk) []inference.MentionTool {
 // stage, with the confirmation, as a language switch is.
 func (r *Reviewer) stopReviewing(ctx context.Context, ask *mentionAsk) map[string]string {
 	if !stopIntent(ask.text) {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: stop for %s rejected: the comment does not ask to stop", ask.prTag, ask.user))
+		r.log.WarnContext(ctx, "stop rejected: the comment does not ask to stop", "user", ask.user)
 		return map[string]string{"result": "rejected: the user's comment does not ask to stop reviewing"}
 	}
 	ask.stop = true
@@ -353,7 +351,7 @@ func (r *Reviewer) prStatus(ctx context.Context, ask *mentionAsk) any {
 	}
 	st, err := r.store.PRStatus(ctx, key, r.TeamSlug)
 	if err != nil || st == nil {
-		r.log.WarnContext(ctx, "DB operation failed: PRStatus", logging.Err(err))
+		r.log.WarnContext(ctx, "DB operation failed", "op", "PRStatus", logging.Err(err))
 		return map[string]string{"error": "noergler's records are unavailable right now; say so, do not guess"}
 	}
 	v.Known, v.Runs = st.Known, st.Runs
@@ -435,7 +433,7 @@ const prFindingsTextCap = 200
 func (r *Reviewer) prFindings(ctx context.Context, ask *mentionAsk) any {
 	stored, err := r.store.ExistingFindings(ctx, ask.key)
 	if err != nil {
-		r.log.WarnContext(ctx, "DB operation failed: ExistingFindings", logging.Err(err))
+		r.log.WarnContext(ctx, "DB operation failed", "op", "ExistingFindings", logging.Err(err))
 		return map[string]string{"error": "noergler's records are unavailable right now; say so, do not guess"}
 	}
 	v := prFindingsView{
@@ -537,8 +535,8 @@ func (r *Reviewer) setMyLanguage(ctx context.Context, ask *mentionAsk, args stri
 		l, ok = lang.Parse(in.Language)
 	}
 	if !ok || !languageWord[l].MatchString(ask.text) || !asksForSwitch(ask.text) {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: language switch for %s rejected: the comment does not ask for %q",
-			ask.prTag, ask.user, strings.TrimSpace(in.Language)))
+		r.log.WarnContext(ctx, "language switch rejected: the comment does not ask for it",
+			"user", ask.user, "language", strings.TrimSpace(in.Language))
 		return map[string]string{"result": "rejected: the user's comment does not ask for this language"}
 	}
 	// Stored by the posting stage, with the confirmation: a later round

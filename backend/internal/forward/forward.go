@@ -11,13 +11,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 const (
@@ -41,8 +42,6 @@ const (
 // Client is one team's connection to one receiver. A client without both a
 // URL and a token is off, and every method is then a no-op.
 type Client struct {
-	// Name is the receiver as the log names it ("Riptide", "Almanach").
-	name    string
 	url     string
 	token   string
 	enabled bool
@@ -56,11 +55,12 @@ type Client struct {
 	log  *slog.Logger
 }
 
-// New builds a client. Off unless both url and token are set.
+// New builds a client. Off unless both url and token are set. name is the
+// receiver as the log's area ("riptide", "almanach").
 func New(name, rawURL, token string, log *slog.Logger) *Client {
 	url := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
 	token = strings.TrimSpace(token)
-	c := &Client{name: name, url: url, token: token, enabled: url != "" && token != "", log: log}
+	c := &Client{url: url, token: token, enabled: url != "" && token != "", log: log.With("area", name)}
 	if c.enabled {
 		c.http = &http.Client{
 			Timeout: requestTimeout,
@@ -105,14 +105,14 @@ func (c *Client) Ping(ctx context.Context, pingPath string) (team string, unauth
 	c.Set(StatusFailing)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+pingPath, nil)
 	if err != nil {
-		c.log.WarnContext(ctx, c.name+" ping failed: "+err.Error())
+		c.log.WarnContext(ctx, "ping failed", logging.Err(err))
 		return "", false
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		c.log.WarnContext(ctx, fmt.Sprintf("%s unreachable at startup (url=%s): %v", c.name, c.url, err))
+		c.log.WarnContext(ctx, "unreachable at startup", "url", c.url, logging.Err(err))
 		return "", false
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -127,8 +127,8 @@ func (c *Client) Ping(ctx context.Context, pingPath string) (team string, unauth
 		if resp.StatusCode == http.StatusForbidden {
 			c.Set(StatusRejected)
 		}
-		c.log.WarnContext(ctx, fmt.Sprintf("%s ping returned unexpected status %d: %s",
-			c.name, resp.StatusCode, ReadErrorBody(resp.Body, errBodyLimit)))
+		c.log.WarnContext(ctx, "ping returned an unexpected status",
+			"status", resp.StatusCode, "body", ReadErrorBody(resp.Body, errBodyLimit))
 		return "", false
 	}
 
@@ -136,17 +136,17 @@ func (c *Client) Ping(ctx context.Context, pingPath string) (team string, unauth
 		Team string `json:"team"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		c.log.WarnContext(ctx, c.name+" ping returned an unreadable body: "+err.Error())
+		c.log.WarnContext(ctx, "ping returned an unreadable body", logging.Err(err))
 		return "", false
 	}
 	// A 200 without a team is not the receiver answering for us (a proxy, a
 	// stub): it must not read as forwarding on the dashboard.
 	if out.Team == "" {
-		c.log.WarnContext(ctx, c.name+" ping named no team")
+		c.log.WarnContext(ctx, "ping named no team")
 		return "", false
 	}
 	c.Set(StatusOK)
-	c.log.InfoContext(ctx, c.name+": OK (team="+out.Team+")")
+	c.log.InfoContext(ctx, "ping ok", "receiver_team", out.Team)
 	return out.Team, false
 }
 
@@ -180,24 +180,25 @@ func ReadErrorBody(r io.Reader, limit int64) string {
 // (2xx), with the receiver's own word for what it did: the "status" of a
 // JSON answer ("accepted", "deduped", "ignored"), empty when it sent none.
 // A 2xx is not a stored body: Almanach answers 202 "ignored" for a note it
-// drops. what names the body in the log ("event_type=pr_completed", "note
-// PROJ/repo#1"). Never an error: a transport failure or a rejection is
+// drops. attrs name the body in the log (key-value pairs, as slog takes
+// them). Never an error: a transport failure or a rejection is
 // logged and the status word set; a cancelled context says nothing about
 // the receiver, so the word stays.
-func (c *Client) Post(ctx context.Context, path string, body any, what string) (taken bool, answer string) {
+func (c *Client) Post(ctx context.Context, path string, body any, attrs ...any) (taken bool, answer string) {
 	if !c.Enabled() {
 		return false, ""
 	}
+	log := c.log.With(attrs...)
 	raw, err := json.Marshal(body)
 	if err != nil {
 		c.Set(StatusFailing)
-		c.log.WarnContext(ctx, c.name+" emit failed to encode: "+err.Error())
+		log.WarnContext(ctx, "emit failed to encode", logging.Err(err))
 		return false, ""
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+path, bytes.NewReader(raw))
 	if err != nil {
 		c.Set(StatusFailing)
-		c.log.WarnContext(ctx, c.name+" emit failed: "+err.Error())
+		log.WarnContext(ctx, "emit failed", logging.Err(err))
 		return false, ""
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
@@ -206,11 +207,11 @@ func (c *Client) Post(ctx context.Context, path string, body any, what string) (
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			c.log.WarnContext(ctx, fmt.Sprintf("%s emit cancelled (%s): %v", c.name, what, err))
+			log.WarnContext(ctx, "emit cancelled", logging.Err(err))
 			return false, ""
 		}
 		c.Set(StatusFailing)
-		c.log.WarnContext(ctx, fmt.Sprintf("%s emit failed (%s): %v", c.name, what, err))
+		log.WarnContext(ctx, "emit failed", logging.Err(err))
 		return false, ""
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -218,15 +219,14 @@ func (c *Client) Post(ctx context.Context, path string, body any, what string) (
 	// followed, so a redirected endpoint would otherwise drop everything
 	// without a word.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		word := "failed"
+		msg := "emit failed"
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			c.Set(StatusRejected)
-			word = "rejected"
+			msg = "emit rejected"
 		} else {
 			c.Set(StatusFailing)
 		}
-		c.log.WarnContext(ctx, fmt.Sprintf("%s emit %s (%s, status=%d): %s",
-			c.name, word, what, resp.StatusCode, ReadErrorBody(resp.Body, errBodyLimit)))
+		log.WarnContext(ctx, msg, "status", resp.StatusCode, "body", ReadErrorBody(resp.Body, errBodyLimit))
 		return false, ""
 	}
 	c.Set(StatusOK)

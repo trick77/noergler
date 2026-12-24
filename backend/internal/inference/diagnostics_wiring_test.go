@@ -41,7 +41,7 @@ func TestReviewEmitsParserDiagnostics(t *testing.T) {
 	}
 
 	out := buf.String()
-	for _, want := range []string{"overview empty after parse", "Skipping malformed finding: 42"} {
+	for _, want := range []string{"overview empty after parse", `msg="skipping malformed entry" field=findings item=42`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log does not carry %q:\n%s", want, out)
 		}
@@ -62,7 +62,7 @@ func TestReviewEmitsTheParseFailureLine(t *testing.T) {
 		t.Fatalf("outcome = %v, want unparseable", res.Outcome)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "Failed to parse review response as JSON: not json at all") {
+	if !strings.Contains(out, `msg="failed to parse review response as JSON" item="not json at all"`) {
 		t.Errorf("log does not carry the parse failure:\n%s", out)
 	}
 	if !strings.Contains(out, "level=ERROR") {

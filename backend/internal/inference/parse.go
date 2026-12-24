@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math"
 	"regexp"
@@ -112,17 +111,17 @@ type ParsedReview struct {
 type ParseDiagnostic struct {
 	Level   slog.Level
 	Message string
+	// Args are the line's key-value pairs, as slog takes them.
+	Args []any
 }
 
 // warn and info append a diagnostic at the level the event is alerted on.
-func (p *ParsedReview) warn(format string, args ...any) {
-	p.Diagnostics = append(p.Diagnostics,
-		ParseDiagnostic{Level: slog.LevelWarn, Message: fmt.Sprintf(format, args...)})
+func (p *ParsedReview) warn(msg string, args ...any) {
+	p.Diagnostics = append(p.Diagnostics, ParseDiagnostic{Level: slog.LevelWarn, Message: msg, Args: args})
 }
 
-func (p *ParsedReview) info(format string, args ...any) {
-	p.Diagnostics = append(p.Diagnostics,
-		ParseDiagnostic{Level: slog.LevelInfo, Message: fmt.Sprintf(format, args...)})
+func (p *ParsedReview) info(msg string, args ...any) {
+	p.Diagnostics = append(p.Diagnostics, ParseDiagnostic{Level: slog.LevelInfo, Message: msg, Args: args})
 }
 
 // parseErrorDiagnostic splits a decode failure in two: malformed JSON reports
@@ -133,10 +132,11 @@ func parseErrorDiagnostic(err error, content string) ParseDiagnostic {
 	if errors.As(err, &syntax) {
 		return ParseDiagnostic{
 			Level:   slog.LevelError,
-			Message: "Failed to parse review response as JSON: " + lang.TruncateRunes(content, 200),
+			Message: "failed to parse review response as JSON",
+			Args:    []any{"item", lang.TruncateRunes(content, 200)},
 		}
 	}
-	return ParseDiagnostic{Level: slog.LevelError, Message: "Review response is not a JSON object"}
+	return ParseDiagnostic{Level: slog.LevelError, Message: "review response is not a JSON object"}
 }
 
 // decodesAs reports whether raw is present and holds a value of dst's type.
@@ -410,7 +410,7 @@ func ParseReview(content string) ParsedReview {
 		var reqStr string
 		var metBool bool
 		if json.Unmarshal(item, &probe) != nil || !decodesAs(probe["requirement"], &reqStr) || !decodesAs(probe["met"], &metBool) {
-			out.warn("Skipping malformed compliance requirement: %s", item)
+			out.warn("skipping malformed entry", "field", "compliance_requirements", "item", string(item))
 			continue
 		}
 		// file and quote are nullable: absent or null reads as none, which
@@ -461,13 +461,13 @@ func ParseReview(content string) ParsedReview {
 	for _, item := range out.listItems(raw, "findings") {
 		f, ok := parseFinding(item)
 		if !ok {
-			out.warn("Skipping malformed finding: %s", item)
+			out.warn("skipping malformed entry", "field", "findings", "item", string(item))
 			continue
 		}
 		// A finding whose suggestion says there is nothing to do is
 		// not a finding.
 		if f.Suggestion != nil && IsVacuousSuggestion(*f.Suggestion) {
-			out.info("Dropping no-issue finding (vacuous suggestion): %s", item)
+			out.info("dropping no-issue finding (vacuous suggestion)", "item", string(item))
 			continue
 		}
 		out.Findings = append(out.Findings, f)
@@ -478,7 +478,7 @@ func ParseReview(content string) ParsedReview {
 	for _, item := range out.listItems(raw, "fixed") {
 		c, ok := parseFixedClaim(item)
 		if !ok {
-			out.warn("Skipping malformed fixed entry: %s", item)
+			out.warn("skipping malformed entry", "field", "fixed", "item", string(item))
 			continue
 		}
 		out.Fixed = append(out.Fixed, c)
@@ -487,7 +487,7 @@ func ParseReview(content string) ParsedReview {
 	for _, item := range out.listItems(raw, "review_focus") {
 		f, ok := parseFocus(item)
 		if !ok {
-			out.warn("Skipping malformed review_focus entry: %s", lang.TruncateRunes(string(item), 200))
+			out.warn("skipping malformed entry", "field", "review_focus", "item", lang.TruncateRunes(string(item), 200))
 			continue
 		}
 		out.Focus = append(out.Focus, f)
@@ -496,7 +496,7 @@ func ParseReview(content string) ParsedReview {
 	for _, item := range out.listItems(raw, "pre_existing") {
 		b, ok := parsePreExisting(item)
 		if !ok {
-			out.warn("Skipping malformed pre_existing entry: %s", lang.TruncateRunes(string(item), 200))
+			out.warn("skipping malformed entry", "field", "pre_existing", "item", lang.TruncateRunes(string(item), 200))
 			continue
 		}
 		out.PreExisting = append(out.PreExisting, b)
@@ -515,12 +515,12 @@ func ParseReview(content string) ParsedReview {
 			Visible json.RawMessage   `json:"visible"`
 		}
 		if json.Unmarshal(item, &e) != nil {
-			out.warn("Skipping malformed visual_changes entry: %s", lang.TruncateRunes(string(item), 200))
+			out.warn("skipping malformed entry", "field", "visual_changes", "item", lang.TruncateRunes(string(item), 200))
 			continue
 		}
 		change := strings.TrimSpace(e.Change)
 		if change == "" {
-			out.warn("Skipping empty visual_changes entry")
+			out.warn("skipping empty visual_changes entry")
 			continue
 		}
 		// The one-id shape from before ids: a provider that does not enforce
@@ -536,13 +536,13 @@ func ParseReview(content string) ParsedReview {
 			id := strings.TrimSpace(decodeString(rawID))
 			switch {
 			case id == "":
-				out.warn("Skipping blank or non-string visual_changes id: %s", lang.TruncateRunes(string(rawID), 50))
+				out.warn("skipping blank or non-string visual_changes id", "item", lang.TruncateRunes(string(rawID), 50))
 			case !slices.Contains(ids, id):
 				ids = append(ids, id)
 			}
 		}
 		if len(ids) == 0 {
-			out.warn("Skipping visual_changes entry without ids")
+			out.warn("skipping visual_changes entry without ids")
 			continue
 		}
 		// Only a literal false hides the line: anything else the
@@ -567,7 +567,7 @@ func (p *ParsedReview) listItems(raw map[string]json.RawMessage, key string) []j
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(v, &items); err != nil {
-		p.warn("Skipping malformed "+key+" list: %s", lang.TruncateRunes(string(v), 200))
+		p.warn("skipping malformed list", "field", key, "item", lang.TruncateRunes(string(v), 200))
 		return nil
 	}
 	return items

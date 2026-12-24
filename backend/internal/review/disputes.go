@@ -60,14 +60,14 @@ func (r *Reviewer) weighDispute(ctx context.Context, j *replyJob, rep inference.
 	}
 	match := rep.MatchesSignal
 	if match > len(j.signalIDs) {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on finding %s names dispute signal [%d] of %d listed: none matched",
-			j.prTag, j.where, match, len(j.signalIDs)))
+		r.log.InfoContext(ctx, "reply on finding names a dispute signal not listed, none matched",
+			"finding", j.where, "listed_signal", match, "count", len(j.signalIDs))
 		match = 0
 	}
 	ruledOut := func() {
 		name := cmp.Or(j.mdName, r.mdName())
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on finding %s matches dispute signal %d, which %s already states: the review raised a finding %s rules out",
-			j.prTag, j.where, j.signalIDs[match-1], name, name))
+		r.log.InfoContext(ctx, "reply on finding matches a dispute signal the rules file already states: the review raised a finding it rules out",
+			"finding", j.where, "signal_id", j.signalIDs[match-1], "rules_file", name)
 	}
 	if line == "" {
 		if match > 0 {

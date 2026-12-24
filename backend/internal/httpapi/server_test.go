@@ -16,7 +16,7 @@ import (
 func newTestServer(t *testing.T, enabled, disabled []string) (*Server, *bytes.Buffer) {
 	t.Helper()
 	var buf bytes.Buffer
-	log := slog.New(logging.NewSplunkHandler(&buf, slog.LevelDebug, "noergler", "test"))
+	log := slog.New(logging.NewECSHandler(&buf, slog.LevelDebug, "noergler", "test", nil))
 	s := New(func() ([]string, []string) { return enabled, disabled }, log)
 	return s, &buf
 }
@@ -76,7 +76,7 @@ func TestAccessLogAndRecoverAreWired(t *testing.T) {
 	if rec := get(h, "/boom"); rec.Code != 500 || !strings.Contains(rec.Body.String(), `"error"`) {
 		t.Errorf("panic: status = %d body = %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(buf.String(), "kaboom") || !strings.Contains(buf.String(), `"service":"noergler"`) {
+	if !strings.Contains(buf.String(), "kaboom") || !strings.Contains(buf.String(), `"service.name":"noergler"`) {
 		t.Errorf("panic not logged: %s", buf.String())
 	}
 	buf.Reset()
@@ -85,7 +85,8 @@ func TestAccessLogAndRecoverAreWired(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
 		t.Fatalf("log: %s", buf.String())
 	}
-	if m["msg"] != "http_request" || m["path"] != "/x" || m["request_id"] == nil {
+	labels, _ := m["labels"].(map[string]any)
+	if m["message"] != "http_request" || labels["path"] != "/x" || m["trace.id"] == nil {
 		t.Errorf("access line = %v", m)
 	}
 }

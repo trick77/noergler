@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // Blocking rules (user, 2026-11-15): AGENTS.md marks a rule `[blocking]`
@@ -73,13 +74,13 @@ func capTasks(findings []inference.ReviewFinding, tasksOn bool) {
 // tried to post (user, 2026-11-15: the threshold is to be tuned on these):
 // rule, confidence and outcome. logBlockingNotPosted covers the rest, so
 // every claim gets its line, and its entry on the run page (d).
-func (r *Reviewer) logBlocking(ctx context.Context, prTag string, d *store.Pipeline, findings []inference.ReviewFinding, ids []int) {
+func (r *Reviewer) logBlocking(ctx context.Context, d *store.Pipeline, findings []inference.ReviewFinding, ids []int) {
 	for i, f := range findings {
 		posted, code := "posted", "posted"
 		if ids[i] == 0 {
 			posted, code = "not posted (failed)", "failed"
 		}
-		r.logClaim(ctx, prTag, d, f, posted, code)
+		r.logClaim(ctx, d, f, posted, code)
 	}
 }
 
@@ -94,15 +95,15 @@ var notPostedWhy = map[string]string{
 // logBlockingNotPosted is logBlocking for marked findings that never reached
 // the post: dropped by validation, repeats, cut by the comment cap (code,
 // a key of notPostedWhy).
-func (r *Reviewer) logBlockingNotPosted(ctx context.Context, prTag string, d *store.Pipeline, findings []inference.ReviewFinding, code string) {
+func (r *Reviewer) logBlockingNotPosted(ctx context.Context, d *store.Pipeline, findings []inference.ReviewFinding, code string) {
 	for _, f := range findings {
-		r.logClaim(ctx, prTag, d, f, "not posted ("+notPostedWhy[code]+")", code)
+		r.logClaim(ctx, d, f, "not posted ("+notPostedWhy[code]+")", code)
 	}
 }
 
 // logClaim is one marked finding's line, after decideBlocking, and its
 // claim on the run page's record.
-func (r *Reviewer) logClaim(ctx context.Context, prTag string, d *store.Pipeline, f inference.ReviewFinding, posted, code string) {
+func (r *Reviewer) logClaim(ctx context.Context, d *store.Pipeline, f inference.ReviewFinding, posted, code string) {
 	if !f.Marked() {
 		return
 	}
@@ -125,8 +126,8 @@ func (r *Reviewer) logClaim(ctx context.Context, prTag string, d *store.Pipeline
 	if f.Confidence != nil {
 		conf = fmt.Sprint(*f.Confidence)
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: blocking claim on %s:%d (%s, confidence %s) %s: %s, rule %q",
-		prTag, f.File, f.Line, f.Severity, conf, posted, outcome, rule))
+	r.log.InfoContext(ctx, "blocking claim", "file", f.File, "line", f.Line, "severity", f.Severity,
+		"confidence", conf, "posted", posted, "outcome", string(outcome), "rule", rule)
 }
 
 // taskDone reports a task (a BLOCKER comment) someone resolved: settled,
@@ -152,7 +153,7 @@ func taskDone(c *bitbucket.Comment) bool {
 // task: missing information is no removal.
 //
 // name is the run's rules file name, the one the target was read under.
-func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTag, commit, name string, existing []store.Finding,
+func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, commit, name string, existing []store.Finding,
 	rootMarked map[string]bool, known bool) []store.Finding {
 	if !r.tasksOn() || !known {
 		return existing
@@ -165,10 +166,10 @@ func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTa
 			rootMarked[inference.NormalizeRule(*f.BlockingRule)] {
 			continue
 		}
-		if marked, why := r.stillMarked(ctx, key, prTag, commit, name, f.FilePath, inference.NormalizeRule(*f.BlockingRule)); marked || why != "" {
+		if marked, why := r.stillMarked(ctx, key, commit, name, f.FilePath, inference.NormalizeRule(*f.BlockingRule)); marked || why != "" {
 			if why != "" {
-				r.log.InfoContext(ctx, fmt.Sprintf("%s: task %d on %s:%d: rule %q kept, %s",
-					prTag, *f.BitbucketCommentID, f.FilePath, f.LineNumber, *f.BlockingRule, why))
+				r.log.InfoContext(ctx, "blocking task's rule kept", "task_id", *f.BitbucketCommentID,
+					"file", f.FilePath, "line", f.LineNumber, "rule", *f.BlockingRule, "reason", why)
 			}
 			continue
 		}
@@ -177,11 +178,11 @@ func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTa
 		case bitbucket.Status(err) == http.StatusNotFound:
 			// Deleted: closed for this run, never stamped, as closeThreads does.
 			f.ClosedAt = &now
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: task %d on %s:%d: its rule left %s, the task is deleted",
-				prTag, *f.BitbucketCommentID, f.FilePath, f.LineNumber, name))
+			r.log.InfoContext(ctx, "blocking task's rule removed, the task is deleted already", "task_id", *f.BitbucketCommentID,
+				"file", f.FilePath, "line", f.LineNumber, "rules_file", name)
 		case err != nil:
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: task %d on %s:%d: its rule left %s, resolve failed: %v, tried again next run",
-				prTag, *f.BitbucketCommentID, f.FilePath, f.LineNumber, name, err))
+			r.log.WarnContext(ctx, "blocking task's rule removed, resolve failed, tried again next run", "task_id", *f.BitbucketCommentID,
+				"file", f.FilePath, "line", f.LineNumber, "rules_file", name, logging.Err(err))
 		default:
 			// Settled, and marked so the violation, if the model reports it
 			// under the rule's new wording, is posted as a task again
@@ -189,8 +190,8 @@ func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTa
 			safeDBErr(ctx, r.log, "MarkRuleRemoved", func() error { return r.store.MarkRuleRemoved(ctx, f.ID) })
 			removed := string(inference.BlockingRuleRemoved)
 			f.ClosedAt, f.BlockingOutcome = &now, &removed
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: task %d on %s:%d resolved: its rule left %s (%q)",
-				prTag, *f.BitbucketCommentID, f.FilePath, f.LineNumber, name, *f.BlockingRule))
+			r.log.InfoContext(ctx, "blocking task resolved, its rule was removed", "task_id", *f.BitbucketCommentID,
+				"file", f.FilePath, "line", f.LineNumber, "rules_file", name, "rule", *f.BlockingRule)
 		}
 	}
 	return out
@@ -202,7 +203,7 @@ func (r *Reviewer) retireRemovedRules(ctx context.Context, key store.PRKey, prTa
 // resolved keep the model's a/ or b/ prefix (inference.ShownPath), and a
 // real top-level a/ or b/ directory keeps it too: both readings are
 // probed, the rule kept if either marks it.
-func (r *Reviewer) stillMarked(ctx context.Context, key store.PRKey, prTag, commit, name, file, text string) (marked bool, why string) {
+func (r *Reviewer) stillMarked(ctx context.Context, key store.PRKey, commit, name, file, text string) (marked bool, why string) {
 	if commit == "" {
 		return false, "no PR head to read its " + name + " files at"
 	}
@@ -212,7 +213,7 @@ func (r *Reviewer) stillMarked(ctx context.Context, key store.PRKey, prTag, comm
 	}
 	// Probed, never searched (nestedDirs): a search answer that missed a
 	// file would resolve the task.
-	nested, left, incomplete := r.lookupNested(ctx, key.Project, key.Repo, commit, "", prTag, name, files, true)
+	nested, left, incomplete := r.lookupNested(ctx, key.Project, key.Repo, commit, "", name, files, true)
 	switch {
 	case ctx.Err() != nil:
 		return false, "run cancelled"
@@ -255,7 +256,8 @@ func (r *Reviewer) targetAgentsMD(ctx context.Context, project, repo, branch, na
 		return "", rootMissing
 	case err != nil:
 		if ctx.Err() == nil {
-			r.log.WarnContext(ctx, fmt.Sprintf("%s of %s unreadable: no blocking rules this review, no task resolved for a removed one: %v", name, branch, err))
+			r.log.WarnContext(ctx, "rules file of the target branch unreadable: no blocking rules this review, no task resolved for a removed one",
+				"rules_file", name, "branch", branch, logging.Err(err))
 		}
 		return "", rootUnreadable
 	}
@@ -281,7 +283,7 @@ const (
 // (normalized and capped, so the stored BlockingRule of a finding
 // matches), past the cap too, for retireRemovedRules. facts is the run
 // page's record of them, its claims still to come (logClaim).
-func (r *Reviewer) blockingRules(ctx context.Context, prTag, name, branch, read, agentsMD string, nested []nestedAgentsMD) (rules []inference.BlockingRule, rootMarked map[string]bool, facts *store.BlockingFacts) {
+func (r *Reviewer) blockingRules(ctx context.Context, name, branch, read, agentsMD string, nested []nestedAgentsMD) (rules []inference.BlockingRule, rootMarked map[string]bool, facts *store.BlockingFacts) {
 	sources := []inference.RuleSource{{Text: agentsMD}}
 	for _, n := range nested {
 		sources = append(sources, inference.RuleSource{Dir: n.Dir, Text: n.Content})
@@ -300,16 +302,17 @@ func (r *Reviewer) blockingRules(ctx context.Context, prTag, name, branch, read,
 		}
 		facts.Rules = append(facts.Rules, fact)
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: %d blocking rule(s): %d in the root %s of %s (%s), %d in nested ones",
-		prTag, len(rules), root, name, branch, read, len(rules)-root))
+	r.log.InfoContext(ctx, "blocking rules read", "count", len(rules), "root_count", root, "nested_count", len(rules)-root,
+		"rules_file", name, "branch", branch, "root_read", read)
 	for _, rule := range rules {
 		if rule.Dir != "" {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: blocking rule %s from %s%s covers %s only: %q", prTag, rule.ID, rule.Dir, name, rule.Dir, rule.Text))
+			r.log.InfoContext(ctx, "nested blocking rule covers its directory only",
+				"rule_id", rule.ID, "rules_file", rule.Dir+name, "dir", rule.Dir, "rule", rule.Text)
 		}
 	}
 	if len(over) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d more [blocking] rule(s) past the cap of %d left plain guidelines",
-			prTag, len(over), inference.MaxBlockingRules))
+		r.log.InfoContext(ctx, "[blocking] rules past the cap left plain guidelines",
+			"count", len(over), "limit", inference.MaxBlockingRules)
 	}
 	// The root's alone: a nested rule's task is judged by the files above
 	// its own file (retireRemovedRules).

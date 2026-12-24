@@ -13,6 +13,8 @@ import (
 	pathpkg "path"
 	"strconv"
 	"strings"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // pageLimit is the page size for every paged collection.
@@ -35,7 +37,7 @@ func (c *Client) CheckConnectivity(ctx context.Context) error {
 	if version == "" {
 		version = "?"
 	}
-	c.log.Info("Bitbucket Server " + name + " v" + version)
+	c.log.Info("Bitbucket server identified", "server", name, "server_version", version)
 	return nil
 }
 
@@ -367,7 +369,7 @@ func (c *Client) postAnchored(ctx context.Context, path, what, file string, line
 		}
 		err := c.do(ctx, http.MethodPost, path, nil, payload, &created)
 		if err == nil {
-			c.log.InfoContext(ctx, fmt.Sprintf("Posted inline %s on %s:%d", what, file, line))
+			c.log.InfoContext(ctx, "posted inline", "kind", what, "file", file, "line", line)
 			return created.ID, nil
 		}
 		lastErr = err
@@ -377,7 +379,7 @@ func (c *Client) postAnchored(ctx context.Context, path, what, file string, line
 	}
 	// Both anchors rejected: log what Bitbucket objected to, then fail. The
 	// caller counts the miss and carries on with the other findings.
-	c.log.WarnContext(ctx, fmt.Sprintf("Inline %s rejected for %s:%d: %v", what, file, line, lastErr))
+	c.log.WarnContext(ctx, "inline post rejected", "kind", what, "file", file, "line", line, logging.Err(lastErr))
 	return 0, lastErr
 }
 
@@ -422,10 +424,10 @@ func (c *Client) postRange(ctx context.Context, path, what, file string, line in
 		err := c.do(ctx, http.MethodPost, path, nil, payload, &created)
 		if err == nil {
 			if created.Anchor == nil || len(created.Anchor.MultilineMarker) == 0 || isNull(created.Anchor.MultilineMarker) {
-				c.log.WarnContext(ctx, fmt.Sprintf("Inline %s on %s:%d-%d posted without its range", what, file, line, endLine))
+				c.log.WarnContext(ctx, "inline posted without its range", "kind", what, "file", file, "line", line, "end_line", endLine)
 				return created.ID, ErrRangeIgnored
 			}
-			c.log.InfoContext(ctx, fmt.Sprintf("Posted inline %s on %s:%d-%d", what, file, line, endLine))
+			c.log.InfoContext(ctx, "posted inline", "kind", what, "file", file, "line", line, "end_line", endLine)
 			return created.ID, nil
 		}
 		lastErr = err
@@ -433,7 +435,7 @@ func (c *Client) postRange(ctx context.Context, path, what, file string, line in
 			return 0, err
 		}
 	}
-	c.log.WarnContext(ctx, fmt.Sprintf("Inline %s range rejected for %s:%d-%d: %v", what, file, line, endLine, lastErr))
+	c.log.WarnContext(ctx, "inline range rejected", "kind", what, "file", file, "line", line, "end_line", endLine, logging.Err(lastErr))
 	return 0, fmt.Errorf("%w: %w", ErrRangeRejected, lastErr)
 }
 
@@ -454,7 +456,7 @@ func (c *Client) PostPRComment(ctx context.Context, project, repo string, prID i
 		map[string]any{"text": text}, &created); err != nil {
 		return 0, 0, err
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Posted summary comment on PR %d", prID))
+	c.log.InfoContext(ctx, "posted summary comment", "pr_id", prID)
 	return created.ID, created.Version, nil
 }
 
@@ -468,7 +470,7 @@ func (c *Client) ReplyToComment(ctx context.Context, project, repo string, prID,
 	if err := c.do(ctx, http.MethodPost, prPath(project, repo, prID)+"/comments", nil, payload, &created); err != nil {
 		return 0, err
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Replied to comment %d on PR %d", parentCommentID, prID))
+	c.log.InfoContext(ctx, "replied to comment", "comment_id", parentCommentID, "pr_id", prID)
 	return created.ID, nil
 }
 
@@ -560,14 +562,14 @@ func (c *Client) UpdatePRComment(ctx context.Context, project, repo string, prID
 	}
 	err := c.do(ctx, http.MethodPut, path, nil, map[string]any{"text": text, "version": version}, &updated)
 	if Status(err) == http.StatusConflict {
-		c.log.WarnContext(ctx, fmt.Sprintf(
-			"Version conflict updating comment %d on PR %d, falling back to a new comment", commentID, prID))
+		c.log.WarnContext(ctx, "version conflict updating comment, falling back to a new comment",
+			"comment_id", commentID, "pr_id", prID)
 		return 0, ErrVersionConflict
 	}
 	if err != nil {
 		return 0, err
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Updated comment %d on PR %d", commentID, prID))
+	c.log.InfoContext(ctx, "updated comment", "comment_id", commentID, "pr_id", prID)
 	return updated.Version, nil
 }
 
@@ -582,7 +584,7 @@ func (c *Client) ResolveCommentThread(ctx context.Context, project, repo string,
 	if err := c.putWithFreshVersion(ctx, project, repo, prID, commentID, map[string]any{"threadResolved": true}); err != nil {
 		return err
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Resolved comment thread %d on PR %d", commentID, prID))
+	c.log.InfoContext(ctx, "resolved comment thread", "comment_id", commentID, "pr_id", prID)
 	return nil
 }
 
@@ -597,7 +599,7 @@ func (c *Client) PostPRTask(ctx context.Context, project, repo string, prID int,
 		map[string]any{"text": text, "severity": "BLOCKER"}, &created); err != nil {
 		return 0, err
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Posted task %d on PR %d", created.ID, prID))
+	c.log.InfoContext(ctx, "posted task", "task_id", created.ID, "pr_id", prID)
 	return created.ID, nil
 }
 
@@ -623,7 +625,7 @@ func (c *Client) ResolveTask(ctx context.Context, project, repo string, prID, co
 	if err := c.putWithFreshVersion(ctx, project, repo, prID, commentID, map[string]any{"state": "RESOLVED"}); err != nil {
 		return err
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Resolved task %d on PR %d", commentID, prID))
+	c.log.InfoContext(ctx, "resolved task", "task_id", commentID, "pr_id", prID)
 	return nil
 }
 
@@ -958,6 +960,6 @@ func (c *Client) EditFile(ctx context.Context, project, repo, branch, path, sour
 	if commit.ID == "" {
 		return "", fmt.Errorf("PUT %s: no commit id in the answer", apiPath)
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Committed %s on %s/%s branch %s", path, project, repo, branch))
+	c.log.InfoContext(ctx, "committed file", "file", path, "repo", project+"/"+repo, "branch", branch)
 	return commit.ID, nil
 }

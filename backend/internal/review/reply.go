@@ -57,9 +57,9 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 	}
 	text := strings.TrimSpace(comment.Text)
 	mentioned := mentionsBot(text, bot)
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
-		r.log.ErrorContext(ctx, "Could not extract project/repo from webhook payload")
+		r.log.ErrorContext(ctx, "could not extract project/repo from webhook payload")
 		return !mentioned, false
 	}
 	pr := payload.PullRequest
@@ -67,7 +67,8 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 	// Nothing is answered on a closed PR: the free check, before any DB
 	// read on the single worker. Excluded by design, not refused, so Debug.
 	if pr.State != "" && pr.State != "OPEN" {
-		r.log.DebugContext(ctx, fmt.Sprintf("%s: reply under comment %d not answered: PR is %s", prTag, payload.CommentParentID, pr.State))
+		r.log.DebugContext(ctx, "reply under a comment not answered: PR is not open",
+			"comment_id", payload.CommentParentID, "state", pr.State)
 		return !mentioned, false
 	}
 	// A reply on the summary, or directly under any reply the bot posted,
@@ -89,7 +90,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 			return r.store.GetSkipState(ctx, key)
 		})
 		if st != nil && st.Summary != nil && st.Summary.ID == payload.CommentParentID {
-			r.log.InfoContext(ctx, prTag+": reply on the summary, answered like a mention")
+			r.log.InfoContext(ctx, "reply on the summary, answered like a mention")
 			return true, r.HandleMention(ctx, payload, team, sched)
 		}
 	}
@@ -109,23 +110,23 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		switch {
 		case f != nil:
 			underAnswer = true
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: author's reply on noergler's answer, answered as a reply on its finding", prTag))
+			r.log.InfoContext(ctx, "author's reply on noergler's answer, answered as a reply on its finding")
 		case mentioned:
 			// A mention under any other bot reply is the mention path's.
 			return false, false
 		case st == nil || st.SummaryDeleted():
 			// A stopped PR still answers questions; it stays stopped, since
 			// only a review request resumes it.
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on noergler's %s answer not answered: PR is ignored or its state unread", prTag, b.Kind))
+			r.log.InfoContext(ctx, "reply on noergler's answer not answered: PR is ignored or its state unread", "kind", b.Kind)
 			return true, false
 		default:
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on noergler's %s answer, answered like a mention", prTag, b.Kind))
+			r.log.InfoContext(ctx, "reply on noergler's answer, answered like a mention", "kind", b.Kind)
 			return true, r.HandleMention(withParentBotReply(ctx, payload.CommentParentID, b), payload, team, sched)
 		}
 		// A plain reply under noergler's answer on an ignored PR is not
 		// answered either: a plain reply never brings a PR back.
 		if !mentioned && (st == nil || st.SummaryDeleted()) {
-			r.log.InfoContext(ctx, prTag+": reply on noergler's finding answer not answered: PR is ignored or its state unread")
+			r.log.InfoContext(ctx, "reply on noergler's answer not answered: PR is ignored or its state unread", "kind", "finding")
 			return true, false
 		}
 	}
@@ -138,12 +139,12 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		if !mentioned && st != nil && !st.SummaryDeleted() && changeRequest(text) && safeDB(ctx, r.log, "FindingByComment", func() (*store.Finding, error) {
 			return r.store.FindingByComment(ctx, key, payload.CommentParentID)
 		}) != nil {
-			r.log.InfoContext(ctx, prTag+": change asked under a finding by someone other than the PR's author: told only the author may")
+			r.log.InfoContext(ctx, "change asked under a finding by someone other than the PR's author: told only the author may")
 			r.reply(ctx, key.Project, key.Repo, pr.ID, comment.ID, authorOnlyReply(r.languageFor(ctx, comment.Author.Name)))
 			r.recordEngagement(ctx, key, comment.ID, store.EngagementReply, store.EngagementAuthorOnly)
 			return true, false
 		}
-		r.log.DebugContext(ctx, fmt.Sprintf("%s: reply under comment %d not answered: not the PR's author", prTag, payload.CommentParentID))
+		r.log.DebugContext(ctx, "reply under a comment not answered: not the PR's author", "comment_id", payload.CommentParentID)
 		return !mentioned, false
 	}
 	// Only a reply directly under a finding's comment, or under noergler's
@@ -156,7 +157,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		})
 	}
 	if f == nil {
-		r.log.DebugContext(ctx, fmt.Sprintf("%s: reply under comment %d is not on a finding thread", prTag, payload.CommentParentID))
+		r.log.DebugContext(ctx, "reply under a comment is not on a finding thread", "comment_id", payload.CommentParentID)
 		return false, false
 	}
 	where := fmt.Sprintf("%s:%d", f.FilePath, f.LineNumber)
@@ -166,7 +167,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		if mentioned {
 			return false, false
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on finding %s not answered: %s", prTag, where, why))
+		r.log.InfoContext(ctx, "reply on finding not answered", "finding", where, "reason", why)
 		return true, false
 	}
 	if mentioned {
@@ -198,7 +199,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 				return notAnswered("language switch on an ignored PR")
 			}
 		}
-		r.setLanguage(ctx, key.Project, key.Repo, pr.ID, comment.ID, prTag, comment.Author.Name, l)
+		r.setLanguage(ctx, key.Project, key.Repo, pr.ID, comment.ID, comment.Author.Name, l)
 		r.recordEngagement(ctx, key, comment.ID, trigger, store.EngagementAnswered)
 		return true, false
 	}
@@ -213,7 +214,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 	// "@bot stop reviewing" under a finding is the stop, not a dispute of
 	// it. Only with the mention: a plain reply there is the author's case.
 	if mentioned && stopRequest(text) {
-		r.handleStop(ctx, key, prTag, comment.ID, comment.Author.Name, author, pr.Title, pr.CreatedDate)
+		r.handleStop(ctx, key, comment.ID, comment.Author.Name, author, pr.Title, pr.CreatedDate)
 		r.recordEngagement(ctx, key, comment.ID, trigger, store.EngagementAnswered)
 		return true, false
 	}
@@ -246,7 +247,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		// A mention, here as on the Q&A path: it reactivates an ignored PR
 		// and is the explicit override of the author lists, not of the
 		// cost cap.
-		r.reactivateIfIgnored(ctx, key, prTag, false)
+		r.reactivateIfIgnored(ctx, key, false)
 	} else if auto, ignored := r.autoReviewDecision(author); !auto && !underAnswer {
 		// A plain reply is automatic: it obeys the author lists like an
 		// auto-review does, from one snapshot. Under noergler's own answer
@@ -267,7 +268,8 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		if fixOnly {
 			return notAnswered("PR ignored after the rate limit on a large prompt, thread answered already")
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on finding %s not answered: PR ignored after the rate limit on a large prompt", prTag, where))
+		r.log.InfoContext(ctx, "reply on finding not answered", "finding", where,
+			"reason", "PR ignored after the rate limit on a large prompt")
 		r.reply(ctx, key.Project, key.Repo, pr.ID, comment.ID, rateLimitIgnoredReply(r.languageFor(ctx, comment.Author.Name)))
 		r.recordEngagement(ctx, key, comment.ID, trigger, store.EngagementRefused)
 		return true, false
@@ -275,7 +277,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 	// A plain reply at the cap: the banner, no answer. Fail open.
 	if !mentioned {
 		if rowID, cumulative, over := r.overCap(ctx, key); over {
-			r.refuseOverCap(ctx, key, prTag, author, "reply on finding "+where, rowID, cumulative, false)
+			r.refuseOverCap(ctx, key, author, "reply on finding "+where, rowID, cumulative, false)
 			r.recordEngagement(ctx, key, comment.ID, trigger, store.EngagementRefused)
 			return notAnswered(atCap)
 		}
@@ -297,7 +299,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 	}
 	excerpt := ""
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: file for the finding reply unavailable: %v", prTag, err))
+		r.log.WarnContext(ctx, "file for the finding reply unavailable", "finding", where, logging.Err(err))
 	} else if n := len(fileLines(content)); f.LineNumber > n {
 		excerpt = note + fmt.Sprintf("_Line %d is past the end of the file (%d lines)._", f.LineNumber, n)
 	} else {
@@ -310,10 +312,11 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 	// The nested ones above the finding's file, the whole chain, from the
 	// same commit, for the prompts. A dispute bullet is checked against the root
 	// alone: the signal is repo-wide, a nested rule covers one directory.
-	nested, _, _ := r.fetchNestedAgentsMD(ctx, project, repo, at, "", prTag, root.name, []string{f.FilePath})
+	nested, _, _ := r.fetchNestedAgentsMD(ctx, project, repo, at, "", root.name, []string{f.FilePath})
 	agentsMD, _, left := withNested(rootMD, nested, r.cfg.AgentsMDMaxTokens, r.tokens.Count)
 	if len(left) > 0 {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: left out over the %s limit: %s", prTag, root.name, strings.Join(left, ", ")))
+		r.log.WarnContext(ctx, "nested rules files left out over the token limit", "rules_file", root.name,
+			"paths", strings.Join(left, ", "), "limit_tokens", r.cfg.AgentsMDMaxTokens)
 	}
 	name := firstName(r.displayName, comment.Author.DisplayName)
 	l := r.languageFor(ctx, author)
@@ -349,7 +352,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 	// turn out to be a fix request, accepted: author replies are rare.
 	var fix *fixPlan
 	if f.BotFixCommit == nil {
-		fix = r.prepareFix(ctx, pr, project, repo, prTag, f, fetchedFile{at: at, path: path, content: content, ok: err == nil})
+		fix = r.prepareFix(ctx, pr, project, repo, f, fetchedFile{at: at, path: path, content: content, ok: err == nil})
 		if fix.unavailable == "" {
 			fixPrompt := inference.RenderFindingFixPrompt(inference.FindingFixPromptRequest{
 				Template:         r.fixTmpl,
@@ -370,7 +373,7 @@ func (r *Reviewer) HandleFindingReply(ctx context.Context, payload *webhook.Payl
 		}
 	}
 	job := &replyJob{
-		key: key, team: team, project: project, repo: repo, prID: pr.ID, prTag: prTag, where: where,
+		key: key, team: team, project: project, repo: repo, prID: pr.ID, where: where,
 		author:    author,
 		findingID: f.ID, replyTo: comment.ID, text: text,
 		agentsMD: rootMD, mdName: root.name, signalIDs: signalIDs, signalRules: signalRules, counter: counter,
@@ -391,7 +394,7 @@ type replyJob struct {
 	team          string
 	project, repo string
 	prID          int
-	prTag, where  string
+	where         string
 	// author is the PR's author, the one whose reply this is.
 	author    string
 	findingID int64
@@ -430,18 +433,19 @@ type replyJob struct {
 // then the stamp. Nothing posted, nothing stamped, so a later reply on the
 // thread may try again.
 func (r *Reviewer) postFindingReply(ctx context.Context, j *replyJob) {
-	defer r.logHTTPTotals(ctx, j.prTag, j.counter)
+	defer r.logHTTPTotals(ctx, j.counter)
 	res := j.res
 	// An answer, or a stream cut after its usage: either was billed.
 	if res.Cost.Answered {
-		r.logCost(ctx, j.prTag, res.Cost)
+		r.logCost(ctx, "reply", res.Cost)
 	}
 	// Billed whether or not it is posted: the PR's cost counts it.
 	r.recordCommentCall(ctx, j.key, store.CallReply, j.replyTo, res.Cost)
-	r.recordFixCall(ctx, j.key, j.prTag, j.replyTo, res.Fix)
+	r.recordFixCall(ctx, j.key, j.replyTo, res.Fix)
 	engaged := func(outcome string) { r.recordEngagement(ctx, j.key, j.replyTo, j.trigger, outcome) }
 	if res.Outcome != inference.OutcomeOK {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: reply on finding %s not answered: %s %v", j.prTag, j.where, res.Outcome, res.Err))
+		r.log.WarnContext(ctx, "reply on finding not answered, the call failed", "finding", j.where,
+			"outcome", res.Outcome.String(), logging.Err(res.Err))
 		// A rate limit gets a short reply instead of silence, where an
 		// answer was owed: never on a fix-only pass, which leaves anything
 		// but a fix request unanswered by design. It never counts toward
@@ -453,8 +457,7 @@ func (r *Reviewer) postFindingReply(ctx context.Context, j *replyJob) {
 		return
 	}
 	if res.Reply.Intent == inference.IntentRequestsFix {
-		t := &fixTarget{key: j.key, team: j.team, project: j.project, repo: j.repo, prID: j.prID, prTag: j.prTag,
-			where: "finding " + j.where, replyTo: j.replyTo, threadID: j.threadID, lang: j.lang,
+		t := &fixTarget{key: j.key, team: j.team, project: j.project, repo: j.repo, prID: j.prID, where: "finding " + j.where, replyTo: j.replyTo, threadID: j.threadID, lang: j.lang,
 			plan: j.fix, res: res.Fix, findingID: j.findingID, done: j.botFixCommit, trigger: j.trigger}
 		// Nothing posted, nothing stamped: a later reply may try again.
 		if r.postFix(ctx, t) && !j.secondPass {
@@ -463,8 +466,8 @@ func (r *Reviewer) postFindingReply(ctx context.Context, j *replyJob) {
 		return
 	}
 	if j.fixOnly {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on finding %s not answered: the thread was answered already and the reply is no fix request (intent %s)",
-			j.prTag, j.where, res.Reply.Intent))
+		r.log.InfoContext(ctx, "reply on finding not answered", "finding", j.where,
+			"reason", "the thread was answered already and the reply is no fix request", "intent", res.Reply.Intent)
 		return
 	}
 	// A second pass answers but records nothing: the finding's one answer
@@ -489,10 +492,10 @@ func (r *Reviewer) postFindingReply(ctx context.Context, j *replyJob) {
 		// The author resolved the thread between replying and our answer:
 		// nothing is wrong, and nothing posted means nothing stamped.
 		if bitbucket.ThreadResolved(err) {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: reply on finding %s not posted: thread resolved meanwhile", j.prTag, j.where))
+			r.log.InfoContext(ctx, "reply on finding not posted: thread resolved meanwhile", "finding", j.where)
 			return
 		}
-		r.log.ErrorContext(ctx, fmt.Sprintf("%s: reply on finding %s failed to post: %v", j.prTag, j.where, err))
+		r.log.ErrorContext(ctx, "reply on finding failed to post", "finding", j.where, logging.Err(err))
 		engaged(store.EngagementFailed)
 		return
 	}
@@ -511,15 +514,16 @@ func (r *Reviewer) postFindingReply(ctx context.Context, j *replyJob) {
 		id, err := r.store.RecordDisputeOccurrence(ctx, j.team, j.key, signal.id, j.findingID, signal.rule)
 		switch {
 		case err != nil:
-			r.log.WarnContext(ctx, "DB operation failed, using fallback: RecordDisputeOccurrence", logging.Err(err))
+			r.log.WarnContext(ctx, "DB operation failed, using fallback", "op", "RecordDisputeOccurrence", logging.Err(err))
 		case id == 0:
 			// The signal left the team's repo between prepare and post (a
 			// purge): the answer stands, the occurrence is not counted.
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: dispute on finding %s not recorded: signal %d is no longer this team's repo's", j.prTag, j.where, signal.id))
+			r.log.WarnContext(ctx, "dispute on finding not recorded: the signal is no longer this team's repo's",
+				"finding", j.where, "signal_id", signal.id)
 		}
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: answered reply on finding %s: intent %s, AGENTS.md line %s, name %s",
-		j.prTag, j.where, res.Reply.Intent, agentsLine, nameState))
+	r.log.InfoContext(ctx, "reply on finding answered", "finding", j.where,
+		"intent", res.Reply.Intent, "rules_line", agentsLine, "name_state", nameState)
 }
 
 // fetchFindingFile reads the finding's file at the PR head. A row stored

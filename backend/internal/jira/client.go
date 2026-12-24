@@ -201,7 +201,7 @@ func (c *Client) CheckConnectivity(ctx context.Context) error {
 	if who == "" {
 		who = "?"
 	}
-	c.log.Info("Jira authenticated as " + who)
+	c.log.Info("Jira authenticated", "user", who)
 	return nil
 }
 
@@ -247,7 +247,7 @@ func (c *Client) FetchTicket(ctx context.Context, ticketID string) (*Ticket, err
 	switch {
 	case err == nil:
 	case Status(err) == http.StatusNotFound:
-		c.log.InfoContext(ctx, "Jira ticket "+ticketID+" not found")
+		c.log.InfoContext(ctx, "Jira ticket not found", "ticket", ticketID)
 		return nil, nil
 	default:
 		return nil, err
@@ -268,7 +268,8 @@ func (c *Client) FetchTicket(ctx context.Context, ticketID string) (*Ticket, err
 	if got.Fields.Description != nil {
 		raw := *got.Fields.Description
 		if len(raw) > maxRawDescription {
-			c.log.InfoContext(ctx, fmt.Sprintf("Jira ticket %s description read to %d of %d bytes", key, maxRawDescription, len(raw)))
+			c.log.InfoContext(ctx, "Jira ticket description read in part only",
+				"ticket", key, "read_bytes", maxRawDescription, "total_bytes", len(raw))
 			raw = raw[:runeCut(raw, maxRawDescription)]
 		}
 		description = stripMarkup(raw)
@@ -277,7 +278,8 @@ func (c *Client) FetchTicket(ctx context.Context, ticketID string) (*Ticket, err
 	if full := len(description); full > maxDescriptionLength {
 		n := runeCut(description, maxDescriptionLength)
 		description = description[:n] + "..."
-		c.log.InfoContext(ctx, fmt.Sprintf("Jira ticket %s description cut to %d of %d bytes for the prompt (criteria read in full)", key, n, full))
+		c.log.InfoContext(ctx, "Jira ticket description cut for the prompt (criteria read in full)",
+			"ticket", key, "kept_bytes", n, "total_bytes", full)
 	}
 
 	var subtasks []string
@@ -335,8 +337,8 @@ func (c *Client) capCriteria(ctx context.Context, key, criteria string) string {
 		size += len(l) + 1
 		kept++
 	}
-	c.log.InfoContext(ctx, fmt.Sprintf("Jira ticket %s: %d of %d acceptance criteria kept, the rest over %d bytes",
-		key, kept, len(lines), maxCriteriaLength))
+	c.log.InfoContext(ctx, "Jira acceptance criteria over the limit left out",
+		"ticket", key, "kept", kept, "total", len(lines), "limit_bytes", maxCriteriaLength)
 	return strings.Join(lines[:kept], "\n")
 }
 

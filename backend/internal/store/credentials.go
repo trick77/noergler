@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -45,8 +44,7 @@ func (s *Store) PutCredentials(ctx context.Context, creds []SealedCredential, up
 		return err
 	}
 	for _, c := range creds {
-		s.log.Info(fmt.Sprintf("team credentials updated team=%s kind=%s username=%s by=%s",
-			c.Team, c.Kind, c.Username, updatedBy), "team", c.Team)
+		s.log.Info("team credentials updated", "team", c.Team, "kind", c.Kind, "bot", c.Username, "user", updatedBy)
 	}
 	return nil
 }
@@ -60,7 +58,7 @@ func (s *Store) DeleteCredential(ctx context.Context, team, kind, updatedBy stri
 	if tag.RowsAffected() == 0 {
 		return false, nil
 	}
-	s.log.Info(fmt.Sprintf("team credentials removed team=%s kind=%s by=%s", team, kind, updatedBy), "team", team)
+	s.log.Info("team credentials removed", "team", team, "kind", kind, "user", updatedBy)
 	return true, nil
 }
 

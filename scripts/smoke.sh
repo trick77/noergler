@@ -97,7 +97,7 @@ sleep 1
 echo "POST /webhook/$team (mention): $(PORT="$port" TEAM="$team" SECRET=s scripts/replay.sh "$mention" pr:comment:added)"
 # Draft -> ready: the handoff to humans. The fake serves the review's inline
 # comments with no threadResolved, so they count as open and the summary
-# gets the handoff banner (log: "N of M noergler threads open"; the JSON log
+# gets the handoff banner (log: "noergler threads counted"; the JSON log
 # escapes the arrow before it as >, so grep for the words).
 ready="$tmp/ready.json"
 sed -e 's/"eventKey": "pr:opened"/"eventKey": "pr:modified"/' -e '$d' "$payload" > "$ready"
@@ -105,7 +105,7 @@ printf '%s\n' ',  "previousDraft": true' '}' >> "$ready"
 sleep 1
 echo "POST /webhook/$team (draft -> ready): $(PORT="$port" TEAM="$team" SECRET=s scripts/replay.sh "$ready" pr:modified)"
 # Stop by command, a push that must skip as stopped, then a resume. Log:
-# "reviews stopped by", "PR stopped by ... - skipping", "reviews resumed".
+# "reviews stopped, …", "PR stopped, skipping", "reviews resumed via …".
 sed -e 's/@bot why was this PR reviewed?/@bot Höre auf, diesen PR zu beobachten/' -e 's/"id": 900/"id": 903/' "$mention" > "$tmp/stop.json"
 sleep 1
 echo "POST /webhook/$team (stop): $(PORT="$port" TEAM="$team" SECRET=s scripts/replay.sh "$tmp/stop.json" pr:comment:added)"
@@ -197,7 +197,7 @@ if [ -z "$serve_failed" ] && [ "$serve_rc" -ne 0 ]; then
   serve_failed="serve exited $serve_rc after SIGTERM"
 fi
 echo "--- log"
-grep -E "version|Database|Bitbucket:|Jira:|team_disabled|team_ready|teams_ready|http_request|stopped|listening|DISABLED|queue\[|priced by the gateway|HTTP totals|cost headers|Review of |context_window |context window |PR description |calls, tools|A reply on|noergler threads open|team credential|credentials push|comment mentions|screenshot|resumed|AGENTS.md" "$tmp/serve.log"
+grep -E '"message":"(start|review |reply )|database|Bitbucket (ok|check)|Jira (ok|check)|team_disabled|team_ready|teams_ready|http_request|stopped|DISABLED|"log.logger":"queue"|priced by the gateway|HTTP totals|cost headers|context window |PR description |Q&A |noergler threads counted|team credential|credentials push|comment mentions|screenshot|resumed|AGENTS.md|rules file' "$tmp/serve.log"
 echo "--- review posted"
 grep -c "comment posted" "$tmp/fakes.log" || true
 echo "--- onboarding writes seen by bitbucket (want a create, a grant and a refusal)"

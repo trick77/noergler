@@ -8,6 +8,7 @@ import (
 
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/lang"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // httpDetailCap bounds how much of a failing response body reaches a row's
@@ -136,7 +137,7 @@ func (o *Onboarder) Onboard(ctx context.Context, target Target) (TargetResult, e
 				}
 				return TargetResult{}, err
 			}
-			o.log.InfoContext(ctx, fmt.Sprintf("[%s] granted %s %s", target.Key(), bot, target.BotPermission()))
+			o.log.InfoContext(ctx, "granted the bot its permission", "target", target.Key(), "bot", bot, "permission", target.BotPermission())
 		}
 		notes = append(notes, fmt.Sprintf("%s granted %s", bot, target.BotPermission()))
 	}
@@ -214,7 +215,7 @@ func (o *Onboarder) Remove(ctx context.Context, target Target) (TargetResult, er
 		}
 		return failed(target, fmt.Sprintf("delete webhook: %v", err)), nil
 	}
-	o.log.InfoContext(ctx, fmt.Sprintf("[%s] removed webhook id=%d", target.Key(), webhookID))
+	o.log.InfoContext(ctx, "removed webhook", "target", target.Key(), "webhook_id", webhookID)
 	return TargetResult{target, "ok", fmt.Sprintf("webhook removed: id=%d", webhookID), []string{}}, nil
 }
 
@@ -230,7 +231,7 @@ func Run(ctx context.Context, o *Onboarder, action Action, targets []Target) (ro
 		for _, target := range targets {
 			row, err := o.Status(ctx, target)
 			if err != nil {
-				o.log.ErrorContext(ctx, fmt.Sprintf("[%s] unexpected error: %v", target.Key(), err))
+				o.log.ErrorContext(ctx, "onboarding status failed", "target", target.Key(), logging.Err(err))
 				// The error row loses the claim: owned and bot both come back
 				// false even when the target was owned.
 				row = StatusRow{target, false, false, fmt.Sprintf("error: %v", err), []string{}, []string{}}
@@ -248,7 +249,7 @@ func Run(ctx context.Context, o *Onboarder, action Action, targets []Target) (ro
 	for _, target := range targets {
 		res, err := step(ctx, target)
 		if err != nil {
-			o.log.ErrorContext(ctx, fmt.Sprintf("[%s] unexpected error: %v", target.Key(), err))
+			o.log.ErrorContext(ctx, "onboarding step failed", "target", target.Key(), "action", string(action), logging.Err(err))
 			res = failed(target, fmt.Sprintf("unexpected error: %v", err))
 		}
 		results = append(results, res)

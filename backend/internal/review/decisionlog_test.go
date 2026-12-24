@@ -43,7 +43,7 @@ func TestSilentDecisionsAreLogged(t *testing.T) {
 			h.st.existing = []store.Finding{{FilePath: "a.go", LineNumber: 2, Severity: "issue", CommentText: "old"}}
 			h.llm.review = okResultWith(finding("a.go", 2, "issue", "again"))
 		}, nil)
-		wantLogged(t, logs, "finding on a.go:2 (issue) already posted by an earlier run, not posted again")
+		wantLogged(t, logs, `msg="finding already posted by an earlier run, not posted again" file=a.go line=2 severity=issue`)
 	})
 
 	t.Run("a finding over the comment cap", func(t *testing.T) {
@@ -54,8 +54,8 @@ func TestSilentDecisionsAreLogged(t *testing.T) {
 		var buf bytes.Buffer
 		h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
 		h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-		wantLogged(t, buf.String(), "finding on a.go:2 (suggestion) over the 1-comment cap, not posted")
-		if strings.Contains(buf.String(), "(issue) over the") {
+		wantLogged(t, buf.String(), `msg="finding over the comment cap, not posted" file=a.go line=2 severity=suggestion limit=1`)
+		if strings.Count(buf.String(), "finding over the comment cap") != 1 {
 			t.Errorf("the kept finding was logged as cut:\n%s", buf.String())
 		}
 	})
@@ -68,7 +68,7 @@ func TestSilentDecisionsAreLogged(t *testing.T) {
 			res.Review.Summary.VerdictDecision = "request_changes"
 			h.llm.review = res
 		}, nil)
-		wantLogged(t, logs, "verdict request_changes -> approve to match the PR summary's list: 0 earlier open, 0 new, 1 dropped")
+		wantLogged(t, logs, `msg="verdict changed to match the PR summary's list" model_verdict=request_changes verdict=approve earlier_open=0 new=0 dropped=1`)
 	})
 
 	t.Run("previously posted findings trimmed from the prompt", func(t *testing.T) {
@@ -79,28 +79,27 @@ func TestSilentDecisionsAreLogged(t *testing.T) {
 				})
 			}
 		}, nil)
-		wantLogged(t, logs, fmt.Sprintf("previously posted findings trimmed: %d of %d shown to the model",
+		wantLogged(t, logs, fmt.Sprintf(`msg="previously posted findings trimmed, closed then oldest dropped" shown=%d count=%d `,
 			maxPreviouslyPostedFindings, maxPreviouslyPostedFindings+1))
 	})
 
 	t.Run("no Jira key on the branch", func(t *testing.T) {
 		logs := reviewLogs(t, func(h *harness) { h.jr = &fakeJira{} }, nil)
-		// The text handler escapes the quotes around the branch.
-		wantLogged(t, logs, "no Jira key in branch ", "feature/thing", " or title, reviewing without ticket context")
+		wantLogged(t, logs, `msg="no Jira key in branch or title, reviewing without ticket context" source_branch=feature/thing`)
 	})
 
 	t.Run("a Jira key that resolves to no ticket", func(t *testing.T) {
 		p := prPayload(webhook.EventOpened)
 		p.PullRequest.FromRef.DisplayID = "feature/ABC-123-thing"
 		logs := reviewLogs(t, func(h *harness) { h.jr = &fakeJira{} }, p)
-		wantLogged(t, logs, "Jira ticket ABC-123 not readable, reviewing without ticket context")
+		wantLogged(t, logs, `msg="Jira ticket not readable, reviewing without ticket context" ticket=ABC-123`)
 	})
 
 	t.Run("files skipped as non-reviewable are named", func(t *testing.T) {
 		logs := reviewLogs(t, func(h *harness) {
 			h.bb.prDiff = sampleDiff + addedFileDiff("go.sum", "example.com/mod v1.0.0 h1:hash")
 		}, nil)
-		wantLogged(t, logs, "skipped as binary/non-reviewable: go.sum")
+		wantLogged(t, logs, `msg="files skipped as binary/non-reviewable" count=1 paths=go.sum`)
 	})
 
 	t.Run("files compression leaves unreviewed are named", func(t *testing.T) {
@@ -108,6 +107,6 @@ func TestSilentDecisionsAreLogged(t *testing.T) {
 			h.llm.budget = 400
 			h.bb.prDiff = sampleDiff + addedFileDiff("big.go", strings.Repeat("y", 4_000))
 		}, nil)
-		wantLogged(t, logs, "1 file(s) over the 400-token budget are NOT reviewed, named to the model only: big.go")
+		wantLogged(t, logs, `msg="files over the token budget are NOT reviewed, named to the model only" count=1 budget_tokens=400 paths=big.go`)
 	})
 }

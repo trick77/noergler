@@ -103,7 +103,7 @@ func reconcileClaims(ctx context.Context, db ClaimStore, slug string, team *conf
 		}
 		return "", fmt.Errorf("seed claims for team %s: %w", slug, err)
 	}
-	log.InfoContext(ctx, "claims seeded from teams.yaml", "team", slug, "n", len(added))
+	log.InfoContext(ctx, "claims seeded from teams.yaml", "team", slug, "count", len(added))
 	return "", nil
 }
 

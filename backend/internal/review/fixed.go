@@ -85,7 +85,7 @@ func blockingOf(f store.Finding) inference.BlockingOutcome {
 // suggestion applied after its thread was resolved and stamped stays
 // closed (accepted); the handoff, which reads them, unstamps such a row so
 // the next review retires it as applied.
-func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag string, findings []store.Finding, limit int, handoff bool) (out, applied []store.Finding, posted int) {
+func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, findings []store.Finding, limit int, handoff bool) (out, applied []store.Finding, posted int) {
 	out = slices.Clone(findings)
 	now := time.Now()
 	var toRead []int // indexes into out, issues first when capped
@@ -159,24 +159,23 @@ func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag stri
 		}
 	}
 	if resolved+deleted > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: finding threads closed on the PR: %d resolved (settled), %d deleted",
-			prTag, resolved, deleted))
+		r.log.InfoContext(ctx, "finding threads closed on the PR", "resolved_count", resolved, "deleted_count", deleted)
 	}
 	if threadless > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding(s) with no thread on the PR (legacy rows), left out of the summary", prTag, threadless))
+		r.log.InfoContext(ctx, "findings with no thread on the PR (legacy rows), left out of the summary", "count", threadless)
 	}
 	if reopened > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d settled finding thread(s) reopened on the PR, open again", prTag, reopened))
+		r.log.InfoContext(ctx, "settled finding threads reopened on the PR, open again", "count", reopened)
 	}
 	if unreadable > 0 {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: %d finding thread(s) unreadable, kept open", prTag, unreadable), logging.Err(lastErr))
+		r.log.WarnContext(ctx, "finding threads unreadable, kept open", "count", unreadable, logging.Err(lastErr))
 	}
 	if unread > 0 {
 		why := "a cancelled review"
 		if limit > 0 {
 			why = fmt.Sprintf("the %d-read limit or a cancelled review", limit)
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding thread(s) not read (%s), kept open", prTag, unread, why))
+		r.log.InfoContext(ctx, "finding threads not read, kept open", "count", unread, "reason", why)
 	}
 	kept := out[:0]
 	for _, f := range out {
@@ -188,10 +187,10 @@ func (r *Reviewer) closeThreads(ctx context.Context, key store.PRKey, prTag stri
 	}
 	switch {
 	case len(applied) > 0 && handoff:
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding suggestion(s) applied on the PR, left for the next review to retire (%d unstamped from closed)",
-			prTag, len(applied), unstamped))
+		r.log.InfoContext(ctx, "finding suggestions applied on the PR, left for the next review to retire",
+			"count", len(applied), "unstamped_count", unstamped)
 	case len(applied) > 0:
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d finding suggestion(s) applied on the PR, fixed", prTag, len(applied)))
+		r.log.InfoContext(ctx, "finding suggestions applied on the PR, fixed", "count", len(applied))
 	}
 	return kept, applied, posted
 }
@@ -225,7 +224,7 @@ func (r *Reviewer) validateFixed(ctx context.Context, plan *reviewPlan, claims [
 	}
 	v := inference.ValidateFixed(claims, sent, plan.anchors)
 	for _, d := range v.Dropped {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: fixed claim %s not accepted (%s)", plan.prTag, d.Claim.ID, d.Reason))
+		r.log.InfoContext(ctx, "fixed claim not accepted", "claim_id", d.Claim.ID, "reason", string(d.Reason))
 	}
 	out := make([]store.Finding, 0, len(v.Kept))
 	for _, k := range v.Kept {
@@ -293,29 +292,30 @@ func (r *Reviewer) retireFixed(ctx context.Context, plan *reviewPlan, fixed []st
 			// ClosedAt: closeThreads read the task done already.
 			if f.IsTask() && r.tasksOn() && f.BitbucketCommentID != nil && f.ClosedAt == nil {
 				if err := r.bitbucket.ResolveTask(ctx, plan.project, plan.repo, plan.prID, *f.BitbucketCommentID); err != nil {
-					r.log.WarnContext(ctx, fmt.Sprintf("%s: resolving the applied finding's task %d failed, it holds the merge until a person resolves it",
-						plan.prTag, *f.BitbucketCommentID), logging.Err(err))
+					r.log.WarnContext(ctx, "resolving the applied finding's task failed, it holds the merge until a person resolves it",
+						"task_id", *f.BitbucketCommentID, logging.Err(err))
 				} else {
 					resolved = true
 				}
 			}
 			safeDBErr(ctx, r.log, "MarkFindingApplied", func() error { return r.store.MarkFindingApplied(ctx, f.ID, runID) })
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: finding %d retired: suggestion applied (%s:%d, %s), thread left open, task resolved %s",
-				plan.prTag, f.ID, f.FilePath, f.LineNumber, f.Severity, yesNo(resolved)))
+			r.log.InfoContext(ctx, "finding retired: suggestion applied, thread left open", "finding_id", f.ID,
+				"file", f.FilePath, "line", f.LineNumber, "severity", f.Severity, "task_resolved", resolved)
 			continue
 		}
 		if f.BotFixCommit != nil {
 			if f.IsTask() && r.tasksOn() && f.BitbucketCommentID != nil {
 				if err := r.bitbucket.ResolveTask(ctx, plan.project, plan.repo, plan.prID, *f.BitbucketCommentID); err != nil {
-					r.log.WarnContext(ctx, fmt.Sprintf("%s: resolving the bot-fixed finding's task %d failed, it holds the merge until a person resolves it",
-						plan.prTag, *f.BitbucketCommentID), logging.Err(err))
+					r.log.WarnContext(ctx, "resolving the bot-fixed finding's task failed, it holds the merge until a person resolves it",
+						"task_id", *f.BitbucketCommentID, logging.Err(err))
 				} else {
 					resolved = true
 				}
 			}
 			safeDBErr(ctx, r.log, "MarkFindingFixed", func() error { return r.store.MarkFindingFixed(ctx, f.ID, runID) })
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: earlier finding on %s:%d (%s) fixed by noergler's commit %s: thread left open, task resolved %s",
-				plan.prTag, f.FilePath, f.LineNumber, f.Severity, render.ShortSHA(*f.BotFixCommit, 8), yesNo(resolved)))
+			r.log.InfoContext(ctx, "earlier finding fixed by noergler's commit, thread left open",
+				"file", f.FilePath, "line", f.LineNumber, "severity", f.Severity,
+				"commit", render.ShortSHA(*f.BotFixCommit, 8), "task_resolved", resolved)
 			continue
 		}
 		if cid := f.BitbucketCommentID; cid != nil {
@@ -324,9 +324,9 @@ func (r *Reviewer) retireFixed(ctx context.Context, plan *reviewPlan, fixed []st
 				// Usually the author resolved the thread already: Bitbucket
 				// takes no reply on a resolved one.
 				if bitbucket.ThreadResolved(err) {
-					r.log.InfoContext(ctx, plan.prTag+": reply on a fixed finding not posted: thread resolved already")
+					r.log.InfoContext(ctx, "reply on a fixed finding not posted: thread resolved already")
 				} else {
-					r.log.WarnContext(ctx, plan.prTag+": reply on a fixed finding failed", logging.Err(err))
+					r.log.WarnContext(ctx, "reply on a fixed finding failed", logging.Err(err))
 				}
 			} else {
 				replied = true
@@ -342,28 +342,21 @@ func (r *Reviewer) retireFixed(ctx context.Context, plan *reviewPlan, fixed []st
 			switch {
 			case task:
 				if err := r.bitbucket.ResolveTask(ctx, plan.project, plan.repo, plan.prID, *cid); err != nil {
-					r.log.WarnContext(ctx, fmt.Sprintf("%s: resolving the fixed finding's task %d failed, it holds the merge until a person resolves it",
-						plan.prTag, *cid), logging.Err(err))
+					r.log.WarnContext(ctx, "resolving the fixed finding's task failed, it holds the merge until a person resolves it",
+						"task_id", *cid, logging.Err(err))
 				} else {
 					resolved = true
 				}
 			case replied:
 				if err := r.bitbucket.ResolveCommentThread(ctx, plan.project, plan.repo, plan.prID, *cid); err != nil {
-					r.log.WarnContext(ctx, plan.prTag+": resolving a fixed finding's thread failed", logging.Err(err))
+					r.log.WarnContext(ctx, "resolving a fixed finding's thread failed", "comment_id", *cid, logging.Err(err))
 				} else {
 					resolved = true
 				}
 			}
 		}
 		safeDBErr(ctx, r.log, "MarkFindingFixed", func() error { return r.store.MarkFindingFixed(ctx, f.ID, runID) })
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: earlier finding on %s:%d (%s) fixed: reply posted %s, thread resolved %s",
-			plan.prTag, f.FilePath, f.LineNumber, f.Severity, yesNo(replied), yesNo(resolved)))
+		r.log.InfoContext(ctx, "earlier finding fixed", "file", f.FilePath, "line", f.LineNumber, "severity", f.Severity,
+			"reply_posted", replied, "thread_resolved", resolved)
 	}
-}
-
-func yesNo(b bool) string {
-	if b {
-		return "yes"
-	}
-	return "no"
 }

@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -26,7 +25,7 @@ func (r *Reviewer) HandleCommentDeleted(ctx context.Context, payload *webhook.Pa
 	if comment == nil {
 		return
 	}
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
 		return
 	}
@@ -40,13 +39,12 @@ func (r *Reviewer) HandleCommentDeleted(ctx context.Context, payload *webhook.Pa
 	}
 
 	safeDBErr(ctx, r.log, "MarkIgnored", func() error { return r.store.MarkIgnored(ctx, key) })
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: summary comment %d deleted (webhook) - ignoring PR from now on",
-		prTag, comment.ID))
+	r.log.InfoContext(ctx, "summary comment deleted (webhook), ignoring PR from now on", "comment_id", comment.ID)
 }
 
 // HandlePRMerged marks the PR merged, freezes its cost and emits the rollup.
 func (r *Reviewer) HandlePRMerged(ctx context.Context, payload *webhook.Payload) {
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
 		return
 	}
@@ -58,38 +56,37 @@ func (r *Reviewer) HandlePRMerged(ctx context.Context, payload *webhook.Payload)
 	}); frozen != nil {
 		// The sum of what the endpoint reported per run. Unpriced runs
 		// contributed nothing, so the total is a floor, not the bill.
-		r.log.InfoContext(ctx, fmt.Sprintf("%s merged - frozen LLM cost $%s",
-			prTag, inference.FormatUSD3(*frozen)))
+		r.log.InfoContext(ctx, "PR merged, LLM cost frozen", "cost_usd", inference.FormatUSD3(*frozen))
 	}
 
-	r.emitRollup(ctx, key, prTag, "merged", payload.MergeCommitSHA(), payload.PullRequest.FromRef.LatestCommit)
-	r.finalizeAlmanach(ctx, key, prTag, payload)
+	r.emitRollup(ctx, key, "merged", payload.MergeCommitSHA(), payload.PullRequest.FromRef.LatestCommit)
+	r.finalizeAlmanach(ctx, key, payload)
 }
 
 // HandlePRDeclined marks the PR declined and emits the rollup. The data is
 // retained for metrics.
 func (r *Reviewer) HandlePRDeclined(ctx context.Context, payload *webhook.Payload) {
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
 		return
 	}
 	safeDBErr(ctx, r.log, "MarkDeclined", func() error { return r.store.MarkDeclined(ctx, key) })
 	r.forgetPR(key)
-	r.log.InfoContext(ctx, prTag+" declined - marked, data retained")
-	r.emitRollup(ctx, key, prTag, "declined", "", payload.PullRequest.FromRef.LatestCommit)
+	r.log.InfoContext(ctx, "PR declined, marked, data retained")
+	r.emitRollup(ctx, key, "declined", "", payload.PullRequest.FromRef.LatestCommit)
 	r.dropAlmanachNote(ctx, key)
 }
 
 // HandlePRDeleted marks the PR deleted and emits the rollup.
 func (r *Reviewer) HandlePRDeleted(ctx context.Context, payload *webhook.Payload) {
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
 		return
 	}
 	safeDBErr(ctx, r.log, "MarkDeleted", func() error { return r.store.MarkDeleted(ctx, key) })
 	r.forgetPR(key)
-	r.log.InfoContext(ctx, prTag+" deleted - marked, data retained")
-	r.emitRollup(ctx, key, prTag, "deleted", "", payload.PullRequest.FromRef.LatestCommit)
+	r.log.InfoContext(ctx, "PR deleted, marked, data retained")
+	r.emitRollup(ctx, key, "deleted", "", payload.PullRequest.FromRef.LatestCommit)
 	r.dropAlmanachNote(ctx, key)
 }
 
@@ -103,15 +100,14 @@ func (r *Reviewer) forgetPR(key store.PRKey) {
 // prContext resolves the key and binds the log context, reporting whether
 // the payload names a usable PR. Every entry point uses it, so the log's
 // pr_tag and the dashboard's tag are the one PRKey.Tag().
-func prContext(ctx context.Context, payload *webhook.Payload) (context.Context, store.PRKey, string, bool) {
+func prContext(ctx context.Context, payload *webhook.Payload) (context.Context, store.PRKey, bool) {
 	project, repo := payload.ProjectRepo()
 	if project == "" || repo == "" {
-		return ctx, store.PRKey{}, "", false
+		return ctx, store.PRKey{}, false
 	}
 	key := store.PRKey{Project: project, Repo: repo, PRID: payload.PullRequest.ID}
-	prTag := key.Tag()
-	ctx = logging.With(ctx, "pr_tag", prTag, "repo", project+"/"+repo, "pr_id", key.PRID)
-	return ctx, key, prTag, true
+	ctx = logging.With(ctx, "pr_tag", key.Tag(), "repo", project+"/"+repo, "pr_id", key.PRID)
+	return ctx, key, true
 }
 
 // emitRollup aggregates the per-run stats and posts one pr_completed event.
@@ -122,7 +118,7 @@ func prContext(ctx context.Context, payload *webhook.Payload) (context.Context, 
 // second event. The first MarkMerged clears a decline's stamp, so a reopened
 // PR's merge emits again. The claim happens BEFORE the POST, so a failed
 // emission is never retried.
-func (r *Reviewer) emitRollup(ctx context.Context, key store.PRKey, prTag, outcome, mergeCommit, sourceCommit string) {
+func (r *Reviewer) emitRollup(ctx context.Context, key store.PRKey, outcome, mergeCommit, sourceCommit string) {
 	if r.riptide == nil || !r.riptide.Enabled() {
 		return
 	}
@@ -140,7 +136,7 @@ func (r *Reviewer) emitRollup(ctx context.Context, key store.PRKey, prTag, outco
 	}
 	if outcome != "deleted" {
 		if fullDiff, err := r.bitbucket.FetchPRDiff(ctx, key.Project, key.Repo, key.PRID, 0); err != nil {
-			r.log.InfoContext(ctx, prTag+": final PR diff unavailable at close - using last-known per-run stats")
+			r.log.InfoContext(ctx, "final PR diff unavailable at close, using last-known per-run stats", logging.Err(err))
 		} else if strings.TrimSpace(fullDiff) != "" {
 			// files_changed counts the reviewable files, as a test pins
 			// (TestRollupCountsReviewableFilesOnly): counting every "diff
@@ -155,16 +151,15 @@ func (r *Reviewer) emitRollup(ctx context.Context, key store.PRKey, prTag, outco
 	// nothing billed" below, a wrong cause for a lost rollup.
 	snapshot, err := r.store.ClaimRollup(ctx, key, final)
 	if err != nil {
-		r.log.WarnContext(ctx, prTag+": rollup not emitted, ClaimRollup failed", logging.Err(err))
+		r.log.WarnContext(ctx, "rollup not emitted, ClaimRollup failed", logging.Err(err))
 		return
 	}
 	if snapshot == nil {
-		r.log.InfoContext(ctx, prTag+": rollup not emitted (already emitted or nothing billed)")
+		r.log.InfoContext(ctx, "rollup not emitted (already emitted or nothing billed)")
 		return
 	}
 	if snapshot.SourceCommit == nil || *snapshot.SourceCommit == "" {
-		r.log.WarnContext(ctx, prTag+
-			": rollup has no source_commit_sha - skipping emit (should not happen if a run was recorded)")
+		r.log.WarnContext(ctx, "rollup has no source_commit_sha, skipping emit (should not happen if a run was recorded)")
 		return
 	}
 
@@ -175,7 +170,7 @@ func (r *Reviewer) emitRollup(ctx context.Context, key store.PRKey, prTag, outco
 
 	r.riptide.EmitPRCompleted(ctx, riptide.Rollup{
 		Outcome:               outcome,
-		PRKey:                 prTag,
+		PRKey:                 key.Tag(),
 		Repo:                  key.Project + "/" + key.Repo,
 		SourceCommitSHA:       *snapshot.SourceCommit,
 		MergeCommitSHA:        deref(snapshot.MergeCommit),

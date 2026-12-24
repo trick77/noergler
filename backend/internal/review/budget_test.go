@@ -49,7 +49,7 @@ func TestTrimPreviouslyPostedDropsOldestUntilItFits(t *testing.T) {
 	}
 
 	h := newHarness(t, nil)
-	got := h.r.trimPreviouslyPosted(context.Background(), "PROJ/my-repo#42", existing, budget, false)
+	got := h.r.trimPreviouslyPosted(context.Background(), existing, budget, false)
 
 	if len(got) == 0 {
 		t.Fatal("trim dropped everything")
@@ -96,7 +96,7 @@ func TestTrimPreviouslyPostedCapsTheCount(t *testing.T) {
 
 	budget := 628_000
 	h := newHarness(t, nil)
-	got := h.r.trimPreviouslyPosted(context.Background(), "PROJ/my-repo#42", existing, budget, false)
+	got := h.r.trimPreviouslyPosted(context.Background(), existing, budget, false)
 
 	// Proves the token loop stayed out of it: the whole block fits.
 	if rendered := h.tok.Count(inference.RenderPreviouslyPostedFindings(got)); rendered > inference.PreviouslyPostedBudget(budget) {

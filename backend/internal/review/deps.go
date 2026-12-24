@@ -229,7 +229,7 @@ func safeDB[T any](ctx context.Context, log *slog.Logger, what string, fn func()
 	v, err := fn()
 	if err != nil {
 		var zero T
-		log.WarnContext(ctx, "DB operation failed, using fallback: "+what, logging.Err(err))
+		log.WarnContext(ctx, "DB operation failed, using fallback", "op", what, logging.Err(err))
 		return zero
 	}
 	return v
@@ -238,7 +238,7 @@ func safeDB[T any](ctx context.Context, log *slog.Logger, what string, fn func()
 // safeDBErr is safeDB for a call that returns only an error.
 func safeDBErr(ctx context.Context, log *slog.Logger, what string, fn func() error) {
 	if err := fn(); err != nil {
-		log.WarnContext(ctx, "DB operation failed, using fallback: "+what, logging.Err(err))
+		log.WarnContext(ctx, "DB operation failed, using fallback", "op", what, logging.Err(err))
 	}
 }
 
@@ -266,9 +266,9 @@ func (r *Reviewer) recordAttempt(ctx context.Context, a store.Attempt) int64 {
 	id, err := r.store.InsertAttempt(ctx, a)
 	switch {
 	case errors.Is(err, store.ErrCallNotRecorded):
-		r.log.WarnContext(ctx, a.Key.Tag()+": gateway call detail not recorded; the attempt was written", logging.Err(err))
+		r.log.WarnContext(ctx, "gateway call detail not recorded, the attempt was written", "pr_tag", a.Key.Tag(), logging.Err(err))
 	case err != nil:
-		r.log.WarnContext(ctx, "DB operation failed, using fallback: InsertAttempt", logging.Err(err))
+		r.log.WarnContext(ctx, "DB operation failed, using fallback", "op", "InsertAttempt", logging.Err(err))
 		return 0
 	}
 	return id

@@ -52,9 +52,9 @@ const nanoPerUSD = 1_000_000_000.0
 // such exit has already logged its own HTTP totals.
 func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAuthorCheck bool) (*reviewPlan, context.Context, bool) {
 	pr := payload.PullRequest
-	ctx, key, prTag, ok := prContext(ctx, payload)
+	ctx, key, ok := prContext(ctx, payload)
 	if !ok {
-		r.log.ErrorContext(ctx, "Could not extract project/repo from webhook payload")
+		r.log.ErrorContext(ctx, "could not extract project/repo from webhook payload")
 		return nil, ctx, false
 	}
 	project, repo := key.Project, key.Repo
@@ -73,8 +73,8 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 
 	// 1b. The team may have given the repo up while this sat in the queue.
 	if r.owns != nil && !r.owns(project, repo) {
-		r.log.InfoContext(ctx, prTag+": repo no longer claimed by the team, skipping")
-		return nil, ctx, r.abort(ctx, key, kind, SkipRepoNotClaimed, prTag, httpCounter)
+		r.log.InfoContext(ctx, "repo no longer claimed by the team, skipping")
+		return nil, ctx, r.abort(ctx, key, kind, SkipRepoNotClaimed, httpCounter)
 	}
 
 	// 2. Author gate. The ignore list wins over the allow list inside
@@ -91,27 +91,27 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 			if ignored {
 				reason, why = r.ignoredWhy(author), SkipIgnoredAuthor
 			}
-			r.log.InfoContext(ctx, fmt.Sprintf("Skipping %s by %s (%s)", prTag, author, reason))
-			return nil, ctx, r.abort(ctx, key, kind, why, prTag, httpCounter)
+			r.log.InfoContext(ctx, "skipping PR by its author", "author", author, "reason", reason)
+			return nil, ctx, r.abort(ctx, key, kind, why, httpCounter)
 		}
 	}
 	// 3. A push by an ignored account (CI amending someone's PR) is not a
 	// reason to re-review; the author's next push is.
 	if !skipAuthorCheck && payload.Actor != nil && r.isIgnoredAuthor(payload.Actor.Name) {
-		r.log.InfoContext(ctx, fmt.Sprintf("Skipping %s: pushed by %s (%s)", prTag, payload.Actor.Name, r.ignoredWhy(payload.Actor.Name)))
-		return nil, ctx, r.abort(ctx, key, kind, SkipIgnoredAuthor, prTag, httpCounter)
+		r.log.InfoContext(ctx, "skipping PR by its pusher", "user", payload.Actor.Name, "reason", r.ignoredWhy(payload.Actor.Name))
+		return nil, ctx, r.abort(ctx, key, kind, SkipIgnoredAuthor, httpCounter)
 	}
 
 	// 4. Skip state. If the user removed our summary comment, or told
 	// noergler to stop, they want it to leave this PR alone.
-	if why := r.checkSkipState(ctx, key, prTag); why != SkipNone {
+	if why := r.checkSkipState(ctx, key); why != SkipNone {
 		if why == SkipRateLimitIgnored {
 			// A banner a Bitbucket blip lost is put back by the next push.
 			if st := r.skipState(ctx, key); st != nil {
 				r.placeRateLimitBanner(ctx, r.languageFor(ctx, author), key, st.ID, pr.FromRef.LatestCommit)
 			}
 		}
-		return nil, ctx, r.abort(ctx, key, kind, why, prTag, httpCounter)
+		return nil, ctx, r.abort(ctx, key, kind, why, httpCounter)
 	}
 
 	// Everything this run posts is in the author's language, whoever
@@ -125,31 +125,31 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 
 	// 5. Opt-out keyword in the branch name.
 	if keyword := r.cfg.OptOutBranchKeyword; r.optedOut(pr.FromRef.Branch()) {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: branch %q contains opt-out keyword %q, skipping review",
-			prTag, pr.FromRef.Branch(), keyword))
+		r.log.InfoContext(ctx, "branch contains the opt-out keyword, skipping review",
+			"source_branch", pr.FromRef.Branch(), "keyword", keyword)
 		// The pointer advances here: an opt-out branch is a stable state of
 		// the PR, not a transient failure.
 		prReviewID := r.upsert(ctx, upsert, pr.FromRef.LatestCommit)
 		r.postOrUpdateSummary(ctx, project, repo, pr.ID, prReviewID,
 			render.OptOutBranchSummary(l, keyword, pr.FromRef.Branch()))
-		return nil, ctx, r.abort(ctx, key, kind, SkipBranchOptOut, prTag, httpCounter)
+		return nil, ctx, r.abort(ctx, key, kind, SkipBranchOptOut, httpCounter)
 	}
 
 	// 5b. The SNAPSHOT task: no model, so before every guard that can end
 	// the run without a review (snapshottask.go).
-	r.checkSnapshotTask(ctx, pr, key, upsert, prTag, l)
+	r.checkSnapshotTask(ctx, pr, key, upsert, l)
 
 	md := r.fetchRepoInstructions(ctx, project, repo, pr.FromRef.LatestCommit, pr.ToRef.Branch())
 	repoInstructions := md.text
 
 	// tooLarge ends the run on an AGENTS.md of n tokens (guards 6a and 7):
 	// logged as given, the notice posted, the prior commit kept.
-	tooLarge := func(n int, logLine string) (*reviewPlan, context.Context, bool) {
-		r.log.InfoContext(ctx, logLine)
+	tooLarge := func(n int, msg string, args ...any) (*reviewPlan, context.Context, bool) {
+		r.log.InfoContext(ctx, msg, append(args, "rules_file", md.name, "tokens", n, "limit_tokens", r.cfg.AgentsMDMaxTokens)...)
 		prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
 		r.postOrUpdateSummary(ctx, project, repo, pr.ID, prReviewID,
 			render.AgentsMDTooLargeSummary(l, md.name, n, r.cfg.AgentsMDMaxTokens, r.cfg.AgentsMDCustomLink))
-		return nil, ctx, r.abort(ctx, key, kind, SkipAgentsMDTooLarge, prTag, httpCounter)
+		return nil, ctx, r.abort(ctx, key, kind, SkipAgentsMDTooLarge, httpCounter)
 	}
 
 	// 6a. AGENTS.md over the file cap: it exists and is far over any token
@@ -158,9 +158,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// Without a token limit it is merely unreadable: 6b.
 	if repoInstructions == "" && md.oversize > 0 && r.cfg.AgentsMDMaxTokens > 0 {
 		n := md.oversize / 4
-		return tooLarge(n, fmt.Sprintf(
-			"%s: %s over the file cap (%d bytes, ~%d tokens > %d), skipping review",
-			prTag, md.name, md.oversize, n, r.cfg.AgentsMDMaxTokens))
+		return tooLarge(n, "rules file over the file cap, skipping review", "size_bytes", md.oversize)
 	}
 
 	// 6b. AGENTS.md required and unreadable on every branch: a fault, like a
@@ -169,32 +167,30 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// too.
 	if repoInstructions == "" && (md.unknown || md.oversize > 0) && r.cfg.RequireAgentsMD {
 		if ctx.Err() == nil {
-			r.log.WarnContext(ctx, prTag+": "+md.name+" unreadable, not reviewed (the next push reviews this range too)")
+			r.log.WarnContext(ctx, "rules file unreadable, not reviewed (the next push reviews this range too)", "rules_file", md.name)
 			r.recordAttempt(ctx, store.Attempt{
 				Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 				Outcome: inference.OutcomeError.String(),
 			})
 		}
-		return nil, ctx, r.abort(ctx, key, kind, SkipNone, prTag, httpCounter)
+		return nil, ctx, r.abort(ctx, key, kind, SkipNone, httpCounter)
 	}
 
 	// 6. AGENTS.md required and absent. The prior commit stands: nothing of
 	// this push was reviewed, so the review that follows a fix covers it.
 	// An empty file is present: the review runs without project rules.
 	if repoInstructions == "" && !md.empty && r.cfg.RequireAgentsMD {
-		r.log.InfoContext(ctx, fmt.Sprintf(
-			"%s: no %s found on PR or target branch, skipping review (set REVIEW_REQUIRE_AGENTS_MD=false to override)", prTag, md.name))
+		r.log.InfoContext(ctx, "no rules file found on PR or target branch, skipping review (set REVIEW_REQUIRE_AGENTS_MD=false to override)",
+			"rules_file", md.name)
 		prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
 		r.postOrUpdateSummary(ctx, project, repo, pr.ID, prReviewID, render.AgentsMDMissingSummary(l, md.name))
-		return nil, ctx, r.abort(ctx, key, kind, SkipNoAgentsMD, prTag, httpCounter)
+		return nil, ctx, r.abort(ctx, key, kind, SkipNoAgentsMD, httpCounter)
 	}
 
 	// 7. AGENTS.md over the hard token limit.
 	if repoInstructions != "" && r.cfg.AgentsMDMaxTokens > 0 {
 		if n := r.tokens.Count(repoInstructions); n > r.cfg.AgentsMDMaxTokens {
-			return tooLarge(n, fmt.Sprintf(
-				"%s: %s too large (%d > %d tokens), skipping review (set REVIEW_AGENTS_MD_MAX_TOKENS=0 to disable the hard limit)",
-				prTag, md.name, n, r.cfg.AgentsMDMaxTokens))
+			return tooLarge(n, "rules file too large, skipping review (set REVIEW_AGENTS_MD_MAX_TOKENS=0 to disable the hard limit)")
 		}
 	}
 
@@ -207,15 +203,14 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		// below, and a log that disagrees with the posted comment
 		// about the number that paused reviews is worse than a log
 		// that is less precise than its neighbours.
-		r.log.InfoContext(ctx, fmt.Sprintf(
-			"%s: PR cost $%.2f >= limit $%.2f - skipping review (raise REVIEW_MAX_PR_COST_USD to go on)",
-			prTag, cumulative, r.cfg.MaxPRCostUSD))
+		r.log.InfoContext(ctx, "PR cost at the limit, skipping review (raise REVIEW_MAX_PR_COST_USD to go on)",
+			"cost_usd", logUSD(cumulative), "limit_usd", logUSD(r.cfg.MaxPRCostUSD))
 		prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
 		r.costLimitNotice(ctx, l, project, repo, pr.ID, prReviewID, cumulative, r.cfg.MaxPRCostUSD, true, false)
-		return nil, ctx, r.abort(ctx, key, kind, SkipCostCap, prTag, httpCounter)
+		return nil, ctx, r.abort(ctx, key, kind, SkipCostCap, httpCounter)
 	}
 
-	r.log.InfoContext(ctx, fmt.Sprintf("Starting review of %s by %s (branch: %s)", prTag, author, pr.FromRef.Branch()))
+	r.log.InfoContext(ctx, "starting review", "author", author, "source_branch", pr.FromRef.Branch())
 	started := time.Now()
 	sw := newStopwatch(started)
 
@@ -223,7 +218,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	lastReviewed, _ := r.priorCommit(ctx, key)
 
 	// 9. Incremental review when the event is a push and we have a pointer.
-	resolved, diffWhy, err := r.resolveDiff(ctx, payload, key, prTag, sourceCommit, lastReviewed, upsert, l)
+	resolved, diffWhy, err := r.resolveDiff(ctx, payload, key, sourceCommit, lastReviewed, upsert, l)
 	rawDiff, cumulativePR, incrementalFrom := resolved.raw, resolved.cumulative, resolved.incrementalFrom
 	sw.lap(stageDiff)
 	if err != nil || diffWhy != SkipNone {
@@ -236,11 +231,11 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 				Outcome: inference.OutcomeError.String(),
 			})
 		}
-		return nil, ctx, r.abort(ctx, key, kind, diffWhy, prTag, httpCounter)
+		return nil, ctx, r.abort(ctx, key, kind, diffWhy, httpCounter)
 	}
 
 	// The line counts are the whole PR's scope, taken before compression.
-	prep := r.prepareFiles(ctx, project, repo, rawDiff, sourceCommit, prTag)
+	prep := r.prepareFiles(ctx, project, repo, rawDiff, sourceCommit)
 	files, contentSkipped, oversized, diffAdded, diffRemoved := prep.files, prep.contentSkipped, prep.oversized, prep.added, prep.removed
 	// 13. Nothing reviewable after the content fetch. A diff that changes
 	// test screenshots and nothing else (a baseline refresh, the drift the
@@ -249,8 +244,8 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	diffHasShot := diff.HasScreenshot(rawDiff)
 	baselinesOnly := diffHasShot && r.llm.Vision()
 	if len(files) == 0 && !baselinesOnly {
-		r.log.InfoContext(ctx, prTag+" has no reviewable files after content fetch, skipping")
-		return nil, ctx, r.abort(ctx, key, kind, SkipNoReviewable, prTag, httpCounter)
+		r.log.InfoContext(ctx, "no reviewable files after content fetch, skipping")
+		return nil, ctx, r.abort(ctx, key, kind, SkipNoReviewable, httpCounter)
 	}
 
 	// Every reviewable changed file, size-gated ones included: the set the
@@ -270,16 +265,16 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		if cumulativePR.paths != nil {
 			paths = cumulativePR.paths
 		} else {
-			r.log.InfoContext(ctx, prTag+": nested "+md.name+" looked up for the push's paths only: the PR's diff was not read")
+			r.log.InfoContext(ctx, "nested rules files looked up for the push's paths only: the PR's diff was not read", "rules_file", md.name)
 		}
 	}
 	rootInstructions := repoInstructions
-	nested, nestedLeft, nestedIncomplete := r.fetchNestedAgentsMD(ctx, project, repo, sourceCommit, refID(pr.ToRef), prTag, md.name, paths)
+	nested, nestedLeft, nestedIncomplete := r.fetchNestedAgentsMD(ctx, project, repo, sourceCommit, refID(pr.ToRef), md.name, paths)
 	repoInstructions, nestedKept, nestedDropped := withNested(repoInstructions, nested, r.cfg.AgentsMDMaxTokens, r.tokens.Count)
 	nestedLeft = leftOver(nestedLeft, nestedDropped)
 	if len(nestedDropped) > 0 {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: left out over the %s limit of %d tokens: %s",
-			prTag, md.name, r.cfg.AgentsMDMaxTokens, strings.Join(nestedDropped, ", ")))
+		r.log.WarnContext(ctx, "nested rules files left out over the token limit", "rules_file", md.name,
+			"paths", strings.Join(nestedDropped, ", "), "limit_tokens", r.cfg.AgentsMDMaxTokens)
 	}
 
 	// 13c. Callers in files the PR does not change: one search, at most.
@@ -299,7 +294,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	default:
 		prFilesKnown = false
 	}
-	unchangedRefs := r.unchangedReferences(ctx, pr, key, prTag, diffParts(rawDiff), prFiles, prFilesKnown)
+	unchangedRefs := r.unchangedReferences(ctx, pr, key, diffParts(rawDiff), prFiles, prFilesKnown)
 	unchangedBlock := diff.RenderUnchangedReferences(unchangedRefs)
 
 	// 14. Small PRs get context expansion; large ones are compressed first.
@@ -309,21 +304,20 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		budget = max(0, budget-r.tokens.Count(unchangedBlock))
 	}
 	if diff.IsSmall(files, budget, r.template, r.tokens.Count, inference.FormatFileEntry, contextExpansionRatio) {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: small PR (%d files) - expanding context (before=%d, after=%d, dynamic=%v)",
-			prTag, len(files), r.cfg.DiffExtraLinesBefore, r.cfg.DiffExtraLinesAfter, r.cfg.DiffAllowDynamicContext))
+		r.log.InfoContext(ctx, "small PR, expanding context", "files", len(files),
+			"lines_before", r.cfg.DiffExtraLinesBefore, "lines_after", r.cfg.DiffExtraLinesAfter, "dynamic", r.cfg.DiffAllowDynamicContext)
 	} else {
 		compression := diff.Compress(files, budget, r.template, r.tokens.Count, inference.FormatFileEntry)
 		files = compression.IncludedFiles
 		otherModified = compression.OtherModifiedPaths
 		deletedPaths = compression.DeletedFilePaths
 		renamedPaths = compression.RenamedFilePaths
-		r.log.InfoContext(ctx, fmt.Sprintf(
-			"%s: large PR - compression applied: %d included, %d other_modified, %d deleted, %d renamed",
-			prTag, len(files), len(otherModified), len(deletedPaths), len(renamedPaths)))
+		r.log.InfoContext(ctx, "large PR, compression applied", "included", len(files),
+			"other_modified", len(otherModified), "deleted", len(deletedPaths), "renamed", len(renamedPaths))
 		if len(otherModified) > 0 {
 			// Named only in the prompt, so not reviewed: a count hides which.
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: %d file(s) over the %d-token budget are NOT reviewed, named to the model only: %s",
-				prTag, len(otherModified), budget, capPaths(otherModified)))
+			r.log.WarnContext(ctx, "files over the token budget are NOT reviewed, named to the model only",
+				"count", len(otherModified), "budget_tokens", budget, "paths", capPaths(otherModified))
 		}
 	}
 	// Before expansion: it adds context lines the count must not read.
@@ -333,25 +327,25 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 
 	// 15. Compression can drop everything.
 	if len(files) == 0 && !baselinesOnly {
-		r.log.InfoContext(ctx, prTag+" has no reviewable files after compression, skipping")
-		return nil, ctx, r.abort(ctx, key, kind, SkipNoReviewable, prTag, httpCounter)
+		r.log.InfoContext(ctx, "no reviewable files after compression, skipping")
+		return nil, ctx, r.abort(ctx, key, kind, SkipNoReviewable, httpCounter)
 	}
 	// What the prompt carries, file by file, after compression and
 	// expansion: the one place the per-file cost is visible.
-	sentLine, fileTokens := renderFilesSent(files, r.tokens.Count)
-	r.log.InfoContext(ctx, prTag+": "+sentLine)
+	sent, fileTokens := renderFilesSent(files, r.tokens.Count)
+	r.log.InfoContext(ctx, "files sent", sent...)
 	sw.lap(stageFiles)
 
 	// 16. Cross-file context, Jira, previously-posted findings.
 	relationships := diff.BuildRelationships(files)
 	crossFile := diff.RenderRelationships(relationships)
 	if crossFile != "" {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: cross-file context: %d relationship(s)", prTag, len(relationships)))
+		r.log.InfoContext(ctx, "cross-file context built", "relationships", len(relationships))
 	}
 
-	ticket, parentTicket, jiraDown := r.fetchTicket(ctx, pr.FromRef.Branch(), pr.Title, prTag)
+	ticket, parentTicket, jiraDown := r.fetchTicket(ctx, pr.FromRef.Branch(), pr.Title)
 	ticketContext := ticketContextFor(ticket, parentTicket, jiraDown)
-	prDescription := r.prDescription(ctx, prTag, pr)
+	prDescription := r.prDescription(ctx, pr)
 
 	// Not safeDB: its fallback "none" would post a PR summary with no
 	// earlier findings and an approve over open ones. Unreadable, the
@@ -359,7 +353,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	existing, err := r.store.ExistingFindings(ctx, key)
 	existingUnknown := err != nil
 	if existingUnknown {
-		r.log.WarnContext(ctx, prTag+": earlier findings unreadable, the PR summary lists this run's only", logging.Err(err))
+		r.log.WarnContext(ctx, "earlier findings unreadable, the PR summary lists this run's only", logging.Err(err))
 	}
 	// Thread state, once, for everything after. A finding whose thread was
 	// resolved or deleted on the PR is settled (user, 2026-10-28): the
@@ -367,7 +361,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// claimed fixed), dedupe still holds its repeat back, and the summary's
 	// list and verdict leave it out. One whose suggestion the author
 	// applied is fixed: out of all of it, retired in post.
-	existing, applied, _ := r.closeThreads(ctx, key, prTag, existing, maxThreadChecks, false)
+	existing, applied, _ := r.closeThreads(ctx, key, existing, maxThreadChecks, false)
 	// The root's rules from the target branch, never the PR's own: the
 	// branch a rule gates must not lift it. A rule no longer marked blocks
 	// nothing: its open tasks go.
@@ -377,17 +371,17 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// The nested files' rules join them, from the PR head (blockingRules):
 	// every file found, one left out of the prompt over the token limit too,
 	// since its rules still hold.
-	blockingRules, markedRules, blockingFacts := r.blockingRules(ctx, prTag, md.name, pr.ToRef.Branch(), rulesRead, rulesMD, nested)
-	existing = r.retireRemovedRules(ctx, key, prTag, sourceCommit, md.name, existing, markedRules, rulesRead != rootUnreadable)
+	blockingRules, markedRules, blockingFacts := r.blockingRules(ctx, md.name, pr.ToRef.Branch(), rulesRead, rulesMD, nested)
+	existing = r.retireRemovedRules(ctx, key, sourceCommit, md.name, existing, markedRules, rulesRead != rootUnreadable)
 	// Only an incremental review may retire a finding: on a full one every
 	// PR line is an added line, the buggy one too, so nothing would prove a
 	// fix. No id listed, nothing to claim.
-	posted := r.trimPreviouslyPosted(ctx, prTag, existing, budget, incrementalFrom != "")
+	posted := r.trimPreviouslyPosted(ctx, existing, budget, incrementalFrom != "")
 	// Incremental only: a full review's subject is the whole PR, so a draft
 	// recovers nothing and its stale parts win (mimo kept a reverted part).
 	previousOverview := ""
 	if incrementalFrom != "" {
-		previousOverview = r.previousOverview(ctx, key, prTag)
+		previousOverview = r.previousOverview(ctx, key)
 	}
 	sw.lap(stageContext)
 	listed := map[int64]bool{}
@@ -418,7 +412,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		PreviousOverview:      previousOverview,
 		Language:              l,
 	}, r.tokens.Count)
-	r.logPromptComposition(ctx, prTag, assembled, incrementalFrom != "")
+	r.logPromptComposition(ctx, assembled, incrementalFrom != "")
 
 	// The whole PR's screenshots, read from its changes only when this diff
 	// or the whole PR's names one: a PR without any costs no call.
@@ -428,7 +422,7 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// removed or reverted.
 	var visualPlan visualPlan
 	if diffHasShot || (incrementalFrom != "" && (cumulativePR.scope == nil || cumulativePR.hasScreenshot)) {
-		visualPlan = r.prepareVisual(ctx, key, prTag, sourceCommit, r.visualRoom(assembled.PromptTokens))
+		visualPlan = r.prepareVisual(ctx, key, sourceCommit, r.visualRoom(assembled.PromptTokens))
 	}
 
 	detail := &store.Pipeline{
@@ -499,7 +493,6 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		project:         project,
 		repo:            repo,
 		prID:            pr.ID,
-		prTag:           prTag,
 		upsert:          upsert,
 		sourceCommit:    sourceCommit,
 		incrementalFrom: incrementalFrom,
@@ -565,12 +558,12 @@ func (r *Reviewer) infer(ctx context.Context, plan *reviewPlan) inference.Review
 // comments, the rows and the summary. It runs on the review worker, so every
 // Bitbucket call here is still one at a time.
 func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
-	defer r.logHTTPTotals(ctx, plan.prTag, plan.counter)
+	defer r.logHTTPTotals(ctx, plan.counter)
 	result := plan.result
 	// Since the call: the wait to get back onto the review worker.
 	plan.sw.lap(stageToPost)
 
-	key, prTag, upsert := plan.key, plan.prTag, plan.upsert
+	key, upsert := plan.key, plan.upsert
 	project, repo, sourceCommit := plan.project, plan.repo, plan.sourceCommit
 	started := plan.started
 	applied, existing := splitApplied(plan.existing)
@@ -580,14 +573,14 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// branch decides before any request, and a call that never got that far
 	// would otherwise log an absent cost for a call nobody answered.
 	if result.Cost.Answered {
-		r.logCost(ctx, prTag, result.Cost)
+		r.logCost(ctx, "review", result.Cost)
 	}
 
 	// Given up during inference: posting would comment on a repo the team
 	// left and re-create the PR row its removal purged. The call was paid
 	// for, so the attempt carries its cost.
 	if r.owns != nil && !r.owns(project, repo) {
-		r.log.InfoContext(ctx, prTag+": repo no longer claimed by the team, not posting")
+		r.log.InfoContext(ctx, "repo no longer claimed by the team, not posting")
 		r.recordAttempt(ctx, store.Attempt{
 			Key: key, TeamSlug: r.TeamSlug, Kind: runKind(plan.mention),
 			Outcome: "skipped", Reason: string(SkipRepoNotClaimed),
@@ -603,7 +596,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// 19b. OutcomeError is NOT one of them: a non-overflow API error is only
 	// logged. No upsert, no notice, no run row.
 	if result.Outcome != inference.OutcomeOK {
-		attemptID := r.handleNonOK(ctx, plan.lang, result, key, runKind(plan.mention), prTag, sourceCommit, upsert,
+		attemptID := r.handleNonOK(ctx, plan.lang, result, key, runKind(plan.mention), sourceCommit, upsert,
 			plan.promptTokens+plan.visual.tokens)
 		r.finishDetail(ctx, plan, attemptID, stageRecordSum)
 		return
@@ -614,12 +607,12 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	var stripped int
 	result.Review, stripped = inference.NewRuleIDStripper(plan.blockingRules).Review(result.Review)
 	if stripped > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d text(s) named a blocking rule by its id, the id taken out", prTag, stripped))
+		r.log.InfoContext(ctx, "texts named a blocking rule by its id, the id taken out", "count", stripped)
 	}
 
 	// 20. Drop findings whose evidence or line the prompt's diffs do not
 	// bear out, then dedup against what earlier runs already posted.
-	v := r.validateFindings(ctx, prTag, result.Review.Findings, plan.anchors)
+	v := r.validateFindings(ctx, result.Review.Findings, plan.anchors)
 	// Fixed claims first: a finding this run retires is no reason to drop a
 	// new one on its line as a repeat. A half fix then posts what is left
 	// and resolves the old thread; a response that re-reports the very bug
@@ -641,25 +634,25 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// the in-diff rule, and only ever shown on the run page.
 	pre, preDropped := inference.ValidatePreExisting(result.Review.PreExisting, plan.anchors, plan.prAdded)
 	if plan.preUnknown && len(pre) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d pre-existing bug(s) dropped: the PR's history could not be read", prTag, len(pre)))
+		r.log.InfoContext(ctx, "pre-existing bugs dropped: the PR's history could not be read", "count", len(pre))
 		pre = nil
 	}
 	for _, d := range preDropped {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: pre-existing bug on %s:%d dropped: %s",
-			prTag, d.Bug.File, d.Bug.Line, d.Reason))
+		r.log.InfoContext(ctx, "pre-existing bug dropped",
+			"file", d.Bug.File, "line", d.Bug.Line, "reason", d.Reason)
 	}
 	for _, b := range pre {
 		plan.detail.PreExisting = append(plan.detail.PreExisting, store.PreExistingBug{
 			File: b.File, Line: b.Line, Headline: b.Headline, Explanation: b.Explanation, Evidence: b.Evidence})
 	}
 	if len(pre) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d pre-existing bug(s) recorded for the run page, not posted", prTag, len(pre)))
+		r.log.InfoContext(ctx, "pre-existing bugs recorded for the run page, not posted", "count", len(pre))
 	}
 	// Where to read first: summary only, never a finding, never the
 	// verdict. A place the diff does not show is dropped with its reason.
 	focus, focusDropped := inference.ValidateFocus(result.Review.Focus, plan.anchors, plan.history)
 	for _, d := range focusDropped {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: review focus on %s:%d dropped: %s", prTag, d.Item.File, d.Item.Line, d.Reason))
+		r.log.InfoContext(ctx, "review focus dropped", "file", d.Item.File, "line", d.Item.Line, "reason", string(d.Reason))
 	}
 	// The model's blocking claims, checked by code; capTasks settles the
 	// cap and the switches on what is no repeat, before the sort, so only a
@@ -676,19 +669,19 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	repeats = append(repeats, held...)
 	for _, f := range repeats {
 		plan.detail.Decisions = append(plan.detail.Decisions, decision(f, "repeat", ""))
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: finding on %s:%d (%s) already posted by an earlier run, not posted again",
-			prTag, f.File, f.Line, f.Severity))
+		r.log.InfoContext(ctx, "finding already posted by an earlier run, not posted again",
+			"file", f.File, "line", f.Line, "severity", f.Severity)
 	}
-	r.logBlockingNotPosted(ctx, prTag, plan.detail, repeats, "repeat")
+	r.logBlockingNotPosted(ctx, plan.detail, repeats, "repeat")
 	// 21. Sort by severity and cap.
 	findings, cut := sortAndLimit(deduped, r.cfg.MaxComments)
 	if len(cut) > 0 {
 		for _, f := range cut {
 			plan.detail.Decisions = append(plan.detail.Decisions, decision(f, "cut", ""))
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: finding on %s:%d (%s) over the %d-comment cap, not posted",
-				prTag, f.File, f.Line, f.Severity, r.cfg.MaxComments))
+			r.log.InfoContext(ctx, "finding over the comment cap, not posted",
+				"file", f.File, "line", f.Line, "severity", f.Severity, "limit", r.cfg.MaxComments)
 		}
-		r.logBlockingNotPosted(ctx, prTag, plan.detail, cut, "cut")
+		r.logBlockingNotPosted(ctx, plan.detail, cut, "cut")
 	}
 	// The verdict follows the PR summary's findings, both halves, once. The
 	// new ones uncapped: a finding over the comment cap is still a finding
@@ -701,13 +694,14 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	}
 	droppedClaims := decideBlocking(dropped, plan.blockingRules)
 	capTasks(droppedClaims, r.tasksOn()) // logged as a kept claim would be
-	r.logBlockingNotPosted(ctx, prTag, plan.detail, droppedClaims, "dropped")
+	r.logBlockingNotPosted(ctx, plan.detail, droppedClaims, "dropped")
 	reviewSummary := inference.SettleVerdict(result.Review.Summary, earlierOpen, deduped, dropped,
 		!plan.existingUnknown, plan.lang)
 	plan.detail.Verdict = &store.VerdictChange{Model: result.Review.Summary.VerdictDecision, Posted: reviewSummary.VerdictDecision}
 	if was := result.Review.Summary.VerdictDecision; was != reviewSummary.VerdictDecision {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: verdict %s -> %s to match the PR summary's list: %d earlier open, %d new, %d dropped",
-			prTag, was, reviewSummary.VerdictDecision, len(earlierOpen), len(deduped), len(v.Dropped)))
+		r.log.InfoContext(ctx, "verdict changed to match the PR summary's list",
+			"model_verdict", was, "verdict", reviewSummary.VerdictDecision,
+			"earlier_open", len(earlierOpen), "new", len(deduped), "dropped", len(v.Dropped))
 	}
 
 	plan.sw.lap(stageValidate)
@@ -721,7 +715,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// from the slice length.
 	labels := render.CriterionLabels(plan.ticket, plan.parentTicket)
 	postedIDs, postedCount, failed := r.postInlineComments(ctx, plan.lang, labels, project, repo, plan.prID, findings)
-	r.logBlocking(ctx, prTag, plan.detail, findings, postedIDs)
+	r.logBlocking(ctx, plan.detail, findings, postedIDs)
 	// The summary counts and marks only tasks known to be on the PR: a
 	// failed post may or may not have left one (postInlineComments), so it
 	// is listed as a plain finding there. Its outcome stays as logged.
@@ -847,27 +841,19 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	if prReviewID != 0 {
 		kind := offerNone
 		if cumulativeCost == nil || *cumulativeCost < r.cfg.MaxPRCostUSD {
-			kind = r.conflictOffer(ctx, key, prTag, plan.offer)
+			kind = r.conflictOffer(ctx, key, plan.offer)
 		}
-		r.noteConflictOffer(ctx, key, prReviewID, prTag, plan.lang, plan.offer, kind)
+		r.noteConflictOffer(ctx, key, prReviewID, plan.lang, plan.offer, kind)
 	}
 
-	parts := []string{
-		fmt.Sprintf("Review of %s completed in %.1fs", prTag, elapsed.Seconds()),
-		render.Plural(len(findings), "issue"),
-		render.Plural(postedCount, "comment") + " posted",
-	}
-	if failed > 0 {
-		parts = append(parts, fmt.Sprintf("%d failed", failed))
-	}
 	// Token accounting on the completion line. An endpoint that reports no
 	// usage leaves these zero, which is worth seeing as such rather than
 	// omitting.
 	c := result.Cost
-	parts = append(parts, fmt.Sprintf("%d in (%d cached) + %d out = %d tokens",
-		c.PromptTokens, c.CachedTokens, c.CompletionTokens,
-		c.PromptTokens+c.CompletionTokens))
-	r.log.InfoContext(ctx, strings.Join(parts, " - "))
+	r.log.InfoContext(ctx, "review completed", "took", elapsed,
+		"issues", len(findings), "comments_posted", postedCount, "comments_failed", failed,
+		"prompt_tokens", c.PromptTokens, "cached_tokens", c.CachedTokens,
+		"completion_tokens", c.CompletionTokens, "tokens", c.PromptTokens+c.CompletionTokens)
 }
 
 // checkSkipState reports why the review may not proceed, SkipNone when it
@@ -879,7 +865,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 // the user deleted it, which is the backstop for repos not subscribed to
 // pr:comment:deleted. Any other status, or a network failure, falls THROUGH
 // to the review: never silence a live PR on a transient fault.
-func (r *Reviewer) checkSkipState(ctx context.Context, key store.PRKey, prTag string) SkipReason {
+func (r *Reviewer) checkSkipState(ctx context.Context, key store.PRKey) SkipReason {
 	state := safeDB(ctx, r.log, "GetSkipState", func() (*store.SkipState, error) {
 		return r.store.GetSkipState(ctx, key)
 	})
@@ -887,15 +873,15 @@ func (r *Reviewer) checkSkipState(ctx context.Context, key store.PRKey, prTag st
 		return SkipNone
 	}
 	if state.Stopped() {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: PR stopped by %s - skipping", prTag, state.StoppedBy))
+		r.log.InfoContext(ctx, "PR stopped, skipping", "stopped_by", state.StoppedBy)
 		return SkipStoppedPR
 	}
 	if state.RateLimitIgnored() {
-		r.log.InfoContext(ctx, prTag+": PR ignored (rate limit exceeded twice on a large prompt) - skipping")
+		r.log.InfoContext(ctx, "PR ignored (rate limit exceeded twice on a large prompt), skipping")
 		return SkipRateLimitIgnored
 	}
 	if state.IgnoredAt != nil {
-		r.log.InfoContext(ctx, prTag+": PR ignored (summary comment removed) - skipping")
+		r.log.InfoContext(ctx, "PR ignored (summary comment removed), skipping")
 		return SkipIgnoredPR
 	}
 	if state.Summary == nil {
@@ -908,15 +894,15 @@ func (r *Reviewer) checkSkipState(ctx context.Context, key store.PRKey, prTag st
 	}
 	if status := bitbucket.Status(err); status == http.StatusNotFound {
 		safeDBErr(ctx, r.log, "MarkIgnored", func() error { return r.store.MarkIgnored(ctx, key) })
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: summary comment %d was deleted - ignoring PR from now on",
-			prTag, state.Summary.ID))
+		r.log.InfoContext(ctx, "summary comment was deleted, ignoring PR from now on",
+			"comment_id", state.Summary.ID)
 		return SkipIgnoredPR
 	} else if status != 0 {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: could not verify summary comment %d (HTTP %d) - proceeding",
-			prTag, state.Summary.ID, status))
+		r.log.WarnContext(ctx, "could not verify summary comment, proceeding",
+			"comment_id", state.Summary.ID, "status", status)
 		return SkipNone
 	}
-	r.log.WarnContext(ctx, prTag+": summary-comment check failed - proceeding")
+	r.log.WarnContext(ctx, "summary-comment check failed, proceeding", "comment_id", state.Summary.ID, logging.Err(err))
 	return SkipNone
 }
 
@@ -954,7 +940,7 @@ const (
 // had to return, so the two commonest skips in the whole pipeline were
 // invisible to anything but the log, and a zero why could not tell a fault
 // from any other stop.
-func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, key store.PRKey, prTag, sourceCommit, lastReviewed string, upsert store.PRUpsert, l lang.Lang) (res resolvedDiff, why SkipReason, err error) {
+func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, key store.PRKey, sourceCommit, lastReviewed string, upsert store.PRUpsert, l lang.Lang) (res resolvedDiff, why SkipReason, err error) {
 	project, repo, prID := key.Project, key.Repo, key.PRID
 	isIncremental := false
 	loss := lossNone
@@ -962,8 +948,8 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 	if payload.EventKey == webhook.EventFromRefUpdated && lastReviewed != "" && sourceCommit != "" {
 		// 9. Same SHA: nothing changed (a retrigger or a no-op force push).
 		if sourceCommit == lastReviewed {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: HEAD unchanged since last review (%s), skipping",
-				prTag, render.ShortSHA(sourceCommit, 10)))
+			r.log.InfoContext(ctx, "HEAD unchanged since last review, skipping",
+				"commit", render.ShortSHA(sourceCommit, 10))
 			return resolvedDiff{}, SkipHeadUnchanged, nil
 		}
 		incDiff, err := r.bitbucket.FetchCommitDiff(ctx, project, repo, prID, lastReviewed, sourceCommit)
@@ -976,28 +962,27 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 			if errors.Is(err, bitbucket.ErrHistoryRewritten) {
 				loss = lossRewritten
 			}
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: incremental diff unavailable (%v) - running full review", prTag, err))
+			r.log.InfoContext(ctx, "incremental diff unavailable, running full review", logging.Err(err))
 		case errors.As(err, new(*bitbucket.ContentTooLarge)):
 			// A decision, not a fault. The full diff is usually larger and
 			// takes the too-large path below, but not always: a push that
 			// deletes a big file the PR added nets out in the full diff.
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: incremental diff too large (%v) - running full review", prTag, err))
+			r.log.InfoContext(ctx, "incremental diff too large, running full review", logging.Err(err))
 		case err != nil:
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: incremental diff failed unexpectedly, falling back to full review: %v", prTag, err))
+			r.log.WarnContext(ctx, "incremental diff failed unexpectedly, falling back to full review", logging.Err(err))
 		case strings.TrimSpace(incDiff) != "":
 			res.raw = incDiff
 			isIncremental = true
 			res.incrementalFrom = lastReviewed
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: incremental review %s..%s",
-				prTag, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
+			r.log.InfoContext(ctx, "incremental review",
+				"last_commit", render.ShortSHA(lastReviewed, 10), "commit", render.ShortSHA(sourceCommit, 10))
 		default:
 			// HEAD moved but the range diff is empty: a rebase to an identical
 			// tree, or a Bitbucket edge case. Never silently skip when the
 			// SHA actually changed: only the PR diff check below may.
 			loss = lossEmptyRange
-			r.log.WarnContext(ctx, fmt.Sprintf(
-				"%s: HEAD moved %s -> %s but the incremental diff is empty - falling back to full review to avoid missing changes",
-				prTag, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
+			r.log.WarnContext(ctx, "HEAD moved but the incremental diff is empty, falling back to full review to avoid missing changes",
+				"last_commit", render.ShortSHA(lastReviewed, 10), "commit", render.ShortSHA(sourceCommit, 10))
 		}
 	}
 
@@ -1007,11 +992,11 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 	// as much as the whole PR.
 	switch {
 	case payload.EventKey != webhook.EventFromRefUpdated:
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: full review (event %s is not a push)", prTag, payload.EventKey))
+		r.log.InfoContext(ctx, "full review", "reason", "the event is not a push", "event", payload.EventKey)
 	case lastReviewed == "":
-		r.log.InfoContext(ctx, prTag+": full review (no prior reviewed commit)")
+		r.log.InfoContext(ctx, "full review", "reason", "no prior reviewed commit")
 	case sourceCommit == "":
-		r.log.InfoContext(ctx, prTag+": full review (payload carries no source commit)")
+		r.log.InfoContext(ctx, "full review", "reason", "payload carries no source commit")
 	}
 
 	if !isIncremental {
@@ -1020,18 +1005,18 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 		if errors.As(err, &tooLarge) {
 			// 10. Nothing in this push was reviewed, so the next push must
 			// not go incremental from it.
-			r.logDiffTooLarge(ctx, prTag, project, repo, prID, err, tooLarge)
+			r.logDiffTooLarge(ctx, project, repo, prID, err, tooLarge)
 			prReviewID, _ := r.upsertKeepingPrior(ctx, upsert, key)
 			r.postOrUpdateSummary(ctx, project, repo, prID, prReviewID, render.DiffTooLargeSummary(l, tooLarge.Limit))
 			return resolvedDiff{}, SkipDiffTooLarge, nil
 		}
 		if err != nil {
-			r.log.ErrorContext(ctx, fmt.Sprintf("%s: failed to fetch PR diff: %v", prTag, err))
+			r.log.ErrorContext(ctx, "failed to fetch PR diff", logging.Err(err))
 			return resolvedDiff{}, SkipNone, err
 		}
 		// 11. An empty diff is nothing to review.
 		if strings.TrimSpace(full) == "" {
-			r.log.InfoContext(ctx, prTag+" has empty diff, skipping")
+			r.log.InfoContext(ctx, "PR has an empty diff, skipping")
 			return resolvedDiff{}, SkipEmptyDiff, nil
 		}
 		sha := diff.Fingerprint(full)
@@ -1049,12 +1034,12 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 				return r.store.ReviewedDiffSHA256(ctx, key)
 			})
 			if stored != "" && stored == sha {
-				r.log.InfoContext(ctx, fmt.Sprintf("%s: %s: PR diff unchanged since the review of %s, %s not reviewed",
-					prTag, SkipPRDiffUnchanged, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
-				fp := r.reviewedFingerprint(ctx, key, prTag, sourceCommit, sha)
+				r.log.InfoContext(ctx, "PR diff unchanged since the last review, not reviewed", "reason", string(SkipPRDiffUnchanged),
+					"last_commit", render.ShortSHA(lastReviewed, 10), "commit", render.ShortSHA(sourceCommit, 10))
+				fp := r.reviewedFingerprint(ctx, key, sourceCommit, sha)
 				if fp == nil {
-					r.log.InfoContext(ctx, fmt.Sprintf("%s: pointer stays at %s: the PR's head is not confirmed as %s, the newer push decides",
-						prTag, render.ShortSHA(lastReviewed, 10), render.ShortSHA(sourceCommit, 10)))
+					r.log.InfoContext(ctx, "pointer stays: the PR's head is not confirmed, the newer push decides",
+						"last_commit", render.ShortSHA(lastReviewed, 10), "commit", render.ShortSHA(sourceCommit, 10))
 					return resolvedDiff{}, SkipPRDiffUnchanged, nil
 				}
 				upsert.ReviewedDiffSHA256 = fp
@@ -1064,7 +1049,7 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 		}
 		return resolvedDiff{
 			raw:         full,
-			diffSHA:     r.reviewedFingerprint(ctx, key, prTag, sourceCommit, sha),
+			diffSHA:     r.reviewedFingerprint(ctx, key, sourceCommit, sha),
 			rewriteFull: loss == lossRewritten,
 		}, SkipNone, nil
 	}
@@ -1072,26 +1057,26 @@ func (r *Reviewer) resolveDiff(ctx context.Context, payload *webhook.Payload, ke
 	// 12. The cumulative PR diff is cross-file context for an incremental
 	// review, so the model can check invariants split across commits. Best
 	// effort: a failure here must not block the review.
-	res.cumulative = r.fetchCumulativeDiff(ctx, key, prTag, res.raw)
-	res.diffSHA = r.reviewedFingerprint(ctx, key, prTag, sourceCommit, res.cumulative.fingerprint)
+	res.cumulative = r.fetchCumulativeDiff(ctx, key, res.raw)
+	res.diffSHA = r.reviewedFingerprint(ctx, key, sourceCommit, res.cumulative.fingerprint)
 	return res, SkipNone, nil
 }
 
 // reviewedFingerprint is sha as it may be stored with sourceCommit: nil
 // unless the PR's head is still that commit, since a push after the webhook
 // is in the diff just fetched. One change set read; none for an empty sha.
-func (r *Reviewer) reviewedFingerprint(ctx context.Context, key store.PRKey, prTag, sourceCommit, sha string) *string {
+func (r *Reviewer) reviewedFingerprint(ctx context.Context, key store.PRKey, sourceCommit, sha string) *string {
 	if sha == "" || sourceCommit == "" {
 		return nil
 	}
 	cs, err := r.bitbucket.FetchPRChangeSet(ctx, key.Project, key.Repo, key.PRID)
 	switch {
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: PR diff fingerprint not kept: the PR's head did not fetch: %v", prTag, err))
+		r.log.WarnContext(ctx, "PR diff fingerprint not kept: the PR's head did not fetch", logging.Err(err))
 		return nil
 	case cs.ToHash != sourceCommit:
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: PR diff fingerprint not kept: the PR's head is %q, not %s",
-			prTag, render.ShortSHA(cs.ToHash, 10), render.ShortSHA(sourceCommit, 10)))
+		r.log.InfoContext(ctx, "PR diff fingerprint not kept: the PR's head is another commit",
+			"head_commit", render.ShortSHA(cs.ToHash, 10), "commit", render.ShortSHA(sourceCommit, 10))
 		return nil
 	}
 	return &sha
@@ -1112,16 +1097,16 @@ func (r *Reviewer) reviewedFingerprint(ctx context.Context, key store.PRKey, prT
 //
 // promptTokens is what the call was sent, the fit check's count. Returns
 // the attempt id, for the run's detail record.
-func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inference.ReviewResult, key store.PRKey, kind store.RunKind, prTag, sourceCommit string, upsert store.PRUpsert, promptTokens int) int64 {
+func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inference.ReviewResult, key store.PRKey, kind store.RunKind, sourceCommit string, upsert store.PRUpsert, promptTokens int) int64 {
 	short := shortOrUnknown(sourceCommit, lang.EN) // logs stay English
 	project, repo, prID := key.Project, key.Repo, key.PRID
 
 	if result.Outcome == inference.OutcomeRateLimited {
-		return r.handleRateLimited(ctx, l, result, key, kind, prTag, sourceCommit, upsert, promptTokens)
+		return r.handleRateLimited(ctx, l, result, key, kind, sourceCommit, upsert, promptTokens)
 	}
 
 	if result.Outcome == inference.OutcomeError {
-		r.log.ErrorContext(ctx, fmt.Sprintf("Review of %s failed: %v", prTag, result.Err))
+		r.log.ErrorContext(ctx, "review failed", logging.Err(result.Err))
 		// A stream cut after its usage was billed: its cost rides the
 		// attempt like any other billed call without a run row.
 		return r.recordAttempt(ctx, store.Attempt{
@@ -1139,14 +1124,12 @@ func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inferenc
 	timeout := r.llm.TimeoutOf(result.Err)
 	switch result.Outcome {
 	case inference.OutcomeTimedOut:
-		r.log.ErrorContext(ctx, fmt.Sprintf("Review of %s aborted - no response within %.0fs (commit %s)",
-			prTag, timeout.Seconds(), short))
+		r.log.ErrorContext(ctx, "review aborted, no response in time",
+			"timeout", timeout, "commit", short)
 	case inference.OutcomeUnparseable:
-		r.log.ErrorContext(ctx, fmt.Sprintf(
-			"Review of %s aborted - model returned an unparseable/refused response (commit %s)", prTag, short))
+		r.log.ErrorContext(ctx, "review aborted, model returned an unparseable/refused response", "commit", short)
 	case inference.OutcomeTooLarge:
-		r.log.ErrorContext(ctx, fmt.Sprintf(
-			"Review of %s skipped - PR too large for the model's context window (commit %s)", prTag, short))
+		r.log.ErrorContext(ctx, "review skipped, PR too large for the model's context window", "commit", short)
 	}
 	r.failureNoticeFor(ctx, result.Outcome, timeout, l, project, repo, prID, prReviewID, sourceCommit, prior)
 
@@ -1173,11 +1156,11 @@ const rateLimitIgnoreAfter = 2
 // summary, or posts it as the summary when there is none yet. A prompt at
 // or below the threshold never counts: load from other teams must never
 // ignore a normal PR.
-func (r *Reviewer) handleRateLimited(ctx context.Context, l lang.Lang, result inference.ReviewResult, key store.PRKey, kind store.RunKind, prTag, sourceCommit string, upsert store.PRUpsert, promptTokens int) int64 {
+func (r *Reviewer) handleRateLimited(ctx context.Context, l lang.Lang, result inference.ReviewResult, key store.PRKey, kind store.RunKind, sourceCommit string, upsert store.PRUpsert, promptTokens int) int64 {
 	short := shortOrUnknown(sourceCommit, lang.EN) // logs stay English
 	threshold := r.llm.TrustThreshold()
-	r.log.WarnContext(ctx, fmt.Sprintf("Review of %s rate limited (commit %s, %d prompt tokens, threshold %d): %v",
-		prTag, short, promptTokens, threshold, result.Err))
+	r.log.WarnContext(ctx, "review rate limited", "commit", short,
+		"prompt_tokens", promptTokens, "threshold_tokens", threshold, logging.Err(result.Err))
 	attemptID := r.recordAttempt(ctx, store.Attempt{
 		Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 		Outcome:     result.Outcome.String(),
@@ -1194,8 +1177,7 @@ func (r *Reviewer) handleRateLimited(ctx context.Context, l lang.Lang, result in
 	n := safeDB(ctx, r.log, "IncRateLimitFailures", func() (int, error) {
 		return r.store.IncRateLimitFailures(ctx, key)
 	})
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: rate-limited review above the trust threshold, %d of %d",
-		prTag, n, rateLimitIgnoreAfter))
+	r.log.InfoContext(ctx, "rate-limited review above the trust threshold", "count", n, "limit", rateLimitIgnoreAfter)
 	if n < rateLimitIgnoreAfter {
 		return attemptID
 	}
@@ -1203,10 +1185,10 @@ func (r *Reviewer) handleRateLimited(ctx context.Context, l lang.Lang, result in
 	// The store first: a banner announcing an ignore the store never
 	// recorded would be a lie the next push contradicts.
 	if err := r.store.MarkRateLimited(ctx, key); err != nil {
-		r.log.ErrorContext(ctx, fmt.Sprintf("%s: PR not ignored, rate-limit mark failed (nothing posted): %v", prTag, err))
+		r.log.ErrorContext(ctx, "PR not ignored, rate-limit mark failed (nothing posted)", logging.Err(err))
 		return attemptID
 	}
-	r.log.InfoContext(ctx, prTag+": PR ignored: rate limit exceeded twice on a large prompt")
+	r.log.InfoContext(ctx, "PR ignored: rate limit exceeded twice on a large prompt")
 	r.placeRateLimitBanner(ctx, l, key, prReviewID, sourceCommit)
 	return attemptID
 }
@@ -1251,13 +1233,13 @@ const jiraLookupTimeout = 10 * time.Second
 // token, timing out, or the team's own token unusable. The review goes on
 // without the ticket check (or with the child alone when only its parent
 // failed) and the summary says so; no retry, the next review asks Jira again.
-func (r *Reviewer) fetchTicket(ctx context.Context, branch, title, prTag string) (ticket, parent *jira.Ticket, jiraDown bool) {
+func (r *Reviewer) fetchTicket(ctx context.Context, branch, title string) (ticket, parent *jira.Ticket, jiraDown bool) {
 	if !r.jiraEnabled() {
 		return nil, nil, false
 	}
 	id := extractTicketID(branch, title)
 	if id == "" {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: no Jira key in branch %q or title, reviewing without ticket context", prTag, branch))
+		r.log.InfoContext(ctx, "no Jira key in branch or title, reviewing without ticket context", "source_branch", branch)
 		return nil, nil, false
 	}
 	lctx, cancel := context.WithTimeout(ctx, jiraLookupTimeout)
@@ -1268,17 +1250,17 @@ func (r *Reviewer) fetchTicket(ctx context.Context, branch, title, prTag string)
 		// The review was stopped mid-call, not Jira: no outage to report.
 		return nil, nil, false
 	case err != nil && ticket != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: linked Jira ticket %s, its parent failed, reviewing without it: %v", prTag, id, err))
+		r.log.WarnContext(ctx, "linked Jira ticket, its parent failed, reviewing without it", "ticket", id, logging.Err(err))
 		return ticket, nil, true
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: Jira lookup for %s failed, reviewing without the ticket check: %v", prTag, id, err))
+		r.log.WarnContext(ctx, "Jira lookup failed, reviewing without the ticket check", "ticket", id, logging.Err(err))
 		return nil, nil, true
 	}
 	if ticket != nil {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: linked Jira ticket %s", prTag, id))
+		r.log.InfoContext(ctx, "linked Jira ticket", "ticket", id)
 	} else {
 		// Not an error: the key came off a branch name and may be noise.
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: Jira ticket %s not readable, reviewing without ticket context", prTag, id))
+		r.log.InfoContext(ctx, "Jira ticket not readable, reviewing without ticket context", "ticket", id)
 	}
 	return ticket, parent, false
 }
@@ -1291,7 +1273,7 @@ func (r *Reviewer) fetchTicket(ctx context.Context, branch, title, prTag string)
 //
 // withIDs says whether the ids are listed. They are dropped before
 // measuring: the block is trimmed as it is sent, never to a size it is not.
-func (r *Reviewer) trimPreviouslyPosted(ctx context.Context, prTag string, existing []store.Finding, budget int, withIDs bool) []inference.PostedFinding {
+func (r *Reviewer) trimPreviouslyPosted(ctx context.Context, existing []store.Finding, budget int, withIDs bool) []inference.PostedFinding {
 	posted := make([]inference.PostedFinding, 0, len(existing))
 	for _, f := range existing {
 		p := asPosted(f)
@@ -1324,9 +1306,8 @@ func (r *Reviewer) trimPreviouslyPosted(ctx context.Context, prTag string, exist
 	// The model is told not to re-raise what is listed; a finding trimmed
 	// here can come back as a duplicate comment.
 	if len(posted) < len(existing) {
-		r.log.InfoContext(ctx, fmt.Sprintf(
-			"%s: previously posted findings trimmed: %d of %d shown to the model, closed then oldest dropped (caps: %d findings, %d tokens)",
-			prTag, len(posted), len(existing), maxPreviouslyPostedFindings, limit))
+		r.log.InfoContext(ctx, "previously posted findings trimmed, closed then oldest dropped",
+			"shown", len(posted), "count", len(existing), "limit", maxPreviouslyPostedFindings, "limit_tokens", limit)
 	}
 	return posted
 }
@@ -1337,60 +1318,60 @@ func (r *Reviewer) trimPreviouslyPosted(ctx context.Context, prTag string, exist
 // a one-line push carries the same template, AGENTS.md and whole file. The
 // rest is whatever the named parts do not cover: template, system message,
 // schema and the cross-file notes.
-func (r *Reviewer) logPromptComposition(ctx context.Context, prTag string, a inference.AssembledPrompt, incremental bool) {
+func (r *Reviewer) logPromptComposition(ctx context.Context, a inference.AssembledPrompt, incremental bool) {
 	mode := "full"
 	if incremental {
 		mode = "incremental"
 	}
 	b := a.Breakdown
 	rest := a.PromptTokens - b.RepoInstructions - b.Files - b.CumulativeDiff - b.PreviouslyPosted - b.PreviousOverview - b.Ticket - b.PRDescription
-	r.log.InfoContext(ctx, fmt.Sprintf(
-		// A sum, not a list: the parts add up to the total and share its
-		// unit. Listed after a dash they read as bytes or KB.
-		"%s: prompt %d tokens (%s review) = files %d + cumulative PR diff %d + AGENTS.md %d + previously posted %d + previous overview %d + ticket %d + PR description %d + template and rest %d",
-		prTag, a.PromptTokens, mode, b.Files, b.CumulativeDiff, b.RepoInstructions, b.PreviouslyPosted, b.PreviousOverview, b.Ticket, b.PRDescription, rest))
+	// The parts add up to prompt_tokens and share its unit.
+	r.log.InfoContext(ctx, "prompt composed", "prompt_tokens", a.PromptTokens, "mode", mode,
+		"files_tokens", b.Files, "cumulative_diff_tokens", b.CumulativeDiff, "rules_tokens", b.RepoInstructions,
+		"previously_posted_tokens", b.PreviouslyPosted, "previous_overview_tokens", b.PreviousOverview,
+		"ticket_tokens", b.Ticket, "pr_description_tokens", b.PRDescription, "rest_tokens", rest)
 }
 
 // previousOverview is the overview the PR's last completed review wrote, for
 // an incremental one to build on (user, 2026-10-28), or "" if none. An
 // unreadable one reviews without it: the overview then starts over from
 // what this prompt shows, as before it was carried.
-func (r *Reviewer) previousOverview(ctx context.Context, key store.PRKey, prTag string) string {
+func (r *Reviewer) previousOverview(ctx context.Context, key store.PRKey) string {
 	s := safeDB(ctx, r.log, "LastSummary", func() (*store.PRSummary, error) {
 		return r.store.LastSummary(ctx, key)
 	})
 	if s == nil || strings.TrimSpace(s.Overview) == "" {
 		return ""
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: previous PR overview carried into the prompt (%d chars, cap %d)",
-		prTag, len([]rune(strings.TrimSpace(s.Overview))), inference.PreviousOverviewCap))
+	r.log.InfoContext(ctx, "previous PR overview carried into the prompt",
+		"runes", len([]rune(strings.TrimSpace(s.Overview))), "limit_runes", inference.PreviousOverviewCap)
 	return s.Overview
 }
 
 // validateFindings applies inference.ValidateFindings and logs every drop and
 // every moved line, one line each, plus a count line when anything changed.
 // A drop is Info, not Warn: it is the check working, not a fault.
-func (r *Reviewer) validateFindings(ctx context.Context, prTag string, findings []inference.ReviewFinding, anchors diff.AnchorIndex) inference.Validation {
+func (r *Reviewer) validateFindings(ctx context.Context, findings []inference.ReviewFinding, anchors diff.AnchorIndex) inference.Validation {
 	v := inference.ValidateFindings(findings, anchors)
 	for _, d := range v.Dropped {
 		headline := ""
 		if d.Finding.Headline != nil {
 			headline = *d.Finding.Headline
 		}
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: dropped finding on %s:%d (%s): %s",
-			prTag, d.Finding.File, d.Finding.Line, d.Reason, headline))
+		r.log.InfoContext(ctx, "finding dropped", "file", d.Finding.File, "line", d.Finding.Line,
+			"reason", string(d.Reason), "headline", headline)
 	}
 	for _, m := range v.Reanchored {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: moved finding on %s from line %d to %d, where its evidence is",
-			prTag, m.File, m.From, m.To))
+		r.log.InfoContext(ctx, "finding moved to the line where its evidence is",
+			"file", m.File, "from_line", m.From, "to_line", m.To)
 	}
 	for _, d := range v.RangeDropped {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: dropped end_line on %s:%d-%d: %s",
-			prTag, d.File, d.Line, d.EndLine, d.Reason))
+		r.log.InfoContext(ctx, "finding's end_line dropped",
+			"file", d.File, "line", d.Line, "end_line", d.EndLine, "reason", d.Reason)
 	}
 	if len(v.Dropped) > 0 || len(v.Reanchored) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: findings validated: %d kept (%d moved), %d dropped",
-			prTag, len(v.Kept), len(v.Reanchored), len(v.Dropped)))
+		r.log.InfoContext(ctx, "findings validated",
+			"kept", len(v.Kept), "moved", len(v.Reanchored), "dropped", len(v.Dropped))
 	}
 	return v
 }
@@ -1517,7 +1498,7 @@ func (r *Reviewer) postInlineComments(ctx context.Context, l lang.Lang, labels [
 			id, err = r.postRanged(ctx, l, labels, project, repo, prID, &findings[i], true)
 			f = findings[i]
 			if status := bitbucket.Status(err); status >= 400 && status < 500 {
-				r.log.WarnContext(ctx, fmt.Sprintf("Failed to post blocking task on %s:%d, posting it as a comment: %v", f.File, f.Line, err))
+				r.log.WarnContext(ctx, "failed to post blocking task, posting it as a comment", "file", f.File, "line", f.Line, logging.Err(err))
 				findings[i].Blocking = inference.BlockingTaskFailed
 				f = findings[i]
 			}
@@ -1528,7 +1509,7 @@ func (r *Reviewer) postInlineComments(ctx context.Context, l lang.Lang, labels [
 		}
 		if err != nil {
 			failed++
-			r.log.ErrorContext(ctx, fmt.Sprintf("Failed to post inline comment on %s:%d: %v", f.File, f.Line, err))
+			r.log.ErrorContext(ctx, "failed to post inline comment", "file", f.File, "line", f.Line, logging.Err(err))
 			continue
 		}
 		ids[i] = id
@@ -1570,7 +1551,7 @@ func (r *Reviewer) postRanged(ctx context.Context, l lang.Lang, labels []string,
 	}
 	switch {
 	case errors.Is(err, bitbucket.ErrRangeRejected):
-		r.log.WarnContext(ctx, fmt.Sprintf("range anchor rejected for %s:%d-%d, posting single-line", f.File, f.Line, end))
+		r.log.WarnContext(ctx, "range anchor rejected, posting single-line", "file", f.File, "line", f.Line, "end_line", end)
 		lose()
 		_, id, err = post()
 		return id, err
@@ -1581,9 +1562,10 @@ func (r *Reviewer) postRanged(ctx context.Context, l lang.Lang, labels []string,
 			return id, nil
 		}
 		if _, uerr := r.bitbucket.UpdatePRComment(ctx, project, repo, prID, id, 0, body); uerr != nil {
-			r.log.ErrorContext(ctx, fmt.Sprintf("range anchor ignored for %s:%d-%d, making the fence plain failed: %v", f.File, f.Line, end, uerr))
+			r.log.ErrorContext(ctx, "range anchor ignored, making the fence plain failed",
+				"file", f.File, "line", f.Line, "end_line", end, logging.Err(uerr))
 		} else {
-			r.log.WarnContext(ctx, fmt.Sprintf("range anchor ignored for %s:%d-%d, fence made plain", f.File, f.Line, end))
+			r.log.WarnContext(ctx, "range anchor ignored, fence made plain", "file", f.File, "line", f.Line, "end_line", end)
 		}
 		return id, nil
 	}
@@ -1759,16 +1741,16 @@ func epochMSToTime(ms int64) *time.Time {
 	return &t
 }
 
-// logHTTPTotals reports what one review spent upstream. The wording is
-// `Review HTTP totals - bitbucket=N jira=N inference=N (per-method detail)`
-// and is pinned by TestLogHTTPTotals.
+// logHTTPTotals reports what one review spent upstream: `review HTTP totals`
+// with bitbucket, jira, inference and the per-method detail in methods,
+// pinned by TestLogHTTPTotals.
 //
 // Nothing is logged when no request was made: the author and actor gates
 // return before any HTTP, and an empty totals line for every skipped PR is
 // noise. inference counts too: the client llmwire is built with wraps its
 // transport in httpstats.Transport (see inference.countingClient), so a
 // review that called the model reports it rather than a constant 0.
-func (r *Reviewer) logHTTPTotals(ctx context.Context, prTag string, c *httpstats.Counter) {
+func (r *Reviewer) logHTTPTotals(ctx context.Context, c *httpstats.Counter) {
 	totals := c.Summarize()
 	if len(totals) == 0 {
 		return
@@ -1779,20 +1761,21 @@ func (r *Reviewer) logHTTPTotals(ctx context.Context, prTag string, c *httpstats
 	for _, k := range slices.Sorted(maps.Keys(methods)) {
 		detail = append(detail, fmt.Sprintf("%s=%d", k, methods[k]))
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: Review HTTP totals - bitbucket=%d jira=%d inference=%d (%s)",
-		prTag, totals["bitbucket"], totals["jira"], totals["inference"],
-		strings.Join(detail, " ")))
+	r.log.InfoContext(ctx, "review HTTP totals", "bitbucket", totals["bitbucket"], "jira", totals["jira"],
+		"inference", totals["inference"], "methods", strings.Join(detail, " "))
 }
 
 // logCost writes the per-call cost record. WARNING only when the gateway
 // should have priced the call and did not, or priced it at zero after
 // consuming tokens: an endpoint that is not a LiteLLM proxy never prices, and
 // warning on every one of its calls would train the operator to ignore it.
-func (r *Reviewer) logCost(ctx context.Context, prTag string, cost inference.CallCost) {
-	line, warn := cost.LogLine()
+// kind says what the call was for.
+func (r *Reviewer) logCost(ctx context.Context, kind string, cost inference.CallCost) {
+	msg, args, warn := cost.LogLine()
+	args = append(args, "kind", kind)
 	if warn {
-		r.log.WarnContext(ctx, prTag+": "+line)
+		r.log.WarnContext(ctx, msg, args...)
 		return
 	}
-	r.log.InfoContext(ctx, prTag+": "+line)
+	r.log.InfoContext(ctx, msg, args...)
 }

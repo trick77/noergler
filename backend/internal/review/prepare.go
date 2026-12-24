@@ -3,13 +3,13 @@ package review
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/trick77/noergler/internal/bitbucket"
 	"github.com/trick77/noergler/internal/diff"
 	"github.com/trick77/noergler/internal/lang"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // prepareFiles splits the diff, fetches each reviewable file's content and
@@ -51,7 +51,7 @@ func sentLines(sent []diff.FileReviewData) (added, removed int) {
 	return added, removed
 }
 
-func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sourceCommit, prTag string) prepared {
+func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sourceCommit string) prepared {
 	all := diff.SplitByFile(rawDiff)
 	var reviewable, skipped []string
 	var p prepared
@@ -66,8 +66,8 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 			p.added, p.removed = p.added+a, p.removed+d
 			p.lines[path] = lineCount{a, d}
 			if changed, limit, over := diff.ExceedsSizeGate(path, fd); over {
-				r.log.InfoContext(ctx, fmt.Sprintf("%s: skipped as oversized: %s (%d changed lines > %d)",
-					prTag, path, changed, limit))
+				r.log.InfoContext(ctx, "file skipped as oversized",
+					"file", path, "changed_lines", changed, "limit_lines", limit)
 				p.oversized = append(p.oversized, path)
 				continue
 			}
@@ -85,11 +85,11 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 		}
 		skipped = append(skipped, path)
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: %d file(s) in diff, %d reviewable, %d skipped (binary/non-reviewable), %d oversized",
-		prTag, len(all), len(reviewable), len(skipped), len(p.oversized)))
+	r.log.InfoContext(ctx, "diff read", "files", len(all), "reviewable", len(reviewable),
+		"skipped", len(skipped), "oversized", len(p.oversized))
 	p.notReviewable = skipped
 	if len(skipped) > 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: skipped as binary/non-reviewable: %s", prTag, capPaths(skipped)))
+		r.log.InfoContext(ctx, "files skipped as binary/non-reviewable", "count", len(skipped), "paths", capPaths(skipped))
 	}
 	if len(reviewable) == 0 {
 		return p
@@ -121,7 +121,7 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 				if idx := strings.IndexByte(first, '\n'); idx >= 0 {
 					first = first[:idx]
 				}
-				r.log.WarnContext(ctx, "Could not extract path from diff chunk: "+lang.TruncateRunes(first, 200))
+				r.log.WarnContext(ctx, "could not extract path from diff chunk", "chunk_start", lang.TruncateRunes(first, 200))
 				return
 			}
 
@@ -137,10 +137,10 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 				case err == nil:
 					content, fetched = body, true
 				case errors.As(err, &tooLarge):
-					r.log.InfoContext(ctx, fmt.Sprintf("Skipping full content for %s (%s)", path, err))
+					r.log.InfoContext(ctx, "skipping full content", "file", path, logging.Err(err))
 					results[i].skipped = path
 				default:
-					r.log.WarnContext(ctx, fmt.Sprintf("Failed to fetch content for %s, using diff only", path))
+					r.log.WarnContext(ctx, "failed to fetch content, using diff only", "file", path, logging.Err(err))
 				}
 			}
 
@@ -150,8 +150,8 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 			if fetched {
 				lines := strings.Count(content, "\n") + 1
 				if lines > r.cfg.MaxFileLines {
-					r.log.InfoContext(ctx, fmt.Sprintf("Skipping full content for %s (%d lines > limit %d)",
-						path, lines, r.cfg.MaxFileLines))
+					r.log.InfoContext(ctx, "skipping full content", "file", path,
+						"lines", lines, "limit_lines", r.cfg.MaxFileLines)
 					results[i].skipped = path
 					content, fetched = "", false
 				}
@@ -193,9 +193,9 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 	}
 	// Per-file sizes are logged once the prompt's file set is final
 	// (renderFilesSent, after compression and expansion), not here.
-	r.log.InfoContext(ctx, fmt.Sprintf(
-		"%s: %d file(s) for review - %d diff lines, %d content lines, %d with full content, %d diff-only",
-		prTag, len(files), totalDiffLines, totalContentLines, withContent, len(files)-withContent))
+	r.log.InfoContext(ctx, "files for review", "files", len(files),
+		"diff_lines", totalDiffLines, "content_lines", totalContentLines,
+		"full_content", withContent, "diff_only", len(files)-withContent)
 
 	return p
 }

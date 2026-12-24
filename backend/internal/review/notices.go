@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // timeoutMinutes is the bound that fired (InferenceClient.TimeoutOf) in whole
@@ -51,18 +52,18 @@ func (r *Reviewer) postOrUpdateSummary(ctx context.Context, project, repo string
 			// fresh one becomes the noergler comment for this PR.
 			id, v, postErr := r.bitbucket.PostPRComment(ctx, project, repo, prID, summary)
 			if postErr != nil {
-				r.log.ErrorContext(ctx, "Failed to post summary comment: "+postErr.Error())
+				r.log.ErrorContext(ctx, "failed to post summary comment", logging.Err(postErr))
 				return
 			}
 			commentID, version = id, v
 		default:
-			r.log.ErrorContext(ctx, "Failed to post summary comment: "+err.Error())
+			r.log.ErrorContext(ctx, "failed to post summary comment", logging.Err(err))
 			return
 		}
 	} else {
 		id, v, err := r.bitbucket.PostPRComment(ctx, project, repo, prID, summary)
 		if err != nil {
-			r.log.ErrorContext(ctx, "Failed to post summary comment: "+err.Error())
+			r.log.ErrorContext(ctx, "failed to post summary comment", logging.Err(err))
 			return
 		}
 		commentID, version = id, v
@@ -120,7 +121,7 @@ func (r *Reviewer) bannerSummary(ctx context.Context, project, repo string, prID
 		}
 		id, version, err := r.bitbucket.PostPRComment(ctx, project, repo, prID, fresh)
 		if err != nil {
-			r.log.ErrorContext(ctx, "Failed to post "+label+": "+err.Error())
+			r.log.ErrorContext(ctx, "failed to post the notice", "notice", label, logging.Err(err))
 			return
 		}
 		r.trackSummary(ctx, prReviewID, id, version)
@@ -129,7 +130,7 @@ func (r *Reviewer) bannerSummary(ctx context.Context, project, repo string, prID
 
 	comment, err := r.bitbucket.FetchPRComment(ctx, project, repo, prID, existing.ID)
 	if err != nil {
-		r.log.ErrorContext(ctx, "Failed to fetch existing summary for "+label+": "+err.Error())
+		r.log.ErrorContext(ctx, "failed to fetch the existing summary for the notice", "notice", label, logging.Err(err))
 		return
 	}
 	newBody, ok := edit(comment.Text)
@@ -142,7 +143,7 @@ func (r *Reviewer) bannerSummary(ctx context.Context, project, repo string, prID
 	newVersion, err := r.bitbucket.UpdatePRComment(ctx, project, repo, prID, existing.ID, liveVersion, newBody)
 	if err != nil {
 		if !r.repostOtherAuthors(ctx, project, repo, prID, prReviewID, err, newBody, label) {
-			r.log.ErrorContext(ctx, "Failed to update existing summary with "+label+": "+err.Error())
+			r.log.ErrorContext(ctx, "failed to update the existing summary with the notice", "notice", label, logging.Err(err))
 		}
 		return
 	}
@@ -168,7 +169,7 @@ func (r *Reviewer) repostOtherAuthors(ctx context.Context, project, repo string,
 	}
 	id, version, postErr := r.bitbucket.PostPRComment(ctx, project, repo, prID, body)
 	if postErr != nil {
-		r.log.ErrorContext(ctx, "Failed to post "+label+": "+postErr.Error())
+		r.log.ErrorContext(ctx, "failed to post the notice", "notice", label, logging.Err(postErr))
 		return true
 	}
 	r.trackSummary(ctx, prReviewID, id, version)

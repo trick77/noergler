@@ -226,7 +226,7 @@ func (d Deps) prPage(w http.ResponseWriter, r *http.Request) {
 	// the calls) still stands.
 	calls, more, err := d.DashboardStore.PRCommentCalls(ctx, pg.Key)
 	if err != nil {
-		d.Log.ErrorContext(ctx, "dashboard: PRCommentCalls failed: "+err.Error())
+		d.Log.ErrorContext(ctx, "PRCommentCalls failed", "area", "dashboard", logging.Err(err))
 		calls, more = nil, false
 		body.CallsFailed = true
 	}

@@ -30,6 +30,9 @@ func (r *Reviewer) overCap(ctx context.Context, key store.PRKey) (rowID int64, c
 	return rowID, cumulativeUSD, cumulativeUSD >= r.cfg.MaxPRCostUSD
 }
 
+// logUSD is a cap check's figure for the log: a string, as every amount there.
+func logUSD(v float64) string { return fmt.Sprintf("%.2f", v) }
+
 // refuseOverCap is a reply's or a mention's stop at the cap: one log line,
 // and the cap banner on the summary, which is the PR's one notice; the
 // comment itself gets no answer. A summary that already carries a banner is
@@ -40,9 +43,9 @@ func (r *Reviewer) overCap(ctx context.Context, key store.PRKey) (rowID int64, c
 // and a refused question there gets the banner. blocked: a review was
 // asked for and not run. The banner is in the PR author's language, as the
 // summary is.
-func (r *Reviewer) refuseOverCap(ctx context.Context, key store.PRKey, prTag, prAuthor, what string, rowID int64, cumulativeUSD float64, blocked bool) {
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: PR cost $%.2f >= limit $%.2f - %s not answered",
-		prTag, cumulativeUSD, r.cfg.MaxPRCostUSD, what))
+func (r *Reviewer) refuseOverCap(ctx context.Context, key store.PRKey, prAuthor, what string, rowID int64, cumulativeUSD float64, blocked bool) {
+	r.log.InfoContext(ctx, "PR cost at the limit, not answered", "asked", what,
+		"cost_usd", logUSD(cumulativeUSD), "limit_usd", logUSD(r.cfg.MaxPRCostUSD))
 	if state := safeDB(ctx, r.log, "GetSkipState", func() (*store.SkipState, error) {
 		return r.store.GetSkipState(ctx, key)
 	}); state.SummaryDeleted() {
@@ -74,7 +77,7 @@ func (r *Reviewer) recordCommentCall(ctx context.Context, key store.PRKey, kind 
 		return
 	}
 	if err := r.store.InsertCommentCall(ctx, r.TeamSlug, key, kind, int64(commentID), *row); err != nil {
-		r.log.WarnContext(ctx, key.Tag()+": "+kind+" call not recorded, its cost is missing from the PR total",
-			logging.Err(err))
+		r.log.WarnContext(ctx, "comment call not recorded, its cost is missing from the PR total",
+			"kind", kind, "comment_id", commentID, logging.Err(err))
 	}
 }

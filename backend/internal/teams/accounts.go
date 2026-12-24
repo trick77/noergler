@@ -128,7 +128,7 @@ func OpenCredentials(ctx context.Context, st CredentialStore, box *secretbox.Box
 			rows = append(rows, row)
 			continue
 		}
-		log.WarnContext(ctx, fmt.Sprintf("team credentials for an unknown team ignored team=%s kind=%s", row.Team, row.Kind))
+		log.WarnContext(ctx, "team credentials for an unknown team ignored", "team", row.Team, "kind", row.Kind)
 	}
 
 	out := map[string]map[Kind]Opened{}
@@ -386,14 +386,14 @@ func (a *accounts) setStatus(kind Kind, gen uint64, next Status, detail string) 
 	cur.Status, cur.Since = next, time.Now()
 	a.state[kind] = cur
 	a.mu.Unlock()
-	line := fmt.Sprintf("team credential status changed kind=%s status=%s", kind, next)
+	args := []any{"kind", string(kind), "account_status", string(next)}
 	if detail != "" {
-		line += ": " + detail
+		args = append(args, "detail", detail)
 	}
 	if next == StatusOK {
-		a.log.Info(line)
+		a.log.Info("team credential status changed", args...)
 	} else {
-		a.log.Warn(line)
+		a.log.Warn("team credential status changed", args...)
 	}
 }
 
@@ -517,8 +517,8 @@ func (a *accounts) useOwnBitbucket(ctx context.Context, o Opened) {
 		// shared one; no observer, nothing it sends could tell us more.
 		a.install(KindBitbucket, Account{Own: true, Username: o.Username, Status: StatusUndecryptable, Since: time.Now()}, "")
 		a.bot.cur.Store(a.shared.WithAccount("", o.Username, a.log, nil))
-		a.log.WarnContext(ctx, fmt.Sprintf("team credentials not usable kind=%s status=%s: the stored token does not decrypt; "+
-			"webhooks are acknowledged and not processed until the team pushes it again", KindBitbucket, StatusUndecryptable))
+		a.log.WarnContext(ctx, "team credentials not usable", "kind", string(KindBitbucket), "account_status", string(StatusUndecryptable),
+			"detail", "the stored token does not decrypt; webhooks are acknowledged and not processed until the team pushes it again")
 		return
 	}
 	// Bounded: teams start one after another before the server listens, so
@@ -530,10 +530,10 @@ func (a *accounts) useOwnBitbucket(ctx context.Context, o Opened) {
 	gen := a.install(KindBitbucket, Account{Own: true, Username: o.Username, Status: status, Since: time.Now()}, o.Token)
 	a.bot.cur.Store(a.shared.WithAccount(o.Token, o.Username, a.log, a.observer(KindBitbucket, gen)))
 	if status != StatusOK {
-		a.log.WarnContext(ctx, fmt.Sprintf("team credentials not usable kind=%s status=%s: %s", KindBitbucket, status, detail))
+		a.log.WarnContext(ctx, "team credentials not usable", "kind", string(KindBitbucket), "account_status", string(status), "detail", detail)
 		return
 	}
-	a.log.InfoContext(ctx, fmt.Sprintf("Bitbucket: own bot %s", o.Username))
+	a.log.InfoContext(ctx, "Bitbucket ok, team has its own bot", "bot", o.Username)
 }
 
 func (a *accounts) useSharedJira() {
@@ -545,8 +545,8 @@ func (a *accounts) useOwnJira(ctx context.Context, o Opened) {
 	if o.Undecryptable {
 		a.install(KindJira, Account{Own: true, Status: StatusUndecryptable, Since: time.Now()}, "")
 		a.jira.cur.Store(nil)
-		a.log.WarnContext(ctx, fmt.Sprintf("team credentials not usable kind=%s status=%s: the stored token does not decrypt; "+
-			"reviews run without the ticket check until the team pushes it again", KindJira, StatusUndecryptable))
+		a.log.WarnContext(ctx, "team credentials not usable", "kind", string(KindJira), "account_status", string(StatusUndecryptable),
+			"detail", "the stored token does not decrypt; reviews run without the ticket check until the team pushes it again")
 		return
 	}
 	c := a.jiraShared.WithToken(o.Token)
@@ -556,7 +556,7 @@ func (a *accounts) useOwnJira(ctx context.Context, o Opened) {
 	gen := a.install(KindJira, Account{Own: true, Status: status, Since: time.Now()}, o.Token)
 	a.jira.cur.Store(c.Observed(a.observer(KindJira, gen)))
 	if status != StatusOK {
-		a.log.WarnContext(ctx, fmt.Sprintf("team credentials not usable kind=%s status=%s: %s", KindJira, status, detail))
+		a.log.WarnContext(ctx, "team credentials not usable", "kind", string(KindJira), "account_status", string(status), "detail", detail)
 	}
 }
 

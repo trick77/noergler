@@ -169,7 +169,7 @@ func TestFindingsAreValidatedBeforePosting(t *testing.T) {
 	if got := h.bb.Inline[0].Line; got != 2 {
 		t.Errorf("posted on line %d, want 2: the finding moves to its evidence", got)
 	}
-	for _, want := range []string{"(evidence_not_found)", "from line 40 to 2", "1 kept (1 moved), 1 dropped"} {
+	for _, want := range []string{"reason=evidence_not_found", "from_line=40 to_line=2", `msg="findings validated" kept=1 moved=1 dropped=1`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, logs.String())
 		}

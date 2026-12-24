@@ -565,4 +565,3 @@ an incident or an eval run: read the reason before relaxing a rule.
   the same audience, so one key for all of them gives nothing away.
 - Diff uncapped: a diff is mostly files `IsReviewable` discards; a 19.4 MB PR
   with 5 KB of reviewable source was skipped. `GOMEMLIMIT` bounds the process.
-- `timestamp` first: Splunk's auto timestamp guesses wrong otherwise.

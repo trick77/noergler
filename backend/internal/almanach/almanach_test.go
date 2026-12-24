@@ -285,8 +285,9 @@ func TestEmitNoteIgnoredByAlmanach(t *testing.T) {
 		body, want, not string
 		sent            Sent
 	}{
-		{`{"status":"ignored"}`, "note PROJ/repo#1 ignored by Almanach", "taken", Ignored},
-		{`{"status":"accepted"}`, "note PROJ/repo#1 taken", "ignored", Taken},
+		{`{"status":"ignored"}`, `msg="note ignored by Almanach (repo not one of its source repositories), not resent" area=almanach pr_key=PROJ/repo#1`,
+			"taken", Ignored},
+		{`{"status":"accepted"}`, `msg="note taken" area=almanach pr_key=PROJ/repo#1`, "ignored", Taken},
 	} {
 		f, _ := newFake(t, reply(202, c.body))
 		var buf strings.Builder

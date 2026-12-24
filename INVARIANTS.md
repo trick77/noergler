@@ -814,7 +814,7 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 ## Ops
 
 - The PR diff is uncapped by default; the webhook and file bodies stay capped.
-- Splunk-reserved keys renamed `splunk_<key>`, `timestamp` first.
+- Log lines are ECS JSON: a fixed `message`, every value under its own key.
 
 ## Diff engine
 

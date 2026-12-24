@@ -48,7 +48,10 @@ func main() {
 	var err error
 	switch cmd {
 	case "serve":
-		err = withLog(serve)
+		if err = withLog(serve); err == nil {
+			// Here, not in serve: its deferred database close still logs.
+			slog.Info("stopped")
+		}
 	case "migrate":
 		err = withLog(migrate)
 	case "version":
@@ -77,26 +80,21 @@ const usage = "usage: noergler [serve|migrate|version|-healthcheck|-readycheck]"
 // starts at info so the fault surfaces with the rest of the config's (serve)
 // or on its own (migrate), never as a knob that quietly does nothing.
 func withLog(run func(*slog.Logger) error) error {
-	env := os.Getenv("NOERGLER_ENV")
-	if env == "" {
-		env = "dev"
-	}
 	level := os.Getenv("LOG_LEVEL")
 	if _, err := logging.ParseLevel(level); err != nil {
 		level = ""
 	}
 	log, err := logging.Setup(logging.Options{
 		Level:   level,
-		Format:  logging.Splunk,
+		Format:  logging.ECS,
 		Writer:  os.Stdout,
 		Service: "noergler",
-		Env:     env,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "noergler:", err)
 		os.Exit(1)
 	}
-	log.Info("noergler version: " + version.String())
+	log.Info("starting", "version", version.String())
 	return run(log)
 }
 
@@ -150,7 +148,7 @@ func serve(log *slog.Logger) error {
 	}
 	config.Dump(app, log)
 	for _, name := range config.RemovedPromptSettings(config.OSLookup) {
-		log.Warn(name + " is " + config.RemovedPromptReason)
+		log.Warn("removed setting ignored", "setting", name, "reason", config.RemovedPromptReason)
 	}
 
 	// SIGINT/SIGTERM end startup and then serving; the queue drain below runs
@@ -170,10 +168,10 @@ func serve(log *slog.Logger) error {
 		err = db.SchemaCurrent(ctx)
 	}
 	if err != nil {
-		log.Error("Database: " + err.Error())
+		log.Error("database check failed", logging.Err(err))
 		checks = append(checks, "Database")
 	} else {
-		log.Info("Database: OK")
+		log.Info("database ok")
 	}
 
 	bb, err := bitbucket.New(app.Bitbucket, log)
@@ -181,13 +179,12 @@ func serve(log *slog.Logger) error {
 		err = bb.CheckConnectivity(ctx)
 	}
 	if err != nil {
-		log.Error("Bitbucket: " + err.Error())
+		log.Error("Bitbucket check failed", logging.Err(err))
 		checks = append(checks, "Bitbucket")
 	}
 
 	if err == nil {
-		log.Info("Bot username: " + bb.BotUsername())
-		log.Info("Bitbucket: OK")
+		log.Info("Bitbucket ok", "bot", bb.BotUsername())
 	}
 
 	// Jira is shared but optional to a review: a malformed JIRA_URL aborts
@@ -196,12 +193,12 @@ func serve(log *slog.Logger) error {
 	// The probe is short: its result is only a log line.
 	jr, err := jira.New(app.Jira, log)
 	if err != nil {
-		log.Error("Jira: " + err.Error())
+		log.Error("Jira check failed", logging.Err(err))
 		checks = append(checks, "Jira")
 	} else if err = jiraProbe(ctx, jr); err != nil {
-		log.Warn("Jira: " + err.Error() + "; starting without it, reviews skip the ticket check until Jira answers")
+		log.Warn("Jira check failed, starting without it: reviews skip the ticket check until Jira answers", logging.Err(err))
 	} else {
-		log.Info("Jira: OK")
+		log.Info("Jira ok")
 	}
 	if len(checks) > 0 {
 		return fmt.Errorf("startup aborted: %d connection(s) failed: %s", len(checks), strings.Join(checks, ", "))
@@ -269,11 +266,11 @@ func serve(log *slog.Logger) error {
 
 	enabled, _ := reg.Status()
 	addr := net.JoinHostPort(app.Server.Host, strconv.Itoa(app.Server.Port))
-	log.Info("Bridge service started", "base_url", app.LLM.BaseURL, "teams", len(enabled))
-	log.Info("listening", "addr", addr)
-	// Serve returns on SIGINT/SIGTERM once in-flight requests have drained; a
-	// second signal kills that drain too.
-	runErr := httpx.Serve(ctx, httpx.NewServer(addr, srv.Handler()), 15*time.Second)
+	// ServeReady returns on SIGINT/SIGTERM once in-flight requests have drained;
+	// a second signal kills that drain too.
+	runErr := httpx.ServeReady(ctx, httpx.NewServer(addr, srv.Handler()), 15*time.Second, func(a net.Addr) {
+		log.Info("started", "addr", a.String(), "base_url", app.LLM.BaseURL, "teams", len(enabled))
+	})
 
 	// Drain in order: the server has already stopped accepting, so the queue
 	// finishes the review in flight before the pool closes under it. Not a
@@ -285,9 +282,5 @@ func serve(log *slog.Logger) error {
 	// gateway call timeout (REVIEW_INFERENCE_CALL_TIMEOUT) + posting, for
 	// every review still in flight.
 	q.Stop()
-	if runErr != nil {
-		return runErr
-	}
-	log.Info("Bridge service stopped")
-	return nil
+	return runErr
 }

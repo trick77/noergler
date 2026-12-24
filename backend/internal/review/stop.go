@@ -12,6 +12,7 @@ import (
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // A stop request tells noergler to stop reviewing one PR (user, 2026-11-04):
@@ -177,7 +178,7 @@ const (
 //
 // newRow writes the PR's row when it has none, for a PR never reviewed;
 // nil when the caller knows the row exists.
-func (r *Reviewer) stopReviews(ctx context.Context, key store.PRKey, prTag, by, prAuthor string, newRow func()) stopOutcome {
+func (r *Reviewer) stopReviews(ctx context.Context, key store.PRKey, by, prAuthor string, newRow func()) stopOutcome {
 	if r.store == nil {
 		return stopFailed
 	}
@@ -193,14 +194,14 @@ func (r *Reviewer) stopReviews(ctx context.Context, key store.PRKey, prTag, by, 
 		}
 	}
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: stop by %s not stored: %v", prTag, by, err))
+		r.log.WarnContext(ctx, "stop not stored", "user", by, logging.Err(err))
 		return stopFailed
 	}
 	if id == 0 {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: stop by %s: PR already ignored", prTag, by))
+		r.log.InfoContext(ctx, "stop asked, PR already ignored", "user", by)
 		return stopAlready
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: reviews stopped by %s - pushes are no longer reviewed", prTag, by))
+	r.log.InfoContext(ctx, "reviews stopped, pushes are no longer reviewed", "user", by)
 	// No summary: bannerSummary posts nothing for an edit-only banner, and
 	// the confirmation is the notice.
 	banner := render.StoppedBanner(r.languageFor(ctx, prAuthor), by, r.bitbucket.BotUsername())
@@ -217,27 +218,27 @@ func (r *Reviewer) stopReviews(ctx context.Context, key store.PRKey, prTag, by, 
 // deletion check the review guard skips on a stopped PR: a summary deleted
 // meanwhile (no pr:comment:deleted hook) makes it the deleted case, so the
 // review posts a fresh one instead of 404ing on the old id.
-func (r *Reviewer) resume(ctx context.Context, key store.PRKey, prTag string, state *store.SkipState) {
+func (r *Reviewer) resume(ctx context.Context, key store.PRKey, state *store.SkipState) {
 	var live *string
 	if state.Summary != nil {
 		c, err := r.bitbucket.FetchPRComment(ctx, key.Project, key.Repo, key.PRID, state.Summary.ID)
 		switch {
 		case bitbucket.Status(err) == http.StatusNotFound:
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: summary comment %d of the stopped PR was deleted - resuming with a fresh one",
-				prTag, state.Summary.ID))
+			r.log.InfoContext(ctx, "summary comment of the stopped PR was deleted, resuming with a fresh one",
+				"comment_id", state.Summary.ID)
 			safeDBErr(ctx, r.log, "MarkIgnored", func() error { return r.store.MarkIgnored(ctx, key) })
 		case err != nil:
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: summary of the stopped PR not read, banner left for the review to replace: %v", prTag, err))
+			r.log.WarnContext(ctx, "summary of the stopped PR not read, banner left for the review to replace", logging.Err(err))
 		default:
 			live = &c.Text
 			state.Summary.Version = cmp.Or(c.Version, state.Summary.Version)
 		}
 	}
 	if err := r.store.Reactivate(ctx, key); err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: resume not stored, PR stays stopped: %v", prTag, err))
+		r.log.WarnContext(ctx, "resume not stored, PR stays stopped", logging.Err(err))
 		return
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: reviews resumed via @mention (stopped by %s)", prTag, state.StoppedBy))
+	r.log.InfoContext(ctx, "reviews resumed via @mention", "stopped_by", state.StoppedBy)
 	if live == nil {
 		return
 	}
@@ -247,7 +248,7 @@ func (r *Reviewer) resume(ctx context.Context, key store.PRKey, prTag string, st
 	}
 	v, err := r.bitbucket.UpdatePRComment(ctx, key.Project, key.Repo, key.PRID, state.Summary.ID, state.Summary.Version, body)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: stopped banner not removed, the review replaces it: %v", prTag, err))
+		r.log.WarnContext(ctx, "stopped banner not removed, the review replaces it", logging.Err(err))
 		return
 	}
 	r.trackSummary(ctx, state.ID, state.Summary.ID, v)
@@ -272,7 +273,7 @@ func stopReply(l lang.Lang, o stopOutcome, bot string) string {
 // handleStop is a stop request decided by code: the state, the banner, the
 // reply. No model call, no attempt row, nothing counted toward the cost.
 // A PR never seen gets its row first, so the stop has somewhere to live.
-func (r *Reviewer) handleStop(ctx context.Context, key store.PRKey, prTag string, commentID int, by string, author, title string, openedAt int64) {
-	o := r.stopReviews(ctx, key, prTag, by, author, func() { r.ensurePRRow(ctx, key, author, title, openedAt) })
+func (r *Reviewer) handleStop(ctx context.Context, key store.PRKey, commentID int, by string, author, title string, openedAt int64) {
+	o := r.stopReviews(ctx, key, by, author, func() { r.ensurePRRow(ctx, key, author, title, openedAt) })
 	r.reply(ctx, key.Project, key.Repo, key.PRID, commentID, stopReply(r.languageFor(ctx, by), o, r.bitbucket.BotUsername()))
 }

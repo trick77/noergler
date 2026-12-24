@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -10,16 +11,20 @@ import (
 // level (an operator alerting on ERROR must not be paged for a dropped
 // vacuous finding).
 //
-// The fixed strings are pinned byte for byte. The two that interpolate the
-// offending item carry its raw JSON bytes (`{"requirement":null}`): what
-// they pin is that the item warns at all, and that its own bytes reach the
-// line.
+// The fixed strings are pinned byte for byte. The lines about one item carry
+// its raw JSON bytes (`{"requirement":null}`): what they pin is that the item
+// warns at all, and that its own bytes reach the line.
 
-// diagnosticsOf renders one parse's diagnostics as "LEVEL|message" lines.
+// diagnosticsOf renders one parse's diagnostics as "LEVEL|message key=value"
+// lines.
 func diagnosticsOf(content string) []string {
 	var out []string
 	for _, d := range ParseReview(content).Diagnostics {
-		out = append(out, d.Level.String()+"|"+d.Message)
+		line := d.Level.String() + "|" + d.Message
+		for i := 0; i+1 < len(d.Args); i += 2 {
+			line += fmt.Sprintf(" %v=%v", d.Args[i], d.Args[i+1])
+		}
+		out = append(out, line)
 	}
 	return out
 }
@@ -36,19 +41,19 @@ func TestParseDiagnosticsIsPinned(t *testing.T) {
 		{
 			name:    "malformed json reports the prefix",
 			content: "{bad",
-			want:    []string{"ERROR|Failed to parse review response as JSON: {bad"},
+			want:    []string{"ERROR|failed to parse review response as JSON item={bad"},
 		},
 		{
 			name:    "array is not an object",
 			content: "[1]",
-			want:    []string{"ERROR|Review response is not a JSON object"},
+			want:    []string{"ERROR|review response is not a JSON object"},
 		},
 		// null decodes without error into a nil map, so only the nil check
 		// catches it: a bare null is not an object.
 		{
 			name:    "null is not an object",
 			content: "null",
-			want:    []string{"ERROR|Review response is not a JSON object"},
+			want:    []string{"ERROR|review response is not a JSON object"},
 		},
 		{
 			name:    "missing overview warns",
@@ -59,8 +64,8 @@ func TestParseDiagnosticsIsPinned(t *testing.T) {
 			name:    "malformed compliance requirement warns per item",
 			content: `{"overview":"x","compliance_requirements":[{"requirement":"r"},42]}`,
 			want: []string{
-				`WARN|Skipping malformed compliance requirement: {"requirement":"r"}`,
-				"WARN|Skipping malformed compliance requirement: 42",
+				`WARN|skipping malformed entry field=compliance_requirements item={"requirement":"r"}`,
+				"WARN|skipping malformed entry field=compliance_requirements item=42",
 			},
 		},
 		// A present key holding null fails the type check. Go's
@@ -69,18 +74,31 @@ func TestParseDiagnosticsIsPinned(t *testing.T) {
 		{
 			name:    "null met is malformed",
 			content: `{"overview":"x","compliance_requirements":[{"requirement":"r","met":null}]}`,
-			want:    []string{`WARN|Skipping malformed compliance requirement: {"requirement":"r","met":null}`},
+			want:    []string{`WARN|skipping malformed entry field=compliance_requirements item={"requirement":"r","met":null}`},
 		},
 		{
 			name:    "malformed finding warns",
 			content: `{"overview":"x","findings":[42]}`,
-			want:    []string{"WARN|Skipping malformed finding: 42"},
+			want:    []string{"WARN|skipping malformed entry field=findings item=42"},
 		},
 		{
 			name:    "vacuous suggestion is info, not warn",
 			content: `{"overview":"x","findings":[{"file":"a.py","line":1,"severity":"issue","comment":"c","suggestion":"No fix needed"}]}`,
 			want: []string{
-				`INFO|Dropping no-issue finding (vacuous suggestion): {"file":"a.py","line":1,"severity":"issue","comment":"c","suggestion":"No fix needed"}`,
+				`INFO|dropping no-issue finding (vacuous suggestion) item={"file":"a.py","line":1,"severity":"issue","comment":"c","suggestion":"No fix needed"}`,
+			},
+		},
+		{
+			name: "malformed focus, pre-existing and visual entries warn with their list",
+			content: `{"overview":"x","review_focus":[1],"pre_existing":[2],"visual_changes":[3,{"ids":["S1"],"change":" "},` +
+				`{"ids":[4],"change":"moved"}]}`,
+			want: []string{
+				"WARN|skipping malformed entry field=review_focus item=1",
+				"WARN|skipping malformed entry field=pre_existing item=2",
+				"WARN|skipping malformed entry field=visual_changes item=3",
+				"WARN|skipping empty visual_changes entry",
+				"WARN|skipping blank or non-string visual_changes id item=4",
+				"WARN|skipping visual_changes entry without ids",
 			},
 		},
 		// A good response says nothing at all: a diagnostic per review would
@@ -173,7 +191,7 @@ func TestParseFailurePrefixIsCappedInRunes(t *testing.T) {
 		t.Fatalf("diagnostics = %q, want exactly one", got)
 	}
 
-	const prefix = "ERROR|Failed to parse review response as JSON: "
+	const prefix = "ERROR|failed to parse review response as JSON item="
 	body := strings.TrimPrefix(got[0], prefix)
 	if body == got[0] {
 		t.Fatalf("unexpected message shape: %q", got[0])

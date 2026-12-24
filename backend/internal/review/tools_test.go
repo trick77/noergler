@@ -26,7 +26,7 @@ func toolByName(t *testing.T, h *harness, ask *mentionAsk, name string) func(str
 }
 
 func testAsk(user, text string) *mentionAsk {
-	return &mentionAsk{key: store.PRKey{Project: "PROJ", Repo: "my-repo", PRID: 42}, prTag: "PROJ/my-repo#42", user: user, text: text}
+	return &mentionAsk{key: store.PRKey{Project: "PROJ", Repo: "my-repo", PRID: 42}, user: user, text: text}
 }
 
 // The view is an allowlist: a field nobody reviewed for exposure fails here

@@ -85,7 +85,7 @@ func openConfig(ctx context.Context, cfg *pgxpool.Config, log *slog.Logger) (*St
 		pool.Close()
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	log.Info("PostgreSQL connection pool created (" + version + ")")
+	log.Info("PostgreSQL connection pool created", "server_version", version)
 	return &Store{pool: pool, log: log}, nil
 }
 

@@ -154,9 +154,7 @@ func TestWeakBlockingClaimsArePlainComments(t *testing.T) {
 			if deref(row.BlockingOutcome) != string(c.want) || deref(row.BlockingRule) != c.rule {
 				t.Errorf("row = %q %q, want %q %q", deref(row.BlockingOutcome), deref(row.BlockingRule), c.want, c.rule)
 			}
-			if !strings.Contains(logs.String(), "blocking claim on a.go:2") || !strings.Contains(logs.String(), string(c.want)) {
-				t.Errorf("the claim needs its log line:\n%s", logs.String())
-			}
+			wantLogged(t, logs.String(), `msg="blocking claim" file=a.go line=2 `, "outcome="+string(c.want)+" ")
 		})
 	}
 }
@@ -409,7 +407,7 @@ func TestRewordedRuleBlocksAgain(t *testing.T) {
 	if len(plain.bb.Inline) != 0 || len(plain.bb.InlineTasks) != 0 {
 		t.Errorf("a plain repeat must stay held back: %+v %+v", plain.bb.Inline, plain.bb.InlineTasks)
 	}
-	if !strings.Contains(logs.String(), "not posted (a repeat of an earlier finding): downgraded_confidence") {
+	if !strings.Contains(logs.String(), `posted="not posted (a repeat of an earlier finding)" outcome=downgraded_confidence`) {
 		t.Errorf("the held-back claim needs its line:\n%s", logs.String())
 	}
 }
@@ -513,7 +511,7 @@ func TestNestedBlockingRuleCoversItsDirectory(t *testing.T) {
 	if len(h.bb.Inline) != 1 || h.bb.Inline[0].File != "web/x.go" {
 		t.Errorf("comments = %+v: want web/x.go as a plain comment", h.bb.Inline)
 	}
-	if !strings.Contains(logs.String(), "downgraded_unknown_rule, rule \\\"Money is integer cents. (its rules file does not cover web/x.go)\\\"") {
+	if !strings.Contains(logs.String(), `outcome=downgraded_unknown_rule rule="Money is integer cents. (its rules file does not cover web/x.go)"`) {
 		t.Errorf("the out-of-scope claim needs its line:\n%s", logs.String())
 	}
 }

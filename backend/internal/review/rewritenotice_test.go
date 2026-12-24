@@ -120,7 +120,7 @@ func TestPRDiffUnchangedIsNotReviewed(t *testing.T) {
 			if len(h.llm.Reviews) != 1 {
 				t.Fatalf("model called %d time(s) on the next push, want 1", len(h.llm.Reviews))
 			}
-			wantLogged(t, logs.String(), "incremental review src1..src2")
+			wantLogged(t, logs.String(), `msg="incremental review" last_commit=src1 commit=src2`)
 			wantSHA(t, h.lastUpsertSHA(t), fp)
 		})
 	}
@@ -156,7 +156,7 @@ func TestPRDiffUnchangedHeadMovedKeepsPointer(t *testing.T) {
 			if h.st.diffSHA != fp {
 				t.Errorf("stored fingerprint = %q, want %q", h.st.diffSHA, fp)
 			}
-			wantLogged(t, logs.String(), "pointer stays at old1")
+			wantLogged(t, logs.String(), `msg="pointer stays: the PR's head is not confirmed, the newer push decides" last_commit=old1`)
 
 			// The newer push's webhook: rewritten again, same diff, head
 			// matches. It skips too and moves pointer and fingerprint.
@@ -311,7 +311,7 @@ func TestRewriteNoticeOnTheThirdRewriteReview(t *testing.T) {
 			t.Errorf("notice recorded as a bot reply: %+v", br)
 		}
 	}
-	wantLogged(t, logs.String(), "rewrite notice posted to bob")
+	wantLogged(t, logs.String(), `msg="rewrite notice posted" user=bob`)
 }
 
 // The notice is in the pusher's language: their own, else the team's.
@@ -397,7 +397,7 @@ func TestRewriteNoticePostFailureReleases(t *testing.T) {
 	if _, held := h.st.userNoticeAt[11]; h.st.rewriteNoticed || held {
 		t.Error("slots still taken after the release")
 	}
-	wantLogged(t, logs.String(), "rewrite notice to bob: post failed")
+	wantLogged(t, logs.String(), `msg="rewrite notice failed to post, reservation given back" user=bob`)
 
 	h.bb.postErr = nil
 	h.st.diffSHA = ""

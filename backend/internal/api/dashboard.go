@@ -17,6 +17,7 @@ import (
 	"github.com/trick77/noergler/internal/review"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // The dashboard is read-only and cross-team by nature: it answers "what is
@@ -517,7 +518,7 @@ func (d Deps) activityByTeam(ctx context.Context) map[string]store.TeamActivity 
 	activity := map[string]store.TeamActivity{}
 	rows, err := d.DashboardStore.ActivityByTeam(ctx)
 	if err != nil {
-		d.Log.ErrorContext(ctx, "dashboard: ActivityByTeam failed, reporting teams without history: "+err.Error())
+		d.Log.ErrorContext(ctx, "ActivityByTeam failed, reporting teams without history", "area", "dashboard", logging.Err(err))
 		return activity
 	}
 	for _, a := range rows {
@@ -536,7 +537,7 @@ const almanachIgnoredWindow = 7 * 24 * time.Hour
 func (d Deps) almanachIgnored(ctx context.Context) map[string]int {
 	counts, err := d.DashboardStore.AlmanachIgnoredByTeam(ctx, time.Now().Add(-almanachIgnoredWindow))
 	if err != nil {
-		d.Log.ErrorContext(ctx, "dashboard: AlmanachIgnoredByTeam failed, reporting teams without the count: "+err.Error())
+		d.Log.ErrorContext(ctx, "AlmanachIgnoredByTeam failed, reporting teams without the count", "area", "dashboard", logging.Err(err))
 		return map[string]int{}
 	}
 	return counts

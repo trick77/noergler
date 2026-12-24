@@ -49,7 +49,7 @@ func TestReviewPromptCarriesThePRDescription(t *testing.T) {
 				t.Errorf("prompt is missing %q", want)
 			}
 		}
-		wantLogged(t, buf.String(), "PR description sent (")
+		wantLogged(t, buf.String(), `msg="PR description sent" runes=`)
 	})
 
 	t.Run("disabled by team", func(t *testing.T) {

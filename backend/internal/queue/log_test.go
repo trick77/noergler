@@ -3,7 +3,9 @@ package queue
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,10 +45,10 @@ func await(t *testing.T, ch <-chan struct{}, what string) {
 // was read as "review finished, no inference" in prod. The review's own
 // completion line (review.post) is the one completion per run. A review
 // that did not hand off exited in prepare and says so; a recovered panic
-// says failed, not done. Every queue line carries team=.
+// says failed, not done. Every queue line on a PR carries team.
 func TestQueueLogSaysWhatEachTurnDid(t *testing.T) {
 	var buf syncBuf
-	log, err := logging.Setup(logging.Options{Level: "info", Format: logging.Text, Writer: &buf})
+	log, err := logging.Setup(logging.Options{Level: "info", Format: logging.ECS, Service: "noergler", Writer: &buf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,37 +80,62 @@ func TestQueueLogSaysWhatEachTurnDid(t *testing.T) {
 	await(t, behind, "job behind the skipped review")
 
 	q.SubmitJob(key(4), "t", "purge", func(context.Context, Scheduler) bool { panic(errors.New("boom")) })
-	waitFor(t, func() bool { return strings.Contains(buf.String(), "purge failed") })
+	waitFor(t, func() bool { return strings.Contains(buf.String(), `"job failed (panic above)"`) })
 	q.Stop()
 
 	got := buf.String()
-	for _, want := range []string{
-		"queue[P/r#1]: enqueued (depth=1)",
-		"queue[P/r#1]: starting review",
-		"queue[P/r#1]: review prepared in ",
-		", inference running",
-		"queue[P/r#1]: inference done in ",
-		", post enqueued (depth=",
-		"queue[P/r#1]: starting post",
-		"queue[P/r#1]: post done in ",
-		"queue[P/r#2]: merge-rollup enqueued",
-		"queue[P/r#2]: starting merge-rollup",
-		"queue[P/r#2]: merge-rollup done in ",
-		"queue[P/r#3]: review ended in ",
-		", no inference",
-		"queue[P/r#4]: purge panicked: boom",
-		"queue[P/r#4]: purge failed in ",
+	type queueLine struct {
+		Message string `json:"message"`
+		Area    string `json:"log.logger"`
+		Error   string `json:"error.message"`
+		Labels  struct {
+			PRTag string   `json:"pr_tag"`
+			Job   string   `json:"job"`
+			Team  string   `json:"team"`
+			Depth *int     `json:"depth"`
+			Took  *float64 `json:"took_ms"`
+		} `json:"labels"`
+	}
+	var lines []queueLine
+	for _, raw := range strings.Split(strings.TrimSpace(got), "\n") {
+		var l queueLine
+		if err := json.Unmarshal([]byte(raw), &l); err != nil {
+			t.Fatalf("not a JSON line: %v: %s", err, raw)
+		}
+		if l.Area != "queue" {
+			t.Errorf("queue line without its area: %s", raw)
+		}
+		if l.Labels.PRTag != "" && l.Labels.Team != "t" {
+			t.Errorf("queue line without team: %s", raw)
+		}
+		lines = append(lines, l)
+	}
+	for _, want := range []struct {
+		pr, job, message string
+		depth, took      bool
+	}{
+		{"P/r#1", "review", "enqueued", true, false},
+		{"P/r#1", "review", "job starting", true, false},
+		{"P/r#1", "review", "job prepared, inference running", false, true},
+		{"P/r#1", "post", "inference done, post enqueued", true, true},
+		{"P/r#1", "post", "job starting", true, false},
+		{"P/r#1", "post", "job done", false, true},
+		{"P/r#2", "merge-rollup", "enqueued", true, false},
+		{"P/r#2", "merge-rollup", "job starting", true, false},
+		{"P/r#2", "merge-rollup", "job done", false, true},
+		{"P/r#3", "review", "review ended, no inference", false, true},
+		{"P/r#4", "purge", "job panicked", false, false},
+		{"P/r#4", "purge", "job failed (panic above)", false, true},
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("log lacks %q:\n%s", want, got)
+		if !slices.ContainsFunc(lines, func(l queueLine) bool {
+			return l.Labels.PRTag == want.pr && l.Labels.Job == want.job && l.Message == want.message &&
+				(!want.depth || l.Labels.Depth != nil) && (!want.took || l.Labels.Took != nil) &&
+				(want.message != "job panicked" || l.Error == "boom")
+		}) {
+			t.Errorf("log lacks %+v:\n%s", want, got)
 		}
 	}
 	if strings.Contains(got, "completed") {
 		t.Errorf("queue log says completed; that line belongs to the review:\n%s", got)
-	}
-	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
-		if strings.Contains(line, "queue[") && !strings.Contains(line, "team=t") {
-			t.Errorf("queue line without team=: %s", line)
-		}
 	}
 }

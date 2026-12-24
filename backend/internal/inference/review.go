@@ -239,7 +239,7 @@ func (c *Client) Review(ctx context.Context, req ReviewRequest) ReviewResult {
 	// caller's context carries team and pr_tag. Emitting them inside the
 	// parser would leave them unbound.
 	for _, d := range out.Review.Diagnostics {
-		c.log.Log(ctx, d.Level, d.Message)
+		c.log.Log(ctx, d.Level, d.Message, d.Args...)
 	}
 	if out.Review.ParseFailed {
 		out.Outcome = OutcomeUnparseable

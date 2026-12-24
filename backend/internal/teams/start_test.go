@@ -3,6 +3,7 @@ package teams
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -15,10 +16,29 @@ import (
 )
 
 // bufLogger captures the alerted startup lines so their exact shape can be
-// asserted; Splunk matches on the rendered message.
+// asserted; the alerts match on message and labels.
 func bufLogger() (*slog.Logger, *bytes.Buffer) {
 	var buf bytes.Buffer
-	return slog.New(logging.NewSplunkHandler(&buf, slog.LevelDebug, "noergler", "test")), &buf
+	return slog.New(logging.NewECSHandler(&buf, slog.LevelDebug, "noergler", "test", nil)), &buf
+}
+
+// logLabels are the labels of every line in buf with this message.
+func logLabels(t *testing.T, buf *bytes.Buffer, message string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var l struct {
+			Message string         `json:"message"`
+			Labels  map[string]any `json:"labels"`
+		}
+		if err := json.Unmarshal([]byte(raw), &l); err != nil {
+			t.Fatalf("not a JSON line: %v: %s", err, raw)
+		}
+		if l.Message == message {
+			out = append(out, l.Labels)
+		}
+	}
+	return out
 }
 
 // appWith builds a one-team App whose templates resolve and whose LLM would
@@ -68,11 +88,11 @@ func TestBoot_OneTeamsFaultDisablesThatTeamOnly(t *testing.T) {
 	if len(disabled) != 2 {
 		t.Errorf("disabled = %v, want both teams", disabled)
 	}
-	for _, slug := range []string{"broken", "other"} {
-		want := "team_disabled team=" + slug + " reason="
-		if !strings.Contains(buf.String(), want) {
-			t.Errorf("missing alerted line %q", want)
-		}
+	lines := logLabels(t, buf, "team_disabled")
+	_, reason, _ := g.Lookup("broken")
+	if len(lines) != 2 || lines[0]["team"] != "broken" || lines[1]["team"] != "other" ||
+		lines[0]["reason"] != reason || reason == "" {
+		t.Errorf("alerted team_disabled lines = %v, want one per team with its reason", lines)
 	}
 }
 
@@ -124,13 +144,13 @@ func TestBoot_SeedConflictDisablesBeforeStartup(t *testing.T) {
 	if !strings.Contains(reason, "teams.yaml seed:") {
 		t.Errorf("reason = %q, want the seed conflict", reason)
 	}
-	if !strings.Contains(buf.String(), "team_disabled team=platform") {
-		t.Error("missing the alerted team_disabled line")
+	if lines := logLabels(t, buf, "team_disabled"); len(lines) != 1 || lines[0]["team"] != "platform" || lines[0]["reason"] != reason {
+		t.Errorf("alerted team_disabled lines = %v, want platform's with its reason", lines)
 	}
 }
 
-// The three alerted lines keep their rendering: the lists live inside the
-// message as ['a', 'b'], because the Splunk alert matches on it.
+// The alerted lines keep their rendering: the message is the token alone, the
+// lists are labels as ['a', 'b'], because the alert matches on them.
 func TestBoot_TeamsReadyLineRendering(t *testing.T) {
 	log, buf := bufLogger()
 	team := &config.Team{Slug: "platform", Review: reviewCfg()}
@@ -144,9 +164,8 @@ func TestBoot_TeamsReadyLineRendering(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Boot: %v", err)
 	}
-	want := `teams_ready enabled=[] disabled=['platform']`
-	if !strings.Contains(buf.String(), want) {
-		t.Errorf("log missing %q\ngot: %s", want, buf.String())
+	if lines := logLabels(t, buf, "teams_ready"); len(lines) != 1 || lines[0]["enabled"] != "[]" || lines[0]["disabled"] != "['platform']" {
+		t.Errorf("teams_ready = %v\ngot: %s", lines, buf.String())
 	}
 	if !strings.Contains(buf.String(), "no team is enabled") {
 		t.Error("an all-disabled config must log the no-team error")

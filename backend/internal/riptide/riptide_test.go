@@ -223,10 +223,10 @@ func TestEmitLogsTakenRollup(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		body   string
-		want   string // "" = no Riptide line at Info
+		want   string // "" = no rollup line at Info
 	}{
-		{202, ``, "Riptide: rollup PROJ/repo#1 taken (outcome=merged)"},
-		{202, `{"status":"deduped"}`, "Riptide: rollup PROJ/repo#1 answered deduped (outcome=merged)"},
+		{202, ``, `msg="rollup taken" area=riptide pr_key=PROJ/repo#1 outcome=merged`},
+		{202, `{"status":"deduped"}`, `msg="rollup answered" area=riptide pr_key=PROJ/repo#1 answer=deduped outcome=merged`},
 		{500, ``, ""},
 	} {
 		f, _ := newFake(t, reply(tc.status, tc.body))
@@ -238,7 +238,7 @@ func TestEmitLogsTakenRollup(t *testing.T) {
 		}
 		logs := buf.String()
 		if tc.want == "" {
-			if strings.Contains(logs, "level=INFO msg=\"Riptide: rollup") {
+			if strings.Contains(logs, "level=INFO msg=\"rollup") {
 				t.Errorf("status %d: an Info rollup line on a miss:\n%s", tc.status, logs)
 			}
 			continue

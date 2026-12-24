@@ -50,13 +50,13 @@ type conflictRoute struct {
 // routeConflictReply applies the code rows of the table to a mention or a
 // reply whose parent may be the open offer or the open question. state is
 // the PR's skip state, read once by the caller.
-func (r *Reviewer) routeConflictReply(ctx context.Context, payload *webhook.Payload, key store.PRKey, prTag, team string,
+func (r *Reviewer) routeConflictReply(ctx context.Context, payload *webhook.Payload, key store.PRKey, team string,
 	sched Scheduler, counter *httpstats.Counter, state *store.SkipState, question string, engaged func(string)) conflictRoute {
 	comment, pr := payload.Comment, payload.PullRequest
 	if r.underOpenOffer(ctx, state, payload.CommentParentID) {
 		if conflictConsent(question) {
-			r.log.InfoContext(ctx, prTag+": yes under the merge conflict offer, taken as the request")
-			return conflictRoute{done: true, staged: r.handleConflict(ctx, payload, key, prTag, team, sched, counter, nil)}
+			r.log.InfoContext(ctx, "yes under the merge conflict offer, taken as the request")
+			return conflictRoute{done: true, staged: r.handleConflict(ctx, payload, key, team, sched, counter, nil)}
 		}
 		return conflictRoute{underOffer: true}
 	}
@@ -66,9 +66,9 @@ func (r *Reviewer) routeConflictReply(ctx context.Context, payload *webhook.Payl
 	}
 	kind, target := readPickReply(question, choice.Asked())
 	if kind == pickSides {
-		r.log.InfoContext(ctx, prTag+": sides under the merge conflict question, read by code")
+		r.log.InfoContext(ctx, "sides under the merge conflict question, read by code")
 		return conflictRoute{done: true,
-			staged: r.handleConflict(ctx, payload, key, prTag, team, sched, counter, &conflictPick{choice: choice, target: target})}
+			staged: r.handleConflict(ctx, payload, key, team, sched, counter, &conflictPick{choice: choice, target: target})}
 	}
 	if strings.EqualFold(comment.Author.Name, pr.Author.User.Name) {
 		why := ""
@@ -83,7 +83,7 @@ func (r *Reviewer) routeConflictReply(ctx context.Context, payload *webhook.Payl
 			}
 		}
 		if why != "" {
-			r.log.InfoContext(ctx, prTag+": reply under the merge conflict question "+why+": asked for the letters")
+			r.log.InfoContext(ctx, "reply under the merge conflict question, asked for the letters", "reason", why)
 			r.reply(ctx, key.Project, key.Repo, pr.ID, comment.ID, pickHint(r.languageFor(ctx, comment.Author.Name), choice.Asked()))
 			engaged(store.EngagementAnswered)
 			return conflictRoute{done: true}
@@ -252,8 +252,8 @@ func pickWords(t string) []string {
 // stage starts the request.
 func (r *Reviewer) resolveConflictTool(ctx context.Context, ask *mentionAsk) map[string]string {
 	if conflictVeto(ask.text) {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict resolution for %s rejected: the reply turns the offer down or puts it off",
-			ask.prTag, ask.user))
+		r.log.WarnContext(ctx, "merge conflict resolution rejected: the reply turns the offer down or puts it off",
+			"user", ask.user)
 		ask.consentRefused = true
 		return map[string]string{"result": "rejected: the user's reply does not agree to the offer"}
 	}
@@ -267,7 +267,7 @@ func (r *Reviewer) resolveConflictTool(ctx context.Context, ask *mentionAsk) map
 // side per asked spot. The posting stage settles the merge.
 func (r *Reviewer) pickConflictSide(ctx context.Context, ask *mentionAsk, args string) map[string]string {
 	rejected := func(why string) map[string]string {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict pick for %s rejected: %s", ask.prTag, ask.user, why))
+		r.log.WarnContext(ctx, "merge conflict pick rejected", "user", ask.user, "reason", why)
 		return map[string]string{"result": "rejected: " + why}
 	}
 	var in struct {
@@ -311,9 +311,9 @@ func (r *Reviewer) postConflictTools(ctx context.Context, sched Scheduler, j *me
 	var pick *conflictPick
 	switch {
 	case ask.resolveConflict:
-		r.log.InfoContext(ctx, ask.prTag+": the model read the reply as a yes to the merge conflict offer")
+		r.log.InfoContext(ctx, "the model read the reply as a yes to the merge conflict offer")
 	case ask.pickTarget != nil:
-		r.log.InfoContext(ctx, ask.prTag+": the model read the sides under the merge conflict question")
+		r.log.InfoContext(ctx, "the model read the sides under the merge conflict question")
 		pick = &conflictPick{choice: ask.pickOpen, target: ask.pickTarget}
 	default:
 		switch {
@@ -327,5 +327,5 @@ func (r *Reviewer) postConflictTools(ctx context.Context, sched Scheduler, j *me
 	if prefix != "" {
 		r.reply(ctx, j.project, j.repo, j.prID, j.replyTo, strings.TrimSpace(prefix))
 	}
-	return true, r.handleConflict(ctx, j.payload, ask.key, ask.prTag, j.team, sched, j.counter, pick)
+	return true, r.handleConflict(ctx, j.payload, ask.key, j.team, sched, j.counter, pick)
 }

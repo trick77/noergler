@@ -107,7 +107,6 @@ Not overridable in a team block. Naming one there disables the team.
 | `SERVER_PORT` | `8080` | Listen port. |
 | `NOERGLER_PUBLIC_URL` | *(empty)* | This instance's base URL, reachable by Bitbucket and by reviewers' browsers. `POST /onboard/{team}` writes webhooks to it, and each summary footer links the run's dashboard page under it. Empty disables both. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` (or `WARN`), `ERROR`, any case. Anything else aborts startup. |
-| `NOERGLER_ENV` | `dev` | The `env` field on every log record. |
 
 The two body caps are enforced while streaming, not after the body is in
 memory: one diff is held several times over (raw, split per file, rendered into
@@ -150,7 +149,7 @@ teams:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `slug` | yes | `[a-z0-9-]`, unique. It is the webhook path (`/webhook/payments`), the `team_slug` column and the `team=` log field. |
+| `slug` | yes | `[a-z0-9-]`, unique. It is the webhook path (`/webhook/payments`), the `team_slug` column and the `labels.team` log field. |
 | `webhook_secret_env` | yes | Env var holding this team's HMAC secret. |
 | `inference.api_key_env` | yes | Env var holding this team's gateway key. |
 | `projects` | no | A **seed** only: project keys and repo slugs the team claims, written to the database on first start. |
@@ -176,7 +175,7 @@ the service.**
 | Fault | Effect |
 | --- | --- |
 | Unreadable or invalid `teams.yaml` | Startup aborts. It is the shared layer. |
-| Unknown key in a team block | That team is disabled. `team_disabled team=<slug> reason=...` |
+| Unknown key in a team block | That team is disabled. Logged as `team_disabled` with the labels `team` and `reason`. |
 | Team's model missing from `LLMWIRE_LITELLM_MODELS` | That team is disabled, rather than being routed to the vendor's own host. |
 | Gateway lists a window below 900K for the alias, or lists none and the profile's input (context less max output) is below 900K or unset | That team is disabled. Set `OPENAI_CONTEXT_WINDOW` if the real limit is higher. |
 | Model cannot reason, lacks strict JSON-schema output, or does not list the configured `reasoning_effort`, or that level switches reasoning off, or no level is set on a model that reasons only when asked and names no balanced level | That team is disabled, from its llmwire profile and before any request. The error names the valid choices. |
@@ -194,7 +193,7 @@ the service.**
 | Jira ticket missing during a review (404, also what Jira answers for a ticket the account may not see) | Not an error. The key came off a branch name and may be noise. |
 | Gateway does not price a call | The review proceeds and the run is stored with a NULL cost. Cost fails open. |
 
-`teams_ready enabled=[...] disabled=[...]` is logged once at startup and is the
+`teams_ready` (labels `enabled`, `disabled`) is logged once at startup and is the
 line to alert on, along with `team_disabled`.
 
 ## 4. Webhooks

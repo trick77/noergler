@@ -140,8 +140,7 @@ func LoadTeams(path string, instance *App, lookup func(string) (string, bool)) (
 		order = append(order, slug)
 	}
 	for _, slug := range disabledOrder {
-		// Bound, not just in the message: Splunk extracts `team` as a field.
-		slog.Error("team_disabled team="+slug+" reason="+disabled[slug], "team", slug)
+		slog.Error("team_disabled", "team", slug, "reason", disabled[slug])
 	}
 	return enabled, order, disabled, names, nil
 }

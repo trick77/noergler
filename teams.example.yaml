@@ -3,7 +3,7 @@
 # Point TEAMS_CONFIG at this file (default: ./teams.yaml). noergler does not
 # start without it, and a team block that fails validation disables that team
 # only; the instance still boots for the others (see the startup log:
-# `team_disabled team=<slug> reason=...` and `teams_ready enabled=[...]`).
+# `team_disabled` with `team` and `reason`, `teams_ready` with `enabled`).
 #
 # Secrets are NEVER in this file. Every `*_env` field names an environment
 # variable holding the value (kept in the k8s Secret / .env). Convention, not
@@ -25,7 +25,7 @@
 
 teams:
   # --- A team using every optional block ------------------------------------
-  - slug: platform                                    # required; [a-z0-9-], unique. Webhook path /webhook/platform, pull_requests.team_slug, log field team=platform
+  - slug: platform                                    # required; [a-z0-9-], unique. Webhook path /webhook/platform, pull_requests.team_slug, log label team
     name: "Platform Engineering"                      # optional, default: the slug. Display only.
     webhook_secret_env: TEAM_PLATFORM_WEBHOOK_SECRET  # required; env var holding this team's Bitbucket webhook HMAC secret (openssl rand -hex 32)
     projects:                                         # optional seed: copied into team_claims once when the DB knows no claim for the slug, ignored afterwards. A project or repo may belong to ONE team only

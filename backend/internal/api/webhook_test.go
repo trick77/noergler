@@ -177,7 +177,7 @@ func newHarness(t *testing.T, tweak func(*config.Team)) *harness {
 	rt := teams.NewRuntime(team, rv, nil, nil)
 
 	var buf bytes.Buffer
-	log := slog.New(logging.NewSplunkHandler(&buf, slog.LevelDebug, "noergler", "test"))
+	log := slog.New(logging.NewECSHandler(&buf, slog.LevelDebug, "noergler", "test", nil))
 	reg := teams.NewRegistry(
 		map[string]*teams.Runtime{testSlug: rt},
 		map[string]string{"payments": "LLM check failed"},
@@ -573,8 +573,11 @@ func TestWebhook_UnhandledPREventIsIgnoredAndWarns(t *testing.T) {
 		"status": "ignored", "reason": "unhandled event: pr:reviewer:approved",
 	})
 	// The signal that a Bitbucket hook is configured with events we ignore.
-	if !strings.Contains(h.logs.String(), `Unhandled event \"pr:reviewer:approved\"`) {
-		t.Errorf("missing the unhandled-event warning: %s", h.logs.String())
+	for _, want := range []string{`"log.level":"warn","message":"unhandled event, check your Bitbucket webhook configuration"`,
+		`"event":"pr:reviewer:approved"`} {
+		if !strings.Contains(h.logs.String(), want) {
+			t.Errorf("the unhandled-event warning lacks %s: %s", want, h.logs.String())
+		}
 	}
 	if len(h.q.tags) != 0 || len(h.q.keys) != 0 {
 		t.Error("an unhandled event must not reach the queue")
@@ -600,7 +603,7 @@ func TestWebhook_ModifiedOtherThanLeavingDraftIsIgnoredQuietly(t *testing.T) {
 			if len(h.q.tags) != 0 || len(h.q.keys) != 0 {
 				t.Error("a pr:modified that is not draft -> ready must not reach the queue")
 			}
-			if strings.Contains(h.logs.String(), "Unhandled event") {
+			if strings.Contains(h.logs.String(), "unhandled event") {
 				t.Errorf("pr:modified is subscribed, it must not warn: %s", h.logs.String())
 			}
 		})
@@ -783,7 +786,7 @@ func TestWebhook_IgnoredSourceBranchPrefixDropsEveryEvent(t *testing.T) {
 			wantIgnoredSourceBranch(t, h, h.signedPost(t, scanPayload(c.event, c.extra)))
 			logs := h.logs.String()
 			for _, want := range []string{"source branch has an ignored prefix", `"team":"platform"`,
-				`"prefix":"maloney/security-scan-"`, `"pr_id":42`, `":"` + c.event + `"`} { // the handler renames the event key
+				`"prefix":"maloney/security-scan-"`, `"pr_id":42`, `"event":"` + c.event + `"`} {
 				if !strings.Contains(logs, want) {
 					t.Errorf("log lacks %s: %s", want, logs)
 				}

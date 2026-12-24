@@ -175,8 +175,9 @@ func (d Deps) prRunDetail(w http.ResponseWriter, r *http.Request) {
 	if det.DetailErr != nil {
 		// Debug: a record an older binary wrote stays undecodable, and every
 		// view of its page would log again.
-		d.Log.DebugContext(logging.With(r.Context(), "team", det.TeamSlug), fmt.Sprintf(
-			"dashboard: run %d detail record not decoded, page shown without it: %v", det.ID, det.DetailErr))
+		d.Log.DebugContext(logging.With(r.Context(), "team", det.TeamSlug),
+			"run detail record not decoded, page shown without it",
+			"area", "dashboard", "run_id", det.ID, logging.Err(det.DetailErr))
 	}
 	if det.Run != nil {
 		body.Cost = usd(det.Run.CostNanoUSD)

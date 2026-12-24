@@ -19,6 +19,7 @@ import (
 	snap "github.com/trick77/noergler/internal/snapshot"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // The SNAPSHOT task (user, 2026-11-15): a PR into the repo's default branch
@@ -280,8 +281,8 @@ func (fr *fileReader) fileHits(ctx context.Context, c bitbucket.Change, fd strin
 		}
 	}
 	if taken := d.TakenAsOwn(own); len(taken) > 0 {
-		fr.r.log.InfoContext(ctx, fmt.Sprintf("%s: snapshot task: %s line(s) %v name a SNAPSHOT taken as the own version, no task",
-			fr.key.Tag(), c.Path, taken))
+		fr.r.log.InfoContext(ctx, "SNAPSHOT lines taken as the own version, no snapshot task",
+			"file", c.Path, "line_list", fmt.Sprint(taken))
 	}
 	return d.Hits(own), nil
 }
@@ -300,8 +301,8 @@ func (fr *fileReader) pomOwn(ctx context.Context, c bitbucket.Change, d *snap.Fi
 		return own, err
 	}
 	byVersions := func(why string) snap.Own {
-		fr.r.log.WarnContext(ctx, fmt.Sprintf("%s: snapshot task: %s at %s %s: its own lines told by version alone",
-			fr.key.Tag(), c.Path, render.ShortSHA(fr.head, 10), why))
+		fr.r.log.WarnContext(ctx, "snapshot task: a file's own lines told by version alone",
+			"file", c.Path, "commit", render.ShortSHA(fr.head, 10), "reason", why)
 		vs := maps.Clone(fr.versions)
 		if cur.pom != nil && snap.Line(cur.pom.Own.Version) {
 			vs[cur.pom.Own.Version] = true
@@ -386,13 +387,16 @@ func (fr *fileReader) read(ctx context.Context, commit, p string, keep bool) (fi
 		fr.outside = true
 	}
 	var got fileRead
-	unknown := func(why string) {
-		fr.r.log.WarnContext(ctx, fmt.Sprintf("%s: snapshot task: %s at %s %s, what it tells unknown",
-			fr.key.Tag(), p, render.ShortSHA(commit, 10), why))
+	unknown := func(why string, err error) {
+		args := []any{"file", p, "commit", render.ShortSHA(commit, 10), "reason", why}
+		if err != nil {
+			args = append(args, logging.Err(err))
+		}
+		fr.r.log.WarnContext(ctx, "snapshot task: what a file tells is unknown", args...)
 	}
 	switch {
 	case commit == "":
-		unknown("is not readable: the PR's changes name no commit")
+		unknown("is not readable: the PR's changes name no commit", nil)
 		fr.cache[k] = got
 		return got, nil
 	case fr.reads >= maxSnapshotReads:
@@ -403,7 +407,7 @@ func (fr *fileReader) read(ctx context.Context, commit, p string, keep bool) (fi
 	var tooLarge *bitbucket.ContentTooLarge
 	switch {
 	case errors.As(err, &tooLarge):
-		unknown(fmt.Sprintf("is too large (%v)", err))
+		unknown("is too large", err)
 	case bitbucket.Status(err) == http.StatusNotFound:
 		// Not there: a parent from outside, a build script in the other
 		// language.
@@ -413,7 +417,7 @@ func (fr *fileReader) read(ctx context.Context, commit, p string, keep bool) (fi
 		got.ok, got.body = true, body
 		if snap.Pom(p) || strings.HasSuffix(p, ".xml") {
 			if got.pom, err = snap.ParsePom(body); err != nil {
-				unknown(fmt.Sprintf("does not parse (%v)", err))
+				unknown("does not parse", err)
 			}
 		}
 	}
@@ -463,23 +467,23 @@ func (fr *fileReader) reactorParent(ctx context.Context, commit, p string, f *sn
 
 // checkSnapshotTask keeps the PR's SNAPSHOT tasks in step with its delta.
 func (r *Reviewer) checkSnapshotTask(ctx context.Context, pr webhook.PullRequest, key store.PRKey,
-	upsert store.PRUpsert, prTag string, l lang.Lang) {
+	upsert store.PRUpsert, l lang.Lang) {
 	if !r.tasksOn() || r.store == nil {
 		return
 	}
-	unknown := func(format string, args ...any) {
+	unknown := func(step string, err error) {
 		if ctx.Err() == nil {
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: snapshot task: %s, left as it is", prTag, fmt.Sprintf(format, args...)))
+			r.log.WarnContext(ctx, "snapshot task left as it is, its check failed", "step", step, logging.Err(err))
 		}
 	}
 	hits, err := r.snapshotHits(ctx, pr, key)
 	if err != nil {
-		unknown("%v", err)
+		unknown("PR changes", err)
 		return
 	}
 	rowID, tasks, err := r.store.SnapshotTasks(ctx, key)
 	if err != nil {
-		unknown("read failed: %v", err)
+		unknown("stored tasks", err)
 		return
 	}
 	if len(hits) == 0 && len(tasks) == 0 {
@@ -491,7 +495,7 @@ func (r *Reviewer) checkSnapshotTask(ctx context.Context, pr webhook.PullRequest
 	// lost (a write that failed past a post) is found by its text below.
 	openList, err := r.bitbucket.OpenTasks(ctx, key.Project, key.Repo, key.PRID)
 	if err != nil {
-		unknown("open tasks: %v", err)
+		unknown("open tasks", err)
 		return
 	}
 	open := make(map[int]bitbucket.Comment, len(openList))
@@ -517,18 +521,18 @@ func (r *Reviewer) checkSnapshotTask(ctx context.Context, pr webhook.PullRequest
 		}
 		c, isOpen := open[t.ID]
 		if isOpen != t.Open {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: snapshot task %d is %s, by a person", prTag, t.ID,
-				map[bool]string{true: "open again", false: "resolved or deleted"}[isOpen]))
+			r.log.InfoContext(ctx, "snapshot task changed by a person", "task_id", t.ID,
+				"state", map[bool]string{true: "open again", false: "resolved or deleted"}[isOpen])
 		}
 		t.Open = isOpen
 		switch {
 		case t.Open && len(keys) == 0:
 			if err := r.bitbucket.ResolveTask(ctx, key.Project, key.Repo, key.PRID, t.ID); err != nil {
-				r.log.WarnContext(ctx, fmt.Sprintf("%s: snapshot task %d: resolve failed: %v, tried again next run", prTag, t.ID, err))
+				r.log.WarnContext(ctx, "snapshot task resolve failed, tried again next run", "task_id", t.ID, logging.Err(err))
 				next = append(next, store.SnapshotTask{ID: t.ID, Open: true})
 				continue
 			}
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: snapshot task %d resolved: none of its lines left in the delta", prTag, t.ID))
+			r.log.InfoContext(ctx, "snapshot task resolved: none of its lines left in the delta", "task_id", t.ID)
 			continue
 		case len(keys) == 0:
 			continue // done by a person, its lines gone: nothing to remember
@@ -537,7 +541,7 @@ func (r *Reviewer) checkSnapshotTask(ctx context.Context, pr webhook.PullRequest
 			text := render.SnapshotTask(l, branch, snapshotLines(keys, cur))
 			if strings.TrimSpace(render.NoEmDash(text)) != strings.TrimSpace(c.Text) {
 				if _, err := r.bitbucket.UpdatePRComment(ctx, key.Project, key.Repo, key.PRID, t.ID, c.Version, text); err != nil {
-					r.log.WarnContext(ctx, fmt.Sprintf("%s: snapshot task %d: update failed: %v, tried again next run", prTag, t.ID, err))
+					r.log.WarnContext(ctx, "snapshot task update failed, tried again next run", "task_id", t.ID, logging.Err(err))
 				}
 			}
 		}
@@ -557,13 +561,13 @@ func (r *Reviewer) checkSnapshotTask(ctx context.Context, pr webhook.PullRequest
 		lines := snapshotLines(fresh, cur)
 		text := render.SnapshotTask(l, branch, lines)
 		if id := r.lostTask(openList, known, l, lines); id != 0 {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: snapshot task %d found open with this text, taken over", prTag, id))
+			r.log.InfoContext(ctx, "snapshot task found open with this text, taken over", "task_id", id)
 			next = append(next, store.SnapshotTask{ID: id, Keys: fresh, Open: true})
 			counted = append(counted, id)
 		} else if id, err := r.bitbucket.PostPRTask(ctx, key.Project, key.Repo, key.PRID, text); err != nil {
-			r.log.WarnContext(ctx, fmt.Sprintf("%s: snapshot task: post failed: %v, tried again next run", prTag, err))
+			r.log.WarnContext(ctx, "snapshot task post failed, tried again next run", logging.Err(err))
 		} else {
-			r.log.InfoContext(ctx, fmt.Sprintf("%s: snapshot task %d posted: %d SNAPSHOT line(s) %s", prTag, id, len(fresh), lineList(lines)))
+			r.log.InfoContext(ctx, "snapshot task posted", "task_id", id, "count", len(fresh), "line_list", lineList(lines))
 			next = append(next, store.SnapshotTask{ID: id, Keys: fresh, Open: true})
 			counted = append(counted, id)
 		}
@@ -577,12 +581,12 @@ func (r *Reviewer) checkSnapshotTask(ctx context.Context, pr webhook.PullRequest
 	wctx := context.WithoutCancel(ctx)
 	if rowID == 0 {
 		if rowID, _ = r.upsertKeepingPrior(wctx, upsert, key); rowID == 0 {
-			r.log.ErrorContext(ctx, fmt.Sprintf("%s: snapshot task: no PR row to record %d task(s) in", prTag, len(next)))
+			r.log.ErrorContext(ctx, "no PR row to record the snapshot tasks in", "count", len(next))
 			return
 		}
 	}
 	if err := r.store.SetSnapshotTasks(wctx, rowID, next); err != nil {
-		r.log.ErrorContext(ctx, fmt.Sprintf("%s: snapshot task: write failed: %v", prTag, err))
+		r.log.ErrorContext(ctx, "snapshot task write failed", logging.Err(err))
 	}
 	// Counted apart from the list above and failing open: a lost count
 	// costs a bar on the metrics page, never a task posted twice.
@@ -638,7 +642,7 @@ func (r *Reviewer) HandleRetargeted(ctx context.Context, p *webhook.Payload) {
 		return
 	}
 	pr := p.PullRequest
-	ctx, key, prTag, ok := prContext(ctx, p)
+	ctx, key, ok := prContext(ctx, p)
 	if !ok {
 		return
 	}
@@ -652,13 +656,13 @@ func (r *Reviewer) HandleRetargeted(ctx context.Context, p *webhook.Payload) {
 		return
 	case p.Actor != nil && r.isIgnoredAuthor(p.Actor.Name):
 		return
-	case r.checkSkipState(ctx, key, prTag) != SkipNone:
+	case r.checkSkipState(ctx, key) != SkipNone:
 		return
 	}
 	if r.optedOut(pr.FromRef.Branch()) {
 		return
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: retargeted to %s, checking the snapshot task", prTag, pr.ToRef.Branch()))
+	r.log.InfoContext(ctx, "PR retargeted, checking the snapshot task", "target_branch", pr.ToRef.Branch())
 	upsert := store.PRUpsert{Key: key, TeamSlug: r.TeamSlug, Author: &author, Title: &pr.Title, OpenedAt: epochMSToTime(pr.CreatedDate)}
-	r.checkSnapshotTask(ctx, pr, key, upsert, prTag, r.languageFor(ctx, author))
+	r.checkSnapshotTask(ctx, pr, key, upsert, r.languageFor(ctx, author))
 }

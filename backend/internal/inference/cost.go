@@ -107,53 +107,53 @@ func WarningLines(ws []llmwire.Warning) []string {
 // Priced reports whether the call carried a usable cost.
 func (c CallCost) Priced() bool { return c.NanoUSD != nil }
 
-// LogLine is the per-call cost record, and whether it deserves a warning.
+// LogLine is the per-call cost record, message and key-value pairs, and
+// whether it deserves a warning.
 //
 // One of these is written per call. An unpriced call is
 // only worth warning about when the endpoint IS a LiteLLM proxy: one that
 // sends no x-litellm-* header at all never prices and would otherwise warn on
 // every call forever. The call id is the handle for matching an unpriced or
 // failed review to the gateway's own log.
-func (c CallCost) LogLine() (line string, warn bool) {
+func (c CallCost) LogLine() (msg string, args []any, warn bool) {
 	// Three decimals, not nano precision: the nine-decimal form buried the
 	// figure a reader wants in trailing zeros. This is the log only; the DB
 	// keeps BIGINT nano-USD and the riptide edge keeps its exact decimal
-	// string. A sub-milli-dollar call therefore reads $0.000 here.
+	// string. A sub-milli-dollar call therefore reads 0.000 here.
 	callID := c.CallID
 	if callID == "" {
 		callID = "absent"
 	}
-	line = fmt.Sprintf("LLM cost headers: response-cost=%s key-spend=%s call-id=%s",
-		usdOrAbsent(c.NanoUSD, FormatUSD3), usdOrAbsent(c.KeySpendNanoUSD, FormatUSD3), callID)
+	args = []any{"cost_usd", usdOrAbsent(c.NanoUSD, FormatUSD3),
+		"key_spend_usd", usdOrAbsent(c.KeySpendNanoUSD, FormatUSD3), "call_id", callID}
 	if s := c.Split; splitSent(s) {
 		// Six decimals here, not three: a cache read on a small call is a
-		// tenth of a milli-dollar, and $0.000 would read as "caching saved
+		// tenth of a milli-dollar, and 0.000 would read as "caching saved
 		// nothing". Reasoning is named as part of output so a reader summing
 		// the lanes does not count it twice.
-		line += fmt.Sprintf(" input=%s cache-read=%s cache-write=%s output=%s reasoning-in-output=%s tool-usage=%s",
-			usdOrAbsent(s.InputNanoUSD, FormatUSD6), usdOrAbsent(s.CacheReadNanoUSD, FormatUSD6),
-			usdOrAbsent(s.CacheWriteNanoUSD, FormatUSD6), usdOrAbsent(s.OutputNanoUSD, FormatUSD6),
-			usdOrAbsent(s.ReasoningNanoUSD, FormatUSD6), usdOrAbsent(s.ToolUsageNanoUSD, FormatUSD6))
+		args = append(args,
+			"input_usd", usdOrAbsent(s.InputNanoUSD, FormatUSD6), "cache_read_usd", usdOrAbsent(s.CacheReadNanoUSD, FormatUSD6),
+			"cache_write_usd", usdOrAbsent(s.CacheWriteNanoUSD, FormatUSD6), "output_usd", usdOrAbsent(s.OutputNanoUSD, FormatUSD6),
+			"reasoning_in_output_usd", usdOrAbsent(s.ReasoningNanoUSD, FormatUSD6), "tool_usage_usd", usdOrAbsent(s.ToolUsageNanoUSD, FormatUSD6))
 	}
 	if s := c.Split; s.DiscountAmount != "" || s.MarginAmount != "" || s.MarginPercent != "" {
 		// An operator discount or margin moves response-cost off the list
 		// rate; original is the figure before it. Raw text: undocumented headers.
-		line += fmt.Sprintf(" discount=%q margin=%q margin-percent=%q original=%q",
-			s.DiscountAmount, s.MarginAmount, s.MarginPercent, s.Original)
+		args = append(args, "discount", s.DiscountAmount, "margin", s.MarginAmount,
+			"margin_percent", s.MarginPercent, "original", s.Original)
 	}
 	if c.GatewayVersion != "" {
-		// Quoted: a header value must not forge key=value tokens on this line.
-		line += fmt.Sprintf(" litellm-version=%q", c.GatewayVersion)
+		args = append(args, "litellm_version", c.GatewayVersion)
 	}
 	switch {
 	case c.ZeroWithTokens:
-		return line + "; gateway reported zero cost for a call that consumed " +
-			fmt.Sprintf("%d tokens, recorded as $0.00", c.PromptTokens+c.CompletionTokens), true
+		return "LLM cost headers: gateway reported zero cost for a call that consumed tokens, recorded as 0.00",
+			append(args, "tokens", c.PromptTokens+c.CompletionTokens), true
 	case c.NanoUSD == nil && c.CallID != "":
 		// A call id means LiteLLM answered, so it should have priced this.
-		return line + "; unpriced call", true
+		return "LLM cost headers: unpriced call", args, true
 	}
-	return line, false
+	return "LLM cost headers", args, false
 }
 
 // FormatUSD3 renders nano-USD as USD with 3 decimals, rounded half up in
@@ -188,7 +188,7 @@ func usdOrAbsent(nano *int64, format func(int64) string) string {
 	if nano == nil {
 		return "absent"
 	}
-	return "$" + format(*nano)
+	return format(*nano)
 }
 
 // splitSent says whether any cost lane arrived. GatewayCost.Reported also

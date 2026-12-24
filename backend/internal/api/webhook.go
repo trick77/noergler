@@ -80,7 +80,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			d.Log.WarnContext(ctx, "webhook body over the cap", "limit", maxWebhookBodyBytes)
+			d.Log.WarnContext(ctx, "webhook body over the cap", "limit_bytes", maxWebhookBodyBytes)
 			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "payload too large")
 			return
 		}
@@ -96,7 +96,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	// without a signature is refused.
 	if signature == "" {
 		if eventKeyHeader == "" && !bytes.Contains(body, []byte("eventKey")) {
-			d.Log.InfoContext(ctx, "Test connection received (no signature, no event key)")
+			d.Log.InfoContext(ctx, "test connection received (no signature, no event key)")
 			httpx.WriteJSON(w, http.StatusOK, statusOK)
 			return
 		}
@@ -132,7 +132,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	// 7. Now the full payload, with every required field checked.
 	payload, err := webhook.Decode(body)
 	if err != nil {
-		d.Log.ErrorContext(ctx, "Failed to parse webhook payload", logging.Err(err))
+		d.Log.ErrorContext(ctx, "failed to parse webhook payload", logging.Err(err))
 		httpx.WriteError(w, http.StatusBadRequest, "Invalid payload")
 		return
 	}
@@ -155,7 +155,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	// reviewed on its own key.
 	if !team.Owns(project, repo) {
 		d.Log.WarnContext(ctx, "webhook rejected: repository is not owned by this team",
-			"project", project, "repo", repo)
+			"repo", project+"/"+repo)
 		httpx.WriteError(w, http.StatusForbidden,
 			fmt.Sprintf("repository %s/%s is not owned by team %s", project, repo, slug))
 		return
@@ -168,7 +168,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	if !team.ReviewsRepo(project, repo) &&
 		(reviewEventKeys[eventKey] || eventKey == webhook.EventCommentAdded) {
 		d.Log.InfoContext(ctx, "webhook ignored: repo matches exclude_repos",
-			"project", project, "repo", repo)
+			"repo", project+"/"+repo)
 		httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", "repo excluded by the team's exclude_repos"})
 		return
 	}
@@ -181,7 +181,7 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 		from, to := payload.PullRequest.FromRef.Branch(), payload.PullRequest.ToRef.Branch()
 		if list := team.ExcludedBranch(from, to); list != "" {
 			d.Log.InfoContext(ctx, "webhook ignored: branch excluded", "list", list,
-				"project", project, "repo", repo, "pr_id", payload.PullRequest.ID, "from", from, "to", to)
+				"repo", project+"/"+repo, "pr_id", payload.PullRequest.ID, "source_branch", from, "target_branch", to)
 			httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", "branch excluded by the team's " + list})
 			return
 		}
@@ -198,8 +198,8 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	// re-enabled in Bitbucket unblocks on the next delivery.
 	if reviewEventKeys[eventKey] || eventKey == webhook.EventCommentAdded || eventKey == webhook.EventModified {
 		if bb, blocked := rt.BitbucketBlocked(ctx); blocked {
-			d.Log.WarnContext(ctx, "webhook not processed: the team's own Bitbucket account is "+string(bb.Status),
-				"event", eventKey, "pr_id", payload.PullRequest.ID)
+			d.Log.WarnContext(ctx, "webhook not processed: the team's own Bitbucket account is not usable",
+				"account_status", string(bb.Status), "event", eventKey, "pr_id", payload.PullRequest.ID)
 			httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", "the team's own Bitbucket account is " + string(bb.Status) +
 				"; push a working token to PUT /teams/" + slug + "/credentials"})
 			return
@@ -213,8 +213,8 @@ func (d Deps) webhook(w http.ResponseWriter, r *http.Request) {
 	if from := payload.PullRequest.FromRef.Branch(); from != "" {
 		if prefix, ok := matchedPrefix(from, d.IgnoreSourceBranchPrefixes); ok {
 			d.Log.InfoContext(ctx, "webhook ignored: source branch has an ignored prefix",
-				"project", project, "repo", repo, "pr_id", payload.PullRequest.ID, "event", eventKey,
-				"from", from, "prefix", prefix)
+				"repo", project+"/"+repo, "pr_id", payload.PullRequest.ID, "event", eventKey,
+				"source_branch", from, "prefix", prefix)
 			httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", ignoredSourceBranchReason})
 			return
 		}
@@ -368,7 +368,7 @@ func (d Deps) dispatch(ctx context.Context, w http.ResponseWriter, rt *teams.Run
 		if !reviewEventKeys[p.EventKey] {
 			// The signal that a Bitbucket hook is configured with events we
 			// ignore. Warning level on purpose.
-			d.Log.WarnContext(ctx, fmt.Sprintf("Unhandled event %q; check your Bitbucket webhook configuration", p.EventKey))
+			d.Log.WarnContext(ctx, "unhandled event, check your Bitbucket webhook configuration", "event", p.EventKey)
 			httpx.WriteJSON(w, http.StatusOK, ignored{"ignored", "unhandled event: " + p.EventKey})
 			return
 		}

@@ -9,6 +9,7 @@ import (
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/merge"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // A conflict where both branches hold two whole versions of the same lines,
@@ -74,7 +75,7 @@ func (r *Reviewer) askPick(ctx context.Context, j *conflictJob, choose []bool) {
 		side(func(*merge.Conflict) bool { return target })
 		for _, f := range j.merged {
 			if _, err := merge.Assemble(f.chunks, f.resolutions); err != nil {
-				r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict resolution dropped before asking: %s: %v", j.prTag, f.path, err))
+				r.log.InfoContext(ctx, "merge conflict resolution dropped before asking", "file", f.path, logging.Err(err))
 				r.finishConflict(ctx, j, store.FixRejected, "", conflictUnsafe(j.lang))
 				return
 			}
@@ -136,7 +137,7 @@ func (r *Reviewer) askPick(ctx context.Context, j *conflictJob, choose []bool) {
 	b.WriteString("\n" + pickHint(j.lang, n))
 	text := b.String()
 	if size := len([]rune(text)); size > conflictAnswerRunes {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict not resolved: question of %d runes, over %d", j.prTag, size, conflictAnswerRunes))
+		r.log.InfoContext(ctx, "merge conflict not resolved", "reason", "question too long", "runes", size, "limit_runes", conflictAnswerRunes)
 		r.finishConflict(ctx, j, store.FixNotFeasible, "", conflictCannot(j.lang, pick(
 			"die Versionen, zwischen denen du wählen müsstest, sind zu lang, um sie hier zu zeigen.",
 			"the versions you would choose between are too long to show here.")))
@@ -145,7 +146,7 @@ func (r *Reviewer) askPick(ctx context.Context, j *conflictJob, choose []bool) {
 	id, ok := r.postReply(ctx, j.key.Project, j.key.Repo, j.key.PRID, j.replyTo, text)
 	if !ok {
 		// Nothing to answer: an older question is not this merge either.
-		r.log.WarnContext(ctx, j.prTag+": merge conflict: the question to the author failed to post, not resolved")
+		r.log.WarnContext(ctx, "merge conflict not resolved, the question to the author failed to post")
 		safeDBErr(ctx, r.log, "SetConflictChoice", func() error { return r.store.SetConflictChoice(ctx, j.key, nil) })
 		return
 	}
@@ -153,7 +154,7 @@ func (r *Reviewer) askPick(ctx context.Context, j *conflictJob, choose []bool) {
 	r.recordBotReply(ctx, j.key, id, store.BotReplyQuestion)
 	choice.CommentID, choice.QuestionRunes = id, len([]rune(text))
 	safeDBErr(ctx, r.log, "SetConflictChoice", func() error { return r.store.SetConflictChoice(ctx, j.key, choice) })
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict: asked the author to pick %d of %d conflicts (comment %d)", j.prTag, n, len(choice.Conflicts), id))
+	r.log.InfoContext(ctx, "merge conflict: asked the author to pick", "asked_count", n, "count", len(choice.Conflicts), "comment_id", id)
 }
 
 // bindPick settles j's merge from the open question and the author's

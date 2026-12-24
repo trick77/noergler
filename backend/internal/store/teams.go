@@ -140,7 +140,7 @@ func (s *Store) AddClaims(ctx context.Context, teamSlug string, scopes []config.
 		return nil, err
 	}
 	if len(added) > 0 {
-		s.log.Info(fmt.Sprintf("claims added team=%s by=%s targets=%v", teamSlug, claimedBy, added), "team", teamSlug)
+		s.log.Info("claims added", "team", teamSlug, "user", claimedBy, "targets", added)
 	}
 	return added, nil
 }
@@ -297,7 +297,7 @@ func (s *Store) RemoveClaims(ctx context.Context, teamSlug string, scopes []conf
 		return nil, err
 	}
 	if len(removed) > 0 {
-		s.log.Info(fmt.Sprintf("claims removed team=%s targets=%v", teamSlug, removed), "team", teamSlug)
+		s.log.Info("claims removed", "team", teamSlug, "targets", removed)
 	}
 	return removed, nil
 }
@@ -334,7 +334,7 @@ func (s *Store) PurgeProject(ctx context.Context, teamSlug, projectKey string, r
 		if repoSlug != nil {
 			target = projectKey + "/" + *repoSlug
 		}
-		s.log.Info(fmt.Sprintf("purged %d PR record(s) team=%s target=%s", n, teamSlug, target), "team", teamSlug)
+		s.log.Info("PR records purged", "count", n, "team", teamSlug, "target", target)
 	}
 	return n, nil
 }
@@ -389,8 +389,10 @@ func (s *Store) PutSettings(ctx context.Context, teamSlug string, t TeamSettings
 	if err != nil {
 		return err
 	}
-	s.log.Info(fmt.Sprintf("settings updated team=%s by=%s auto_review_authors=%v ignore_authors=%v exclude_repos=%v exclude_source_branches=%v exclude_target_branches=%v use_pr_description=%t create_tasks=%t agents_md_name=%s",
-		teamSlug, updatedBy, t.AutoReviewAuthors, t.IgnoreAuthors, t.ExcludeRepos, t.ExcludeSourceBranches, t.ExcludeTargetBranches, t.UsePRDescription, t.CreateTasks, t.AgentsMDName), "team", teamSlug)
+	s.log.Info("settings updated", "team", teamSlug, "user", updatedBy,
+		"auto_review_authors", t.AutoReviewAuthors, "ignore_authors", t.IgnoreAuthors, "exclude_repos", t.ExcludeRepos,
+		"exclude_source_branches", t.ExcludeSourceBranches, "exclude_target_branches", t.ExcludeTargetBranches,
+		"use_pr_description", t.UsePRDescription, "create_tasks", t.CreateTasks, "agents_md_name", t.AgentsMDName)
 	return nil
 }
 

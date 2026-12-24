@@ -1,11 +1,9 @@
 package review
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -108,14 +106,14 @@ func TestAlmanachNoteGates(t *testing.T) {
 	})
 	t.Run("review failed", func(t *testing.T) {
 		h := newHarness(t, withAlmanach)
-		var buf bytes.Buffer
-		h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
+		log, buf := ecsLog()
+		h.r.log = log
 		h.llm.review = inference.ReviewResult{Outcome: inference.OutcomeUnparseable, Review: inference.ParsedReview{Summary: inference.NewReviewSummary()}, Raw: "garbage"}
 		h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, &inlineScheduler{})
 		if len(h.llm.Notes) != 0 {
 			t.Error("note call after a failed review")
 		}
-		wantLogged(t, buf.String(), "PROJ/my-repo#42: almanach note skipped, review outcome unparseable")
+		wantLogged(t, buf.String(), `"message":"almanach note skipped"`, `"reason":"review outcome unparseable"`, `"pr_tag":"PROJ/my-repo#42"`)
 	})
 	t.Run("does not fit", func(t *testing.T) {
 		h := newHarness(t, withAlmanach)

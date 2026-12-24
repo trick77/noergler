@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/noergler/internal/render"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // A review that finds a merge conflict noergler could resolve offers it
@@ -74,7 +75,7 @@ type offerEntry struct {
 // request's fetch depths, so a long-lived branch is offered as a request
 // would resolve it; bounded like a request's stage. A failed check is
 // unknown and is not remembered.
-func (r *Reviewer) conflictOffer(ctx context.Context, key store.PRKey, prTag string, p offerPR) offerKind {
+func (r *Reviewer) conflictOffer(ctx context.Context, key store.PRKey, p offerPR) offerKind {
 	if p.fork || p.source == "" || p.target == "" {
 		return offerNone
 	}
@@ -85,7 +86,7 @@ func (r *Reviewer) conflictOffer(ctx context.Context, key store.PRKey, prTag str
 	defer cancel()
 	status, err := r.bitbucket.MergeStatus(ctx, key.Project, key.Repo, key.PRID)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict offer: merge status failed: %v", prTag, err))
+		r.log.WarnContext(ctx, "merge conflict offer check failed", "step", "merge status", logging.Err(err))
 		return offerUnknown
 	}
 	kind := offerNone
@@ -94,10 +95,10 @@ func (r *Reviewer) conflictOffer(ctx context.Context, key store.PRKey, prTag str
 		case offerSlot <- struct{}{}:
 			defer func() { <-offerSlot }()
 		default:
-			r.log.InfoContext(ctx, prTag+": merge conflict offer: another check is fetching, left for the next review")
+			r.log.InfoContext(ctx, "merge conflict offer left for the next review, another check is fetching")
 			return offerUnknown
 		}
-		j := &conflictJob{key: key, prTag: prTag, team: r.TeamSlug, lang: lang.EN, source: p.source, target: p.target, offer: true}
+		j := &conflictJob{key: key, team: r.TeamSlug, lang: lang.EN, source: p.source, target: p.target, offer: true}
 		outcome, _ := r.mergeConflict(ctx, j, false)
 		j.repo = nil
 		switch {
@@ -119,14 +120,14 @@ func (r *Reviewer) conflictOffer(ctx context.Context, key store.PRKey, prTag str
 // noteConflictOffer keeps the PR's offer comment in step with kind: posted
 // when an offer holds and none is open, resolved once none holds, left as
 // it is when the check failed. prID is the PR row.
-func (r *Reviewer) noteConflictOffer(ctx context.Context, key store.PRKey, prID int64, prTag string, l lang.Lang, p offerPR, kind offerKind) {
+func (r *Reviewer) noteConflictOffer(ctx context.Context, key store.PRKey, prID int64, l lang.Lang, p offerPR, kind offerKind) {
 	if kind == offerUnknown {
 		return
 	}
 	// Unread, the open offer is unknown: posting could post it twice.
 	open, err := r.store.ConflictOffer(ctx, prID)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict offer: reading the open offer failed: %v", prTag, err))
+		r.log.WarnContext(ctx, "reading the open merge conflict offer failed", logging.Err(err))
 		return
 	}
 	switch {
@@ -134,41 +135,41 @@ func (r *Reviewer) noteConflictOffer(ctx context.Context, key store.PRKey, prID 
 		text := render.ConflictOffer(l, kind == offerCode, p.author, r.bitbucket.BotUsername(), p.target)
 		id, _, err := r.bitbucket.PostPRComment(ctx, key.Project, key.Repo, key.PRID, text)
 		if err != nil {
-			r.log.ErrorContext(ctx, fmt.Sprintf("%s: merge conflict offer: post failed: %v", prTag, err))
+			r.log.ErrorContext(ctx, "merge conflict offer failed to post", logging.Err(err))
 			return
 		}
 		safeDBErr(ctx, r.log, "SetConflictOffer", func() error { return r.store.SetConflictOffer(ctx, prID, id) })
 		// A plain reply under it is addressed to the bot, as under any
 		// notice: "resolve the merge conflict" there is the command.
 		r.recordBotReply(ctx, key, id, store.BotReplyQuestion)
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict offer: posted %s (comment %d)", prTag, kind, id))
+		r.log.InfoContext(ctx, "merge conflict offer posted", "resolvable_by", fmt.Sprint(kind), "comment_id", id)
 	case kind == offerNone && open != 0:
-		r.withdrawConflictOffer(ctx, key, prID, prTag, open)
+		r.withdrawConflictOffer(ctx, key, prID, open)
 	}
 }
 
 // withdrawConflictOffer resolves the open offer's thread and clears it. One
 // a human deleted is cleared too; a failed resolve keeps it for the next
 // review.
-func (r *Reviewer) withdrawConflictOffer(ctx context.Context, key store.PRKey, prID int64, prTag string, open int) {
+func (r *Reviewer) withdrawConflictOffer(ctx context.Context, key store.PRKey, prID int64, open int) {
 	err := r.bitbucket.ResolveCommentThread(ctx, key.Project, key.Repo, key.PRID, open)
 	if err != nil && bitbucket.Status(err) != http.StatusNotFound {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: merge conflict offer: resolving comment %d failed: %v", prTag, open, err))
+		r.log.WarnContext(ctx, "resolving the merge conflict offer failed", "comment_id", open, logging.Err(err))
 		return
 	}
 	safeDBErr(ctx, r.log, "SetConflictOffer", func() error { return r.store.SetConflictOffer(ctx, prID, 0) })
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: merge conflict offer: comment %d resolved, no offer holds", prTag, open))
+	r.log.InfoContext(ctx, "merge conflict offer resolved, no offer holds", "comment_id", open)
 }
 
 // conflictResolvedOffer withdraws the PR's open offer once noergler pushed
 // the merge: the next review would, but a push it skips (no reviewable
 // file) would leave the offer open.
-func (r *Reviewer) conflictResolvedOffer(ctx context.Context, key store.PRKey, prTag string) {
+func (r *Reviewer) conflictResolvedOffer(ctx context.Context, key store.PRKey) {
 	rowID, _, err := r.store.PRCapState(ctx, key)
 	if err != nil || rowID == 0 {
 		return
 	}
 	if open, err := r.store.ConflictOffer(ctx, rowID); err == nil && open != 0 {
-		r.withdrawConflictOffer(ctx, key, rowID, prTag, open)
+		r.withdrawConflictOffer(ctx, key, rowID, open)
 	}
 }

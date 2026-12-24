@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/noergler/internal/diff"
 	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // bytesPerTokenEstimate sizes a push without tokenizing it: the incremental
@@ -67,18 +68,18 @@ type cumulativeContext struct {
 // push, so a one-line commit no longer pays for the whole PR. What does not
 // fit is left out file by file rather than dropping the block, which used to
 // leave the largest PRs with no context at all.
-func (r *Reviewer) fetchCumulativeDiff(ctx context.Context, key store.PRKey, prTag, pushDiff string) cumulativeContext {
+func (r *Reviewer) fetchCumulativeDiff(ctx context.Context, key store.PRKey, pushDiff string) cumulativeContext {
 	full, err := r.bitbucket.FetchPRDiff(ctx, key.Project, key.Repo, key.PRID, 0)
 	var tooLarge *bitbucket.ContentTooLarge
 	switch {
 	case errors.As(err, &tooLarge):
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: cumulative PR diff dropped (%v)", prTag, err))
+		r.log.InfoContext(ctx, "cumulative PR diff dropped", logging.Err(err))
 		return cumulativeContext{}
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: failed to fetch cumulative PR diff for context: %v", prTag, err))
+		r.log.WarnContext(ctx, "failed to fetch cumulative PR diff for context", logging.Err(err))
 		return cumulativeContext{}
 	case strings.TrimSpace(full) == "":
-		r.log.InfoContext(ctx, prTag+": cumulative PR diff is empty, no cross-file context")
+		r.log.InfoContext(ctx, "cumulative PR diff is empty, no cross-file context")
 		return cumulativeContext{}
 	}
 
@@ -141,12 +142,12 @@ func (r *Reviewer) fetchCumulativeDiff(ctx context.Context, key store.PRKey, prT
 		keptPerTier[tier(f)]++
 	}
 
-	r.log.InfoContext(ctx, fmt.Sprintf(
-		"%s: cumulative PR diff: push ~%d tokens, budget %d (%s), kept %d of %d file(s) in %d tokens "+
-			"(%d touched by the push, %d related, %d other), %d filtered as non-reviewable, %d oversized%s, %d omitted for budget%s",
-		prTag, pushTokens, budget, bound, len(ranked)-len(omitted), len(ranked), used,
-		keptPerTier[tierTouched], keptPerTier[tierRelated], keptPerTier[tierOther],
-		filtered, len(oversized), oversizedNames(oversized), len(omitted), largestOmitted(omitted)))
+	r.log.InfoContext(ctx, "cumulative PR diff read",
+		"push_tokens", pushTokens, "budget_tokens", budget, "budget_bound", bound,
+		"kept_files", len(ranked)-len(omitted), "total_files", len(ranked), "kept_tokens", used,
+		"kept_touched", keptPerTier[tierTouched], "kept_related", keptPerTier[tierRelated], "kept_other", keptPerTier[tierOther],
+		"filtered", filtered, "oversized", len(oversized), "oversized_paths", capPaths(oversized),
+		"omitted", len(omitted), "largest_omitted", largestOmitted(omitted))
 
 	out := cumulativeContext{diff: kept.String(), partial: filtered > 0 || len(oversized) > 0 || len(omitted) > 0,
 		added: diff.AddedLines(full), hasScreenshot: diff.HasScreenshot(full), paths: prPaths(full), sources: diff.SourcePaths(full),
@@ -181,14 +182,6 @@ func reviewableParts(rawDiff string) (parts []diff.FileReviewData, filtered int,
 	return parts, filtered, oversized
 }
 
-// oversizedNames renders the oversized paths for the cumulative log line.
-func oversizedNames(paths []string) string {
-	if len(paths) == 0 {
-		return ""
-	}
-	return " (" + capPaths(paths) + ")"
-}
-
 // largestOmitted names the three biggest omitted files, in bytes: a part
 // dropped by the byte pre-check was never tokenized.
 func largestOmitted(omitted []diff.FileReviewData) string {
@@ -208,7 +201,7 @@ func largestOmitted(omitted []diff.FileReviewData) string {
 		}
 		names[i] = fmt.Sprintf("%s %d bytes", path, len(f.Diff))
 	}
-	return " (largest: " + strings.Join(names, ", ") + ")"
+	return strings.Join(names, ", ")
 }
 
 // capPaths renders a path list for one log line, capped.

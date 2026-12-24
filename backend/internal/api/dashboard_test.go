@@ -208,7 +208,7 @@ func newDashHarness(t *testing.T) *dashHarness {
 	rt := teams.NewRuntime(team, &fakeReviewer{}, llm, nil)
 
 	var buf bytes.Buffer
-	log := slog.New(logging.NewSplunkHandler(&buf, slog.LevelDebug, "noergler", "test"))
+	log := slog.New(logging.NewECSHandler(&buf, slog.LevelDebug, "noergler", "test", nil))
 	reg := teams.NewRegistry(
 		map[string]*teams.Runtime{"platform": rt},
 		map[string]string{"mobile": "TEAM_MOBILE_OPENAI_API_KEY is unset"},
@@ -999,7 +999,7 @@ func TestTeamsShowsTheAccountsHealth(t *testing.T) {
 // that does not want a dashboard does not serve one.
 func TestDashboardRoutesAbsentWithoutDeps(t *testing.T) {
 	var buf bytes.Buffer
-	log := slog.New(logging.NewSplunkHandler(&buf, slog.LevelDebug, "noergler", "test"))
+	log := slog.New(logging.NewECSHandler(&buf, slog.LevelDebug, "noergler", "test", nil))
 	reg := teams.NewRegistry(nil, nil, log)
 	srv := httpapi.New(reg.Status, log)
 	Register(srv, Deps{Teams: reg, Queue: &fakeQueue{}, Log: log})

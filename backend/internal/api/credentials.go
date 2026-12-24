@@ -79,7 +79,7 @@ func (d Deps) putTeamCredentials(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &pe) {
 			// The detail is for the caller, who holds the token; the log
 			// gets the fixed status only.
-			d.Log.WarnContext(ctx, "credentials push refused", "kind", string(pe.Kind), "status", string(pe.Status))
+			d.Log.WarnContext(ctx, "credentials push refused", "kind", string(pe.Kind), "account_status", string(pe.Status))
 			code := http.StatusUnprocessableEntity
 			if pe.Status == teams.StatusUnreachable {
 				code = http.StatusBadGateway

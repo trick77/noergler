@@ -88,7 +88,7 @@ func TestReadyForReviewWritesNothingWhenEveryThreadIsClosed(t *testing.T) {
 	if len(h.bb.Updates) != 0 {
 		t.Errorf("updated the summary with nothing open: %+v", h.bb.Updates)
 	}
-	if !strings.Contains(logs.String(), "draft -> ready, 0 of 2 noergler threads open") {
+	if !strings.Contains(logs.String(), `msg="draft -> ready, noergler threads counted" open_count=0 posted_count=2`) {
 		t.Errorf("missing the decision log line:\n%s", logs.String())
 	}
 }

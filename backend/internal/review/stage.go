@@ -40,7 +40,6 @@ type reviewPlan struct {
 	project      string
 	repo         string
 	prID         int
-	prTag        string
 	upsert       store.PRUpsert
 	sourceCommit string
 	// incrementalFrom is empty for a full review.
@@ -150,8 +149,8 @@ type reviewPlan struct {
 // rather than a decision (an unparseable payload, a diff that would not
 // fetch), and writes no "skipped" row: the dashboard's skip breakdown counts
 // choices the pipeline made, not faults it hit.
-func (r *Reviewer) abort(ctx context.Context, key store.PRKey, kind store.RunKind, why SkipReason, prTag string, counter *httpstats.Counter) bool {
-	r.logHTTPTotals(ctx, prTag, counter)
+func (r *Reviewer) abort(ctx context.Context, key store.PRKey, kind store.RunKind, why SkipReason, counter *httpstats.Counter) bool {
+	r.logHTTPTotals(ctx, counter)
 	if why != SkipNone {
 		r.recordAttempt(ctx, store.Attempt{
 			Key: key, TeamSlug: r.TeamSlug, Kind: kind,

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -22,8 +23,9 @@ func TestDump_MasksSecretsAndKeepsTheSectionHeaders(t *testing.T) {
 	app.Disabled["broken"] = "TEAM_BROKEN_OPENAI_API_KEY is not set"
 
 	var buf bytes.Buffer
-	Dump(app, slog.New(logging.NewSplunkHandler(&buf, slog.LevelInfo, "noergler", "test")))
+	Dump(app, slog.New(logging.NewECSHandler(&buf, slog.LevelInfo, "noergler", "test", nil)))
 	text := buf.String()
+	lines := sectionLines(t, text)
 
 	for _, secret := range []string{"secret-bb-token", "secret-webhook", "secret-api-key", "secret-jira-token",
 		"secret-riptide-token", "secret-db-password", "pay-secret", "pay-key", "pay-riptide", "pay-almanach", strings.Repeat("5e", 32)} {
@@ -31,22 +33,57 @@ func TestDump_MasksSecretsAndKeepsTheSectionHeaders(t *testing.T) {
 			t.Errorf("secret %q in the dump", secret)
 		}
 	}
-	for _, want := range []string{
-		"[config.bitbucket]", "[config.llm]", "[config.review]", "[config.jira]", "[config.server]", "[config.database]", "[config.secrets]",
-		"[config.queue]", "[config.teams.platform]", "[config.teams.platform.llm]", "[config.teams.platform.riptide] disabled",
-		"[config.teams.payments.riptide]", "https://bb.example.com", "gpt-5.5", "['alice', 'bob']", "9090",
-		"[config.teams.platform.almanach] disabled", "[config.teams.payments.almanach]", "https://almanach.example.com",
-		"[config.almanach]", "projects = ['PLAT']", "projects = ['PAY/{billing,ledger}']",
-		"[config.teams.broken] DISABLED: TEAM_BROKEN_OPENAI_API_KEY is not set",
-		"  api_key = ***", "  token = ***", "  url = ***", "  webhook_secret = ***",
+	const on, off = "effective config", "config section disabled"
+	for _, want := range []struct{ section, message, key, value string }{
+		{"config.bitbucket", on, "config_base_url", "https://bb.example.com"},
+		{"config.bitbucket", on, "config_token", "***"},
+		{"config.llm", on, "config_model", "gpt-5.5"},
+		{"config.review", on, "config_auto_review_authors", "['alice', 'bob']"},
+		{"config.jira", on, "config_token", "***"},
+		{"config.server", on, "config_port", "9090"},
+		{"config.database", on, "config_url", "***"},
+		{"config.secrets", on, "config_key", "***"},
+		{"config.queue", on, "", ""},
+		{"config.almanach", on, "", ""},
+		{"config.teams.platform", on, "config_projects", "['PLAT']"},
+		{"config.teams.platform", on, "config_webhook_secret", "***"},
+		{"config.teams.platform", on, "team", "platform"},
+		{"config.teams.platform.llm", on, "config_api_key", "***"},
+		{"config.teams.platform.riptide", off, "team", "platform"},
+		{"config.teams.platform.almanach", off, "team", "platform"},
+		{"config.teams.payments", on, "config_projects", "['PAY/{billing,ledger}']"},
+		{"config.teams.payments.riptide", on, "config_token", "***"},
+		{"config.teams.payments.almanach", on, "config_url", "https://almanach.example.com"},
+		{"config.teams.broken", "team config DISABLED", "reason", "TEAM_BROKEN_OPENAI_API_KEY is not set"},
 	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("missing %q", want)
+		l, ok := lines[want.section]
+		if !ok || l.Message != want.message || (want.key != "" && l.Labels[want.key] != want.value) {
+			t.Errorf("section %s = %+v, want %q with %s=%s", want.section, l, want.message, want.key, want.value)
 		}
 	}
-	if !strings.Contains(text, `"log_level":"error"`) {
-		t.Error("a disabled team is an error line")
+	if l := lines["config.teams.broken"]; l.Level != "error" || l.Labels["team"] != "broken" {
+		t.Errorf("a disabled team is an error line with its team: %+v", l)
 	}
+}
+
+type dumpLine struct {
+	Level   string            `json:"log.level"`
+	Message string            `json:"message"`
+	Labels  map[string]string `json:"labels"`
+}
+
+// sectionLines are the dump's lines by section.
+func sectionLines(t *testing.T, text string) map[string]dumpLine {
+	t.Helper()
+	out := map[string]dumpLine{}
+	for _, raw := range strings.Split(strings.TrimSpace(text), "\n") {
+		var l dumpLine
+		if err := json.Unmarshal([]byte(raw), &l); err != nil {
+			t.Fatalf("not a JSON line with text labels: %v: %s", err, raw)
+		}
+		out[l.Labels["section"]] = l
+	}
+	return out
 }
 
 // A bare 0 or blank reads as "none" where it means something else. The dump
@@ -59,18 +96,17 @@ func TestDump_UnsetValuesSayWhatTheyMean(t *testing.T) {
 	e.teams(twoTeams)
 	e.payments()
 	var buf bytes.Buffer
-	Dump(e.mustLoad(), slog.New(logging.NewSplunkHandler(&buf, slog.LevelInfo, "noergler", "test")))
-	text := buf.String()
+	Dump(e.mustLoad(), slog.New(logging.NewECSHandler(&buf, slog.LevelInfo, "noergler", "test", nil)))
+	lines := sectionLines(t, buf.String())
 
-	for _, want := range []string{"context_window = from gateway", "reasoning_effort = model balanced",
-		"max_diff_bytes = unlimited", "max_file_bytes = 1048576"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("missing %q", want)
-		}
-	}
-	for _, bare := range []string{"context_window = 0", "max_diff_bytes = 0"} {
-		if strings.Contains(text, bare) {
-			t.Errorf("%q reads as no window / a cap of zero bytes", bare)
+	for _, want := range []struct{ section, key, value string }{
+		{"config.llm", "config_context_window", "from gateway"},
+		{"config.llm", "config_reasoning_effort", "model balanced"},
+		{"config.bitbucket", "config_max_diff_bytes", "unlimited"},
+		{"config.bitbucket", "config_max_file_bytes", "1048576"},
+	} {
+		if got := lines[want.section].Labels[want.key]; got != want.value {
+			t.Errorf("%s %s = %q, want %q", want.section, want.key, got, want.value)
 		}
 	}
 }

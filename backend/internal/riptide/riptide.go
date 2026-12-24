@@ -71,7 +71,7 @@ type Emitter struct {
 
 // New builds an emitter. Forwarding is off unless both url and token are set.
 func New(rawURL, token string, log *slog.Logger) *Emitter {
-	return &Emitter{c: forward.New("Riptide", rawURL, token, log), log: log}
+	return &Emitter{c: forward.New("riptide", rawURL, token, log), log: log.With("area", "riptide")}
 }
 
 // Enabled reports whether this team forwards to riptide.
@@ -115,9 +115,8 @@ func (e *Emitter) EmitPRCompleted(ctx context.Context, r Rollup) {
 		return
 	}
 	if r.TotalCostNanoUSD == nil {
-		e.log.WarnContext(ctx, fmt.Sprintf(
-			"Riptide: emitting %s (outcome=%s) without cost, no price for models=%v; FinOps will undercount until pricing is configured",
-			r.PRKey, r.Outcome, r.ModelsUsed))
+		e.log.WarnContext(ctx, "emitting without cost, no price for the models: FinOps will undercount until pricing is configured",
+			"pr_key", r.PRKey, "outcome", r.Outcome, "models", r.ModelsUsed)
 	}
 
 	body := map[string]any{
@@ -149,17 +148,17 @@ func (e *Emitter) EmitPRCompleted(ctx context.Context, r Rollup) {
 		body["reviewer_handle"] = r.ReviewerHandle
 		body["reviewer_account_kind"] = "bot"
 	}
-	taken, answer := e.c.Post(ctx, emitPath, body, "event_type=pr_completed")
+	taken, answer := e.c.Post(ctx, emitPath, body, "event", "pr_completed", "pr_key", r.PRKey)
 	if !taken {
 		return
 	}
 	// The receiver's own word when it said more than "accepted": a 2xx is
 	// not a stored body.
 	if answer != "" && answer != "accepted" {
-		e.log.InfoContext(ctx, fmt.Sprintf("Riptide: rollup %s answered %s (outcome=%s)", r.PRKey, answer, r.Outcome))
+		e.log.InfoContext(ctx, "rollup answered", "pr_key", r.PRKey, "answer", answer, "outcome", r.Outcome)
 		return
 	}
-	e.log.InfoContext(ctx, fmt.Sprintf("Riptide: rollup %s taken (outcome=%s)", r.PRKey, r.Outcome))
+	e.log.InfoContext(ctx, "rollup taken", "pr_key", r.PRKey, "outcome", r.Outcome)
 }
 
 // formatTime renders a timestamp as UTC in the shape riptide reads: second

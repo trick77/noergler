@@ -122,7 +122,7 @@ type Emitter struct {
 
 // New builds an emitter. Forwarding is off unless both url and token are set.
 func New(rawURL, token string, log *slog.Logger) *Emitter {
-	return &Emitter{c: forward.New("Almanach", rawURL, token, log), log: log}
+	return &Emitter{c: forward.New("almanach", rawURL, token, log), log: log.With("area", "almanach")}
 }
 
 // Enabled reports whether this team forwards to Almanach.
@@ -184,7 +184,7 @@ func (e *Emitter) EmitNote(ctx context.Context, n Note) Sent {
 	if !e.Enabled() {
 		return NotSent
 	}
-	taken, answer := e.c.Post(ctx, emitPath, payload(n), "note "+n.PRKey)
+	taken, answer := e.c.Post(ctx, emitPath, payload(n), "pr_key", n.PRKey)
 	if !taken {
 		return NotSent
 	}
@@ -192,10 +192,10 @@ func (e *Emitter) EmitNote(ctx context.Context, n Note) Sent {
 		// Taken all the same: Almanach asks for no resend, the note is
 		// marked sent. A warning because the note is gone from both
 		// sides; Almanach's own log names the reason.
-		e.log.WarnContext(ctx, "Almanach: note "+n.PRKey+" ignored by Almanach (repo not one of its source repositories), not resent")
+		e.log.WarnContext(ctx, "note ignored by Almanach (repo not one of its source repositories), not resent", "pr_key", n.PRKey)
 		return Ignored
 	}
-	e.log.InfoContext(ctx, "Almanach: note "+n.PRKey+" taken")
+	e.log.InfoContext(ctx, "note taken", "pr_key", n.PRKey)
 	return Taken
 }
 

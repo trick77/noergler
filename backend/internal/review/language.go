@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/trick77/noergler/internal/lang"
@@ -58,14 +57,14 @@ func (r *Reviewer) languageFor(ctx context.Context, user string) lang.Lang {
 	own, err := r.store.UserLanguage(ctx, user)
 	switch {
 	case err != nil:
-		r.log.WarnContext(ctx, fmt.Sprintf("writing %s to %s: team default, the user's language is unreadable", def, user),
-			logging.Err(err))
+		r.log.WarnContext(ctx, "writing in the team's default language, the user's own is unreadable",
+			"language", string(def), "user", user, logging.Err(err))
 		return def
 	case own != "":
-		r.log.InfoContext(ctx, fmt.Sprintf("writing %s to %s: their own choice", own, user))
+		r.log.InfoContext(ctx, "writing in the user's own language", "language", string(own), "user", user)
 		return own
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("writing %s to %s: team default", def, user))
+	r.log.InfoContext(ctx, "writing in the team's default language", "language", string(def), "user", user)
 	return def
 }
 
@@ -73,19 +72,19 @@ func (r *Reviewer) languageFor(ctx context.Context, user string) lang.Lang {
 // the keyword and set_my_language go through. Only ever the commenter's
 // own row: the webhook names who wrote the comment, nothing in the text can
 // name anyone else.
-func (r *Reviewer) storeLanguage(ctx context.Context, prTag, user string, l lang.Lang) error {
+func (r *Reviewer) storeLanguage(ctx context.Context, user string, l lang.Lang) error {
 	if err := r.store.SetUserLanguage(ctx, user, l); err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: language for %s not stored: %v", prTag, user, err))
+		r.log.WarnContext(ctx, "user's language not stored", "language", string(l), "user", user, logging.Err(err))
 		return err
 	}
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: language set to %s for %s", prTag, l, user))
+	r.log.InfoContext(ctx, "user's language set", "language", string(l), "user", user)
 	return nil
 }
 
 // setLanguage stores the commenter's language and confirms it, in that
 // language, under their comment.
-func (r *Reviewer) setLanguage(ctx context.Context, project, repo string, prID, commentID int, prTag, user string, l lang.Lang) {
-	if r.storeLanguage(ctx, prTag, user, l) != nil {
+func (r *Reviewer) setLanguage(ctx context.Context, project, repo string, prID, commentID int, user string, l lang.Lang) {
+	if r.storeLanguage(ctx, user, l) != nil {
 		r.reply(ctx, project, repo, prID, commentID, l.Pick(
 			"Die Sprache konnte gerade nicht gespeichert werden. Bitte später nochmals versuchen.",
 			"The language could not be saved right now. Please try again later."))

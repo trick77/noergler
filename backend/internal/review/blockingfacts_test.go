@@ -24,13 +24,13 @@ func TestBlockingRulesAreLoggedNoneIncluded(t *testing.T) {
 		read  string
 		rules int
 	}{
-		"found": {func(*harness) {}, "1 blocking rule(s): 1 in the root AGENTS.md of master (ok), 0 in nested ones", rootOK, 1},
+		"found": {func(*harness) {}, `msg="blocking rules read" count=1 root_count=1 nested_count=0 rules_file=AGENTS.md branch=master root_read=ok`, rootOK, 1},
 		"none marked": {func(h *harness) { h.bb.files["master:AGENTS.md"] = "# Rules\n- Be terse.\n" },
-			"0 blocking rule(s): 0 in the root AGENTS.md of master (ok), 0 in nested ones", rootOK, 0},
+			`msg="blocking rules read" count=0 root_count=0 nested_count=0 rules_file=AGENTS.md branch=master root_read=ok`, rootOK, 0},
 		"missing": {func(h *harness) { delete(h.bb.files, "master:AGENTS.md") },
-			"0 blocking rule(s): 0 in the root AGENTS.md of master (missing), 0 in nested ones", rootMissing, 0},
+			`msg="blocking rules read" count=0 root_count=0 nested_count=0 rules_file=AGENTS.md branch=master root_read=missing`, rootMissing, 0},
 		"unreadable": {func(h *harness) { h.bb.fileErr["master:AGENTS.md"] = errors.New("boom") },
-			"0 blocking rule(s): 0 in the root AGENTS.md of master (unreadable), 0 in nested ones", rootUnreadable, 0},
+			`msg="blocking rules read" count=0 root_count=0 nested_count=0 rules_file=AGENTS.md branch=master root_read=unreadable`, rootUnreadable, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := blockingHarness(t)

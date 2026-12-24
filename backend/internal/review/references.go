@@ -2,12 +2,12 @@ package review
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/trick77/noergler/internal/diff"
 	"github.com/trick77/noergler/internal/store"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // searchHitFiles is how many files the one search may return.
@@ -37,35 +37,35 @@ func diffParts(raw string) []diff.FileReviewData {
 // version, so their lines are left out; prPathsKnown false means they could
 // not be read, and there is no search. Any fault, or a search the instance
 // does not run, is no block, logged; the review goes on.
-func (r *Reviewer) unchangedReferences(ctx context.Context, pr webhook.PullRequest, key store.PRKey, prTag string,
+func (r *Reviewer) unchangedReferences(ctx context.Context, pr webhook.PullRequest, key store.PRKey,
 	files []diff.FileReviewData, prPaths []string, prPathsKnown bool) []diff.UnchangedRef {
 	symbols := diff.SearchSymbols(files)
 	if len(symbols) == 0 {
-		r.log.InfoContext(ctx, prTag+": unchanged references skipped: the diff changes or removes no searchable name")
+		r.log.InfoContext(ctx, "unchanged references skipped", "reason", "the diff changes or removes no searchable name")
 		return nil
 	}
 	if !prPathsKnown {
-		r.log.InfoContext(ctx, prTag+": unchanged references skipped: the PR's files are unknown (cumulative diff unread)")
+		r.log.InfoContext(ctx, "unchanged references skipped", "reason", "the PR's files are unknown (cumulative diff unread)")
 		return nil
 	}
 	def, err := r.defaultBranch(ctx, key.Project, key.Repo)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: unchanged references skipped: default branch unread: %v", prTag, err))
+		r.log.WarnContext(ctx, "unchanged references skipped", "reason", "default branch unread", logging.Err(err))
 		return nil
 	}
 	if refID(pr.ToRef) != def {
-		r.log.InfoContext(ctx, fmt.Sprintf("%s: unchanged references skipped: the PR goes to %s, the search reads %s only",
-			prTag, pr.ToRef.DisplayID, def))
+		r.log.InfoContext(ctx, "unchanged references skipped", "reason", "the search reads the default branch only",
+			"target_branch", pr.ToRef.DisplayID, "default_branch", def)
 		return nil
 	}
 	query, used := diff.SearchQuery(symbols, key.Project, key.Repo)
 	if query == "" {
-		r.log.InfoContext(ctx, prTag+": unchanged references skipped: no name fits the search's 250-character query")
+		r.log.InfoContext(ctx, "unchanged references skipped", "reason", "no name fits the search's 250-character query")
 		return nil
 	}
 	hits, _, err := r.bitbucket.SearchCode(ctx, query, searchHitFiles)
 	if err != nil {
-		r.log.WarnContext(ctx, fmt.Sprintf("%s: unchanged references skipped: search failed: %v", prTag, err))
+		r.log.WarnContext(ctx, "unchanged references skipped", "reason", "search failed", logging.Err(err))
 		return nil
 	}
 	skip := make(map[string]bool, len(prPaths))
@@ -86,7 +86,7 @@ func (r *Reviewer) unchangedReferences(ctx context.Context, pr webhook.PullReque
 		found = append(found, sh)
 	}
 	refs := diff.MatchReferences(used, found, skip)
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: unchanged references: 1 search for %s, %d file(s) returned, %d line(s) kept",
-		prTag, strings.Join(used, ", "), len(hits), len(refs)))
+	r.log.InfoContext(ctx, "unchanged references searched", "names", strings.Join(used, ", "),
+		"files", len(hits), "kept_lines", len(refs))
 	return refs
 }

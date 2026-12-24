@@ -80,7 +80,7 @@ func TestCumulativeDiffDropsNonReviewableFiles(t *testing.T) {
 	if strings.Contains(prompt, "lockfilehash") {
 		t.Error("a lockfile hunk reached the cumulative block")
 	}
-	if !strings.Contains(logs, "1 filtered as non-reviewable") {
+	if !strings.Contains(logs, " filtered=1 ") {
 		t.Errorf("the selection line does not report the filtered file:\n%s", logs)
 	}
 	if !strings.Contains(cumulativeBlock(t, prompt), "+func new() {}") {
@@ -103,7 +103,7 @@ func TestCumulativeDiffNamesFilesWhenNothingFits(t *testing.T) {
 	if !strings.Contains(prompt, "diff not shown") || !strings.Contains(prompt, "\n- big.go") {
 		t.Errorf("the PR's files are not named to the model:\n%s", prompt)
 	}
-	if !strings.Contains(logs, "kept 0 of 1 file(s)") {
+	if !strings.Contains(logs, " kept_files=0 total_files=1 ") {
 		t.Errorf("the selection line does not report it:\n%s", logs)
 	}
 }
@@ -127,7 +127,7 @@ func TestCumulativeDiffRanksTouchedThenRelatedThenRest(t *testing.T) {
 	if touched >= related || related >= other {
 		t.Errorf("order is touched=%d related=%d other=%d, want ascending", touched, related, other)
 	}
-	if !strings.Contains(logs, "(1 touched by the push, 1 related, 1 other)") {
+	if !strings.Contains(logs, " kept_touched=1 kept_related=1 kept_other=1 ") {
 		t.Errorf("the selection line does not report the tiers:\n%s", logs)
 	}
 	if !strings.Contains(prompt, "**entire PR**") {
@@ -156,7 +156,7 @@ func TestCumulativeDiffOmitsWhatDoesNotFitAndKeepsTheRest(t *testing.T) {
 	if !strings.Contains(block, "diff not shown") || !strings.Contains(block, "\n- big.go") {
 		t.Errorf("the omitted file is not named to the model:\n%s", block)
 	}
-	for _, want := range []string{"budget 4000 (floor)", "kept 2 of 3 file(s)", "1 omitted for budget (largest: big.go "} {
+	for _, want := range []string{"budget_tokens=4000 budget_bound=floor", "kept_files=2 total_files=3", `omitted=1 largest_omitted="big.go `} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log lacks %q:\n%s", want, logs)
 		}
@@ -173,7 +173,7 @@ func TestCumulativeBudgetFollowsThePush(t *testing.T) {
 	h.r.log = slog.New(slog.NewTextHandler(&buf, nil))
 	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
 
-	want := fmt.Sprintf("budget %d (ceiling)", inference.CumulativeDiffBudget(h.llm.budget))
+	want := fmt.Sprintf("budget_tokens=%d budget_bound=ceiling", inference.CumulativeDiffBudget(h.llm.budget))
 	if !strings.Contains(buf.String(), want) {
 		t.Errorf("log lacks %q:\n%s", want, buf.String())
 	}

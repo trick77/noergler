@@ -9,16 +9,17 @@ import (
 	"github.com/trick77/noergler/internal/inference"
 )
 
-// renderFilesSent is the log line naming every file the prompt carries and
-// what each costs: the whole entry as the model sees it, split into the
-// numbered diff and the full body when one was fetched.
+// renderFilesSent is the "files sent" log line's pairs: how many files the
+// prompt carries, their tokens, and every file with what it costs: the whole
+// entry as the model sees it, split into the numbered diff and the full body
+// when one was fetched.
 //
 // Biggest first, because the line exists to show where the tokens went, and
 // capped at maxLoggedPaths with the tail summed so the total stays honest on
 // a 40-file PR. The per-file total is count(FormatFileEntry), the same figure
 // AssembleReviewPrompt sums into the prompt line's "files N", so the two
 // agree to the token.
-func renderFilesSent(files []diff.FileReviewData, count func(string) int) (string, map[string]int) {
+func renderFilesSent(files []diff.FileReviewData, count func(string) int) ([]any, map[string]int) {
 	type entry struct {
 		path        string
 		total, body int
@@ -51,12 +52,11 @@ func renderFilesSent(files []diff.FileReviewData, count func(string) int) (strin
 		return entries[i].path < entries[j].path
 	})
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "files sent: %d, %d tokens", len(entries), sum)
+	args := []any{"files", len(entries), "tokens", sum}
 	if len(entries) == 0 {
-		return b.String(), totals
+		return args, totals
 	}
-	b.WriteString(" - ")
+	var b strings.Builder
 	shown := entries
 	if len(shown) > maxLoggedPaths {
 		shown = shown[:maxLoggedPaths]
@@ -78,5 +78,5 @@ func renderFilesSent(files []diff.FileReviewData, count func(string) int) (strin
 		}
 		fmt.Fprintf(&b, ", +%d more, %d tokens", len(rest), tail)
 	}
-	return b.String(), totals
+	return append(args, "file_tokens", b.String()), totals
 }

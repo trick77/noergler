@@ -20,6 +20,7 @@ import (
 	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/noergler/internal/prompts"
 	"github.com/trick77/noergler/internal/webhook"
+	"github.com/trick77/ship/kit/logging"
 )
 
 // fileFetchConcurrency bounds how many full file bodies are in flight at
@@ -401,19 +402,19 @@ func renderPRDescription(title, description string) string {
 // prDescription is the PR description block for this run, or "" when the
 // team switched it off or the PR has none. Logged either way: it changes
 // what the model is told the PR is for.
-func (r *Reviewer) prDescription(ctx context.Context, prTag string, pr webhook.PullRequest) string {
+func (r *Reviewer) prDescription(ctx context.Context, pr webhook.PullRequest) string {
 	if !r.usePRDescription.Load() {
-		r.log.InfoContext(ctx, prTag+": PR description not sent (disabled by team)")
+		r.log.InfoContext(ctx, "PR description not sent (disabled by team)")
 		return ""
 	}
 	block := renderPRDescription(pr.Title, pr.Description)
 	if block == "" {
-		r.log.InfoContext(ctx, prTag+": PR description not sent (empty)")
+		r.log.InfoContext(ctx, "PR description not sent (empty)")
 		return ""
 	}
 	// Runes, not tokens: the review's composition line already counts it,
 	// and a second tokenizer pass here would run on the single worker.
-	r.log.InfoContext(ctx, fmt.Sprintf("%s: PR description sent (%d runes)", prTag, len([]rune(block))))
+	r.log.InfoContext(ctx, "PR description sent", "runes", len([]rune(block)))
 	return block
 }
 
@@ -461,7 +462,7 @@ func (r *Reviewer) fetchRepoInstructions(ctx context.Context, project, repo, fro
 		var tooLarge *bitbucket.ContentTooLarge
 		switch {
 		case bitbucket.Status(err) == http.StatusNotFound:
-			r.log.DebugContext(ctx, out.name+" not found at ref "+ref)
+			r.log.DebugContext(ctx, "rules file not found", "rules_file", out.name, "ref", ref)
 			continue
 		case errors.As(err, &tooLarge):
 			if out.oversize == 0 {
@@ -470,11 +471,11 @@ func (r *Reviewer) fetchRepoInstructions(ctx context.Context, project, repo, fro
 					out.oversize = *tooLarge.Size
 				}
 			}
-			r.log.InfoContext(ctx, fmt.Sprintf("%s at ref %s over the file cap: %v", out.name, ref, err))
+			r.log.InfoContext(ctx, "rules file over the file cap", "rules_file", out.name, "ref", ref, logging.Err(err))
 			continue
 		case err != nil:
 			if ctx.Err() == nil {
-				r.log.WarnContext(ctx, fmt.Sprintf("%s unreadable at ref %s: %v", out.name, ref, err))
+				r.log.WarnContext(ctx, "rules file unreadable", "rules_file", out.name, "ref", ref, logging.Err(err))
 			}
 			out.unknown = true
 			continue
@@ -482,11 +483,11 @@ func (r *Reviewer) fetchRepoInstructions(ctx context.Context, project, repo, fro
 		if blankRules(content) {
 			// unknown and oversize stay: a PR branch file that could not be
 			// read may hold rules, so the guards treat it as before.
-			r.log.InfoContext(ctx, "Empty "+out.name+" at ref "+ref+": no project rules")
+			r.log.InfoContext(ctx, "rules file empty: no project rules", "rules_file", out.name, "ref", ref)
 			out.empty = true
 			return out
 		}
-		r.log.InfoContext(ctx, "Loaded "+out.name+" from ref "+ref)
+		r.log.InfoContext(ctx, "rules file loaded", "rules_file", out.name, "ref", ref)
 		return repoInstructions{name: out.name, text: content}
 	}
 	return out
