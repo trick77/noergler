@@ -225,7 +225,7 @@ func (c *Client) resolveWindow(ctx context.Context, profile *llmwire.Profile) er
 // reaches the log and the operator only ever sees the configured one.
 func (c *Client) logWindow(ctx context.Context, source string) {
 	c.log.InfoContext(ctx, "context window resolved", "context_window", c.window, "model", c.Label(), "source", source,
-		"tools", c.tools, "vision", c.vision)
+		"tools_supported", c.tools, "vision", c.vision)
 }
 
 // profileInputLimit is the most input the profile's model accepts, 0 when the

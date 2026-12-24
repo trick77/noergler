@@ -85,7 +85,7 @@ func (r *Reviewer) prepareFiles(ctx context.Context, project, repo, rawDiff, sou
 		}
 		skipped = append(skipped, path)
 	}
-	r.log.InfoContext(ctx, "diff read", "files", len(all), "reviewable", len(reviewable),
+	r.log.InfoContext(ctx, "diff read", "files", len(all), "reviewable_files", len(reviewable),
 		"skipped", len(skipped), "oversized", len(p.oversized))
 	p.notReviewable = skipped
 	if len(skipped) > 0 {

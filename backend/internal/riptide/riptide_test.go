@@ -249,6 +249,18 @@ func TestEmitLogsTakenRollup(t *testing.T) {
 	}
 }
 
+// A rollup without a price names the models to price.
+func TestEmitUnpricedNamesTheModels(t *testing.T) {
+	f, _ := newFake(t, reply(202, ``))
+	var buf bytes.Buffer
+	r := sampleRollup()
+	r.TotalCostNanoUSD = nil
+	New(f.srv.URL, "t", slog.New(slog.NewTextHandler(&buf, nil))).EmitPRCompleted(context.Background(), r)
+	if logs := buf.String(); !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "outcome=merged models_used=[gpt-4o]") {
+		t.Errorf("no warning naming the unpriced models:\n%s", logs)
+	}
+}
+
 // Redirects are not followed, so a 3xx lands here as a response. It has to count
 // as a miss: a redirected endpoint would otherwise drop every rollup silently,
 // and the claim taken before the POST means there is no second attempt.

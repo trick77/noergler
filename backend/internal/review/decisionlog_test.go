@@ -99,7 +99,8 @@ func TestSilentDecisionsAreLogged(t *testing.T) {
 		logs := reviewLogs(t, func(h *harness) {
 			h.bb.prDiff = sampleDiff + addedFileDiff("go.sum", "example.com/mod v1.0.0 h1:hash")
 		}, nil)
-		wantLogged(t, logs, `msg="files skipped as binary/non-reviewable" count=1 paths=go.sum`)
+		wantLogged(t, logs, `msg="files skipped as binary/non-reviewable" count=1 paths=go.sum`,
+			`msg="diff read" files=2 reviewable_files=1 skipped=1`)
 	})
 
 	t.Run("files compression leaves unreviewed are named", func(t *testing.T) {

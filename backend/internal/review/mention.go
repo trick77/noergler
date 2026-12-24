@@ -415,7 +415,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 		r.log.InfoContext(ctx, "Q&A tools withheld", "reason", result.ToolsOff)
 	case len(result.Rounds) > 1:
 		r.log.InfoContext(ctx, "Q&A took several calls", "calls", len(result.Rounds),
-			"tool_calls", fmt.Sprint(result.ToolCalls), "capped_calls", result.CappedCalls, "cost_usd", costTotal(result.Cost))
+			"tool_names", fmt.Sprint(result.ToolCalls), "capped_calls", result.CappedCalls, "cost_usd", costTotal(result.Cost))
 	case len(result.Rounds) == 1:
 		r.log.InfoContext(ctx, "Q&A tools offered, none called")
 	}

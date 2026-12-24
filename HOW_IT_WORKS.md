@@ -658,7 +658,7 @@ the posted summary, never a dispute or evidence)
 and `set_my_language` (the asker's language, only when their own comment names
 it). Up to three tool rounds, four calls each, then a final round without
 tools. Each answer logs whether the tools were offered, called or withheld and
-why, and team startup logs `tools` as true or false: a model without them answers a
+why, and team startup logs `tools_supported` as true or false: a model without them answers a
 settings, handbook, API or cost question with "cannot see". The gateway calls are staged off the worker like a review; the reply is
 posted back on it. Every call is recorded and counts toward the PR's cost; at
 the cap a question is not answered. A mention writes the PR's row first (its

@@ -116,7 +116,7 @@ func (e *Emitter) EmitPRCompleted(ctx context.Context, r Rollup) {
 	}
 	if r.TotalCostNanoUSD == nil {
 		e.log.WarnContext(ctx, "emitting without cost, no price for the models: FinOps will undercount until pricing is configured",
-			"pr_key", r.PRKey, "outcome", r.Outcome, "models", r.ModelsUsed)
+			"pr_key", r.PRKey, "outcome", r.Outcome, "models_used", r.ModelsUsed)
 	}
 
 	body := map[string]any{
