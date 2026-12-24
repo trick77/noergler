@@ -13,18 +13,12 @@ decision, not a cleanup.
 - Module in `backend/` (go commands there); `scripts/`, `ui/`, docs and
   `make` at the root. Prompts are `backend/internal/prompts/*.txt`, compiled
   in (go:embed), never configurable.
-- Gate = `make check` (ship master; `SHIP_CMD=<binary>` locally). `make hooks`
-  per clone. GitHub is never first to find a failure; a Dependabot PR gets
-  `make check` before merge.
+- Gate = `make check` (`SHIP_CMD=<binary>` locally), Dependabot PRs too before
+  merge.
 - Store tests need docker (ship starts Postgres); plain `go test` skips them.
-- Schema: read `docs/schema.md` first. `TestSchemaDoc` golden fails on drift
-  in the migrated schema (columns, types, defaults, keys, indexes, checks; not
-  data-only migrations), `model.go` structs (name, first doc paragraph),
-  `Table:` lines, and fields + field docs of `Table: -` structs only; also on a
-  `model.go` struct with no `Table:` line or an unknown table. Fields of
-  table-bound structs are not in the doc; nothing checks a field against a
-  column. Regenerate in `backend/`: `SCHEMADOC_UPDATE=1` with a `SHIP_TEST_DSN`
-  (doc header names the command).
+- Schema: read `docs/schema.md` first (regen: its header, needs a
+  `SHIP_TEST_DSN`). `TestSchemaDoc` misses data-only migrations; nothing checks
+  a `model.go` field against a column.
 - Commit subjects + PR titles: Go style `area: what` (`review: …`, `store: …`), gated by ship; release notes list them by area.
 - Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
 - Merge ships nothing; release = `gh workflow run Release`, GitHub-hosted
