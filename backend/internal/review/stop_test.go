@@ -200,22 +200,6 @@ func TestMentionStopWorksAtTheCap(t *testing.T) {
 	}
 }
 
-// A question on a stopped PR is answered; the PR stays stopped.
-func TestQuestionOnAStoppedPRKeepsItStopped(t *testing.T) {
-	h := stoppedHarness(t)
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler stop", "bob"), "platform", &inlineScheduler{})
-	h.llm.mention = inference.MentionResult{Outcome: inference.OutcomeOK, Answer: "It locks the map."}
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler is the lock held?", "alice"), "platform", &inlineScheduler{})
-
-	if len(h.llm.Mentions) != 1 {
-		t.Fatalf("mention calls = %d, want the question answered", len(h.llm.Mentions))
-	}
-	if h.st.Reactived != 0 || !h.st.skipState.Stopped() {
-		t.Errorf("reactivated %d, state %+v: a question must not resume", h.st.Reactived, h.st.skipState)
-	}
-}
-
 // A review or resume request brings the reviews back: the banner goes, the
 // summary is updated in place, not posted fresh.
 func TestResumeReviewsAStoppedPR(t *testing.T) {

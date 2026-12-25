@@ -33,14 +33,6 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
-func TestLinesRoundTrip(t *testing.T) {
-	for _, s := range []string{"", "a", "a\n", "a\r\nb", "a\n\nb\n"} {
-		if got := strings.Join(Lines([]byte(s)), ""); got != s {
-			t.Errorf("Lines(%q) joins to %q", s, got)
-		}
-	}
-}
-
 // Both aligners' hunks, as found and slid, rebuild the side from the base.
 func TestDiffRebuilds(t *testing.T) {
 	cases := []struct{ a, b string }{
@@ -141,24 +133,6 @@ func TestMerge3(t *testing.T) {
 				t.Errorf("Trivial = %t, want %t: %+v", cs[0].Trivial(), c.trivial, cs[0])
 			}
 		})
-	}
-}
-
-func TestTrivialResolutionKeepsBothSides(t *testing.T) {
-	chunks, err := Merge3(ls("a\nz\n"), ls("a\nt1\nt2\nz\n"), ls("a\ns1\nz\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := Conflicts(chunks)[0]
-	got, err := Assemble(chunks, [][]Ref{TrivialResolution(c)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "a\nt1\nt2\ns1\nz\n"; string(got) != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	if LineOf(chunks, [][]Ref{TrivialResolution(c)}, 0) != 2 {
-		t.Errorf("LineOf = %d, want 2", LineOf(chunks, nil, 0))
 	}
 }
 

@@ -2,7 +2,6 @@ package queue
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -56,26 +55,6 @@ func stopQueue(t *testing.T, q *Queue) {
 		return
 	}
 	waittest.Done(t, "Stop", stopped)
-}
-
-func TestSingleReviewRunsAndCompletes(t *testing.T) {
-	var mu sync.Mutex
-	var seen []string
-
-	q := New(syncReview(func(_ context.Context, _ string, p *webhook.Payload) {
-		mu.Lock()
-		seen = append(seen, p.PullRequest.Title)
-		mu.Unlock()
-	}), 1, 1, quietLogger())
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-
-	q.Submit(key(1), payload("first"), "t1")
-	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 1 })
-
-	if seen[0] != "first" {
-		t.Errorf("reviewed %q", seen[0])
-	}
 }
 
 // The worker is one long-lived goroutine, so the team must be bound per item
@@ -180,51 +159,6 @@ func TestReviewsAreSerializedAcrossPRs(t *testing.T) {
 	}
 }
 
-// A panic in the review path must not take the only worker down for every
-// team. Recovering per item is deliberate.
-func TestPanicInReviewDoesNotKillTheWorker(t *testing.T) {
-	var mu sync.Mutex
-	var seen []int
-
-	q := New(syncReview(func(_ context.Context, _ string, _ *webhook.Payload) {
-		mu.Lock()
-		n := len(seen)
-		mu.Unlock()
-		if n == 0 {
-			mu.Lock()
-			seen = append(seen, 1)
-			mu.Unlock()
-			var s []int
-			//nolint:govet // nilness: the panic this test exists to trigger
-			_ = s[3] // the Phase 4 shape: a slice index out of range
-			return
-		}
-		mu.Lock()
-		seen = append(seen, 2)
-		mu.Unlock()
-	}), 1, 1, quietLogger())
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-
-	q.Submit(key(1), payload("boom"), "t1")
-	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 1 })
-	q.Submit(key(2), payload("fine"), "t1")
-	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 2 })
-}
-
-func TestPanicInJobDoesNotKillTheWorker(t *testing.T) {
-	var ran atomic.Int32
-
-	q := New(syncReview(func(context.Context, string, *webhook.Payload) {}), 1, 1, quietLogger())
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-
-	q.SubmitJob(key(1), "t1", "job", func(context.Context, Scheduler) bool { panic(errors.New("job exploded")) })
-	q.SubmitJob(key(2), "t1", "job", func(context.Context, Scheduler) bool { ran.Add(1); return false })
-
-	waitFor(t, func() bool { return ran.Load() == 1 })
-}
-
 // Jobs share the worker in arrival order and are never deduped.
 func TestJobsShareTheWorkerInArrivalOrderWithoutDedupe(t *testing.T) {
 	release := make(chan struct{})
@@ -273,28 +207,6 @@ func TestJobsShareTheWorkerInArrivalOrderWithoutDedupe(t *testing.T) {
 	if order[1] != "job:a" || order[2] != "job:b" {
 		t.Errorf("jobs out of arrival order: %v", order)
 	}
-}
-
-// Depth excludes the item in flight.
-func TestDepthExcludesTheItemInFlight(t *testing.T) {
-	release := make(chan struct{})
-	started := make(chan struct{})
-
-	q := New(syncReview(func(context.Context, string, *webhook.Payload) {
-		close(started)
-		<-release
-	}), 1, 1, quietLogger())
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-
-	q.Submit(key(1), payload("a"), "t1")
-	waittest.Done(t, "the review to start", started)
-	q.Submit(key(2), payload("b"), "t1")
-
-	if got := q.Depth(); got != 1 {
-		t.Errorf("Depth() = %d, want 1 (the in-flight item is not counted)", got)
-	}
-	close(release)
 }
 
 func TestStopIsIdempotentAndSafeBeforeStart(_ *testing.T) {

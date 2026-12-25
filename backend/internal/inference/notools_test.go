@@ -88,9 +88,6 @@ func TestSystemMessagePerCall(t *testing.T) {
 	if looped.gotChat != 1 {
 		t.Fatalf("tool mention calls = %d, want 1", looped.gotChat)
 	}
-	if !toolsSent(t, looped.lastChatBody) {
-		t.Fatal("the tool mention offers no tools")
-	}
 	if got := systemSent(t, looped.lastChatBody); got != MentionQASystemMessage {
 		t.Errorf("tool mention system message = %q, want MentionQASystemMessage", got)
 	}

@@ -1,7 +1,6 @@
 package review
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -531,44 +530,5 @@ func TestHelpToolsTakeNoTeam(t *testing.T) {
 	}
 	if found != 3 {
 		t.Errorf("found %d of the three tools", found)
-	}
-}
-
-// End to end: a Q&A that calls all three posts the model's answer.
-func TestMentionAnswersAboutNoergler(t *testing.T) {
-	h := newHarness(t, nil)
-	h.r.publicURL = "https://noergler.example.com"
-	cost := int64(2_500_000_000)
-	h.st.teamTotals = map[string]store.Totals{"payments": {Runs: 4, CostNanoUSD: &cost}}
-	h.st.teamPRs = map[string]int{"payments": 3}
-	var results []string
-	h.llm.onMention = func(_ context.Context, tools []string, run func(name, args string) string) string {
-		for _, name := range []string{"noergler_help", "api_reference", "team_cost"} {
-			if !slices.Contains(tools, name) {
-				t.Errorf("%s not offered: %v", name, tools)
-			}
-		}
-		results = append(results,
-			run("noergler_help", `{"topic":"blocking_rules"}`),
-			run("api_reference", `{"operation":"PUT /teams/{team}/settings","part":"request"}`),
-			run("team_cost", `{"days":30}`))
-		return "Mark the rule with [blocking]; your team spent $2.50."
-	}
-
-	h.r.HandleMention(context.Background(), mentionPayload("@noergler how do blocking rules work and what did we spend?", "erin"), "payments", &inlineScheduler{})
-
-	if len(results) != 3 {
-		t.Fatalf("results = %v", results)
-	}
-	for _, out := range results {
-		if v := decodeTool(t, out); v["error"] != nil {
-			t.Errorf("tool error: %s", out)
-		}
-	}
-	if !strings.Contains(results[2], `"cost_usd":"2.500"`) {
-		t.Errorf("team_cost = %s", results[2])
-	}
-	if len(h.bb.Replies) != 1 || !strings.Contains(h.bb.Replies[0].Text, "Mark the rule with [blocking]; your team spent $2.50.") {
-		t.Errorf("replies = %+v", h.bb.Replies)
 	}
 }

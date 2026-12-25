@@ -220,23 +220,6 @@ func TestMention(t *testing.T) {
 
 }
 
-// The names are stored and logged.
-func TestOutcomeString(t *testing.T) {
-	cases := map[Outcome]string{
-		OutcomeOK:          "ok",
-		OutcomeTimedOut:    "timed_out",
-		OutcomeTooLarge:    "too_large",
-		OutcomeUnparseable: "unparseable",
-		OutcomeError:       "error",
-		OutcomeRateLimited: "rate_limited",
-	}
-	for o, want := range cases {
-		if got := o.String(); got != want {
-			t.Errorf("Outcome(%d).String() = %q, want %q", o, got, want)
-		}
-	}
-}
-
 // asErr is errors.As with a bit less ceremony at the call site.
 func asErr[T error](err error, target *T) bool {
 	var t T

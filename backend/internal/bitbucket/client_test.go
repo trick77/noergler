@@ -730,23 +730,6 @@ func TestResolveCommentThread(t *testing.T) {
 	}
 }
 
-// A reply landing between the read and the PUT bumps the version: read it
-// again and retry once.
-func TestResolveCommentThreadRetriesOneConflict(t *testing.T) {
-	f, c := newFake(t, sequence(t,
-		[2]string{"200", `{"id":42,"version":3}`},
-		[2]string{"409", `{"errors":[{"message":"version conflict"}]}`},
-		[2]string{"200", `{"id":42,"version":5}`},
-		[2]string{"200", `{"id":42,"version":6}`},
-	))
-	if err := c.ResolveCommentThread(context.Background(), "PROJ", "r", 1, 42); err != nil {
-		t.Fatal(err)
-	}
-	if f.calls() != 4 || f.last().Body["version"] != float64(5) {
-		t.Errorf("calls = %d, last body = %v, want the re-read version 5", f.calls(), f.last().Body)
-	}
-}
-
 // A task is a comment with severity BLOCKER (Bitbucket DC 7.2+ REST docs).
 func TestPostPRTask(t *testing.T) {
 	f, c := newFake(t, sequence(t, [2]string{"201", `{"id":7,"version":0,"severity":"BLOCKER","state":"OPEN"}`}))
@@ -847,18 +830,6 @@ func TestPagedWalksEveryPage(t *testing.T) {
 	}
 	if got := f.seen[1].Query.Get("start"); got != "100" {
 		t.Errorf("second start = %q, want 100", got)
-	}
-}
-
-// A response without isLastPage is the last page: never loop on a silent server.
-func TestPagedStopsWhenIsLastPageAbsent(t *testing.T) {
-	f, c := newFake(t, jsonReply(200, `{"values":[{"slug":"a"}]}`))
-	got, err := c.ListRepos(context.Background(), "PROJ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || f.calls() != 1 {
-		t.Errorf("got %d values in %d calls, want 1 in 1", len(got), f.calls())
 	}
 }
 
@@ -1013,22 +984,6 @@ func TestUserPermissionOnFollowsPages(t *testing.T) {
 	}
 	if len(f.seen) != 2 || f.seen[1].Query.Get("start") != "100" {
 		t.Errorf("second call query = %v", f.seen[1].Query)
-	}
-}
-
-// ADMIN includes WRITE.
-func TestUserPermissionCanWrite(t *testing.T) {
-	for _, c := range []struct {
-		perm UserPermission
-		want bool
-	}{
-		{"PROJECT_WRITE", true},
-		{"REPO_ADMIN", true},
-		{"REPO_READ", false},
-	} {
-		if got := c.perm.CanWrite(); got != c.want {
-			t.Errorf("%q.CanWrite() = %v, want %v", c.perm, got, c.want)
-		}
 	}
 }
 

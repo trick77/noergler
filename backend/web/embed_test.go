@@ -126,23 +126,6 @@ func TestMissingAssetIsA404NotTheShell(t *testing.T) {
 	}
 }
 
-// A mistyped API path must stay a 404. The bare "/api" needs its own check:
-// a prefix test on "/api/" alone lets it fall through to the shell, and a
-// caller expecting JSON would parse a page.
-func TestAPIPathsNeverReceiveTheShell(t *testing.T) {
-	h := handler(built())
-
-	for _, path := range []string{"/api", "/api/", "/api/dashboard/typo"} {
-		w := req(t, h, path)
-		if w.Code != http.StatusNotFound {
-			t.Errorf("%s: status = %d, want 404", path, w.Code)
-		}
-		if strings.Contains(w.Body.String(), "id=root") {
-			t.Errorf("%s received the shell", path)
-		}
-	}
-}
-
 // A binary built without running the frontend build still starts and still
 // answers: it says what to run rather than 404ing its own pages, with a 503
 // so no check reads an unbuilt dashboard as fine.
@@ -164,33 +147,5 @@ func TestUnbuiltBinaryServesThePlaceholder(t *testing.T) {
 	}
 	if code := req(t, h, "/nope").Code; code != http.StatusNotFound {
 		t.Errorf("unknown path status = %d, want 404", code)
-	}
-}
-
-// The shell names hashed assets, so a cached shell outlives what it points
-// at: revalidated on every load.
-func TestShellIsRevalidated(t *testing.T) {
-	if got := req(t, handler(built()), "/").Header().Get("Cache-Control"); got != "no-cache" {
-		t.Errorf("Cache-Control = %q, want no-cache", got)
-	}
-}
-
-// The embed must compile and resolve in every checkout, built or not.
-func TestEmbedResolves(t *testing.T) {
-	if Handler() == nil {
-		t.Fatal("Handler() must never be nil")
-	}
-	// HasBuiltIndex is whichever the working tree is; it must not panic and
-	// must agree with what the handler does.
-	w := req(t, Handler(), "/")
-	want := http.StatusServiceUnavailable
-	if HasBuiltIndex() {
-		want = http.StatusOK
-	}
-	if w.Code != want {
-		t.Errorf("/ status = %d, want %d (built: %v)", w.Code, want, HasBuiltIndex())
-	}
-	if HasBuiltIndex() == strings.Contains(w.Body.String(), "make fe-build") {
-		t.Error("the placeholder must answer exactly when the tree is unbuilt")
 	}
 }

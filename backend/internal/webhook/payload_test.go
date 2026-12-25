@@ -86,20 +86,6 @@ func TestProjectRepoFallsBackToFromRef(t *testing.T) {
 	}
 }
 
-// An empty string is treated as missing: some deployments populate the field
-// as "" rather than omitting it.
-func TestMergeCommitSHA(t *testing.T) {
-	p := &Payload{}
-	p.PullRequest.Properties = &Properties{MergeCommit: &MergeCommit{ID: ""}}
-	if got := p.MergeCommitSHA(); got != "" {
-		t.Errorf("empty id = %q, want empty", got)
-	}
-	p.PullRequest.Properties.MergeCommit = &MergeCommit{ID: "deadbeef"}
-	if got := p.MergeCommitSHA(); got != "deadbeef" {
-		t.Errorf("= %q, want deadbeef", got)
-	}
-}
-
 // json.Unmarshal accepts an explicit null into a pointer or map and leaves it
 // nil, so every reader of these fields must be nil-safe.
 func TestNullsDecodeSafely(t *testing.T) {

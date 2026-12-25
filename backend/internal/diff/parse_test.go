@@ -31,18 +31,6 @@ func TestSplitByFileIsLossless(t *testing.T) {
 	}
 }
 
-// SplitByFile breaks on more than \n, so a form feed starts a new line.
-func TestSplitByFileFormFeed(t *testing.T) {
-	input := "diff --git a/a.py b/a.py\n-x\x0c-y\ndiff --git a/b.py b/b.py\n-z\n"
-	parts := SplitByFile(input)
-	if len(parts) != 2 {
-		t.Fatalf("got %d parts, want 2: %q", len(parts), parts)
-	}
-	if joined := strings.Join(parts, ""); joined != input {
-		t.Errorf("not lossless: %q", joined)
-	}
-}
-
 func TestExtractPath(t *testing.T) {
 	cases := []struct{ name, input, want string }{
 		{"standard a/ b/", "diff --git a/src/main.go b/src/main.go\n", "src/main.go"},

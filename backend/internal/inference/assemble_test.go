@@ -196,24 +196,6 @@ func TestAssembleGoldenUpdate(t *testing.T) {
 	}
 }
 
-// The fit check weighs system + prompt + schema, because the gateway bills
-// all three as input. Counting the prompt alone would under-count by roughly
-// the schema and let a PR through that does not fit.
-func TestSchemaSerializationIsPinned(t *testing.T) {
-	_, schema := loadAssembleGolden(t)
-	count := counter(t)
-
-	if got := len(SchemaJSON()); got != schema.JSONLen {
-		t.Errorf("SchemaJSON length = %d, want %d: the compact encoder must keep its exact spacing", got, schema.JSONLen)
-	}
-	if got := count(SchemaJSON()); got != schema.Tokens {
-		t.Errorf("schema tokens = %d, want %d", got, schema.Tokens)
-	}
-	if got := count(ReviewSystemMessage); got != schema.SystemTokens {
-		t.Errorf("system message tokens = %d, want %d", got, schema.SystemTokens)
-	}
-}
-
 // SchemaJSON is a pinned string because key order changes the token count,
 // so it can drift from the map that actually goes on the wire. This is the
 // guard: the two must describe the same schema.

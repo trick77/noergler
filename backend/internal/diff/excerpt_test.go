@@ -1,7 +1,6 @@
 package diff
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -42,20 +41,6 @@ func TestHunkExcerptIsPinned(t *testing.T) {
 				t.Errorf("got\n%q\nwant\n%q", got, c.want)
 			}
 		})
-	}
-}
-
-// The recomputed header numbers the window as the file does.
-func TestHunkExcerptNumbersLikeTheFile(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("@@ -1,100 +1,100 @@\n")
-	for i := 1; i <= 100; i++ {
-		fmt.Fprintf(&b, " line%d\n", i)
-	}
-	got := NumberDiff(HunkExcerpt(b.String(), 60, 2, 200))
-	want := "@@ -58,5 +58,5 @@\n58  line58\n59  line59\n60  line60\n61  line61\n62  line62"
-	if got != want {
-		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

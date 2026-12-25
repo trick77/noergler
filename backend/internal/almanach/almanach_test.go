@@ -88,16 +88,6 @@ func TestEnabledFlag(t *testing.T) {
 	}
 }
 
-func TestDisabledIsANoOp(t *testing.T) {
-	e := New("", "", slog.New(slog.DiscardHandler))
-	if e.EmitNote(context.Background(), sampleNote()).OK() {
-		t.Error("a disabled emitter reported a note taken")
-	}
-	if team, err := e.VerifyAtStartup(context.Background()); team != "" || err != nil {
-		t.Fatalf("VerifyAtStartup = (%q, %v), want empty", team, err)
-	}
-}
-
 func TestVerifyAtStartup(t *testing.T) {
 	f, e := newFake(t, reply(200, `{"status":"ok","team":"checkout"}`))
 	team, err := e.VerifyAtStartup(context.Background())

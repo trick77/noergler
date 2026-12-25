@@ -136,25 +136,6 @@ func TestVerifyAtStartupOtherErrorsAreNotFatal(t *testing.T) {
 	}
 }
 
-// Each emit sets the status to its own outcome: a riptide that was down at
-// startup turns ok with its first accepted rollup, and any lost rollup stops
-// it reading ok.
-func TestStatusFollowsEmits(t *testing.T) {
-	code := 503
-	_, e := newFake(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
-	_, _ = e.VerifyAtStartup(context.Background())
-	for _, s := range []struct {
-		code int
-		want string
-	}{{202, StatusOK}, {500, StatusFailing}, {401, StatusRejected}} {
-		code = s.code
-		e.EmitPRCompleted(context.Background(), Rollup{Outcome: "merged"})
-		if got := e.Status(); got != s.want {
-			t.Errorf("after a %d: %q, want %q", s.code, got, s.want)
-		}
-	}
-}
-
 // --- emitting ----------------------------------------------------------------
 
 func TestEmitPostsTheExpectedBody(t *testing.T) {

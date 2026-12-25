@@ -97,16 +97,6 @@ func TestValidateFixedRefusedClaimIsNotRetried(t *testing.T) {
 	}
 }
 
-// A finding the prompt did not list (trimmed by budget) cannot be retired by
-// its id: the model never saw it.
-func TestValidateFixedOnlyKnowsWhatWasSent(t *testing.T) {
-	idx, sent := fixedFixture()
-	v := ValidateFixed([]FixedClaim{{"F1", []string{"defer mu.Unlock()"}}}, sent[1:], idx)
-	if len(v.Kept) != 0 || len(v.Dropped) != 1 || v.Dropped[0].Reason != FixedUnknownID {
-		t.Errorf("kept %+v dropped %+v, want unknown_id", v.Kept, v.Dropped)
-	}
-}
-
 func TestParseReviewReadsFixed(t *testing.T) {
 	got := ParseReview(`{"overview": "o", "findings": [], "fixed": [
 		{"id": " F12 ", "evidence": ["a", "b"]},

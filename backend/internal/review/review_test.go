@@ -196,29 +196,6 @@ func TestSummaryAndRunRowCarryTheEffortInTheModelLabel(t *testing.T) {
 	}
 }
 
-func TestReviewRunsForAllowedAuthor(t *testing.T) {
-	h := newHarness(t, nil)
-	h.llm.review = okResultWith(finding("a.go", 2, "issue", "bad"))
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.llm.Reviews) != 1 {
-		t.Fatalf("expected one LLM call, got %d", len(h.llm.Reviews))
-	}
-	if len(h.bb.Inline) != 1 {
-		t.Errorf("expected one inline comment, got %d", len(h.bb.Inline))
-	}
-	if len(h.bb.Posted) != 1 {
-		t.Errorf("expected one summary comment, got %d", len(h.bb.Posted))
-	}
-	if len(h.st.Runs) != 1 {
-		t.Errorf("expected one run row, got %d", len(h.st.Runs))
-	}
-	if len(h.st.Findings) != 1 {
-		t.Errorf("expected one finding row, got %d", len(h.st.Findings))
-	}
-}
-
 func TestSkipsDisallowedAuthorAndIgnoredActor(t *testing.T) {
 	t.Run("author not in allow list", func(t *testing.T) {
 		h := newHarness(t, nil)

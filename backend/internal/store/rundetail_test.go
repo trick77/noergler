@@ -25,6 +25,18 @@ func addAttempt(t *testing.T, s *Store, a Attempt) int64 {
 	return id
 }
 
+// addAttempts inserts n skipped attempts for key in one statement: a cap test
+// needs the rows, not n round trips.
+func addAttempts(t *testing.T, s *Store, n int) {
+	t.Helper()
+	if _, err := s.pool.Exec(context.Background(), `INSERT INTO review_attempts
+		(team_slug, project_key, repo_slug, pr_id, kind, outcome, reason)
+		SELECT 'platform', $1, $2, $3, $4, 'skipped', 'head_unchanged' FROM generate_series(1, $5::int)`,
+		key.Project, key.Repo, key.PRID, RunAuto, n); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The PR page and its run pages, reached by the PR row's token alone. A row
 // draws its token once: an update keeps it, rows never share one.
 func TestPRPageAndRuns(t *testing.T) {
@@ -170,9 +182,7 @@ func TestPRPageHistoryCap(t *testing.T) {
 	ctx := context.Background()
 	prID := upsert(t, s, key, "a")
 	extra := 5
-	for range prRunsLimit + extra {
-		addAttempt(t, s, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "skipped", Reason: "head_unchanged"})
-	}
+	addAttempts(t, s, prRunsLimit+extra)
 	token := prToken(t, s, prID)
 	pg, _, err := s.PRPage(ctx, token)
 	if err != nil || !pg.More || len(pg.Runs) != prRunsLimit || pg.Runs[0].N != extra+1 ||

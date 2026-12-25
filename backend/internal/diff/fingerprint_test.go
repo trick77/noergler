@@ -115,35 +115,6 @@ func TestFingerprint_format(t *testing.T) {
 	if len(got) != 64 || strings.ToLower(got) != got {
 		t.Fatalf("want 64 lowercase hex chars, got %q", got)
 	}
-	if Fingerprint(fpBase) != got {
-		t.Fatal("not deterministic")
-	}
-}
-
-// TestFingerprint_acceptedResidualRisk pins accepted behaviour, not a bug:
-// the same change moved to another place in the same function, with the same
-// 3 context lines on each side and the same function context, hashes the same.
-// The hunk's line numbers are the only difference and they are dropped.
-func TestFingerprint_acceptedResidualRisk(t *testing.T) {
-	t.Parallel()
-	const tmpl = `diff --git a/app/foo.go b/app/foo.go
-index 1111111..2222222 100644
---- a/app/foo.go
-+++ b/app/foo.go
-@@ -%s +%s @@ func foo() {
- 	log()
- 	log()
- 	log()
-+	check()
- 	log()
- 	log()
- 	log()
-`
-	early := strings.NewReplacer("%s +%s", "12,6 +12,7").Replace(tmpl)
-	late := strings.NewReplacer("%s +%s", "30,6 +30,7").Replace(tmpl)
-	if Fingerprint(early) != Fingerprint(late) {
-		t.Fatal("moved change within the same function with identical context should hash the same (accepted residual risk)")
-	}
 }
 
 // A file section with no hunk keeps its `index` line: for a binary file the

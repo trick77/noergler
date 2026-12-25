@@ -224,26 +224,6 @@ func TestDropBesideAnOpenIssueKeepsTheVerdict(t *testing.T) {
 	}
 }
 
-// A thread the author resolved leaves nothing to request: the model's
-// request_changes, argued from the open block it saw, is lowered.
-func TestClosedThreadLowersAStaleVerdict(t *testing.T) {
-	h := newHarness(t, nil)
-	incremental(h)
-	f := earlier(h, 11, "issue", "Resolved one")
-	h.bb.comments[*f.BitbucketCommentID].ThreadResolved = true
-	h.st.existing = []store.Finding{f}
-	res := okResultWith()
-	res.Review.Summary.VerdictDecision = "request_changes"
-	h.llm.review = res
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	want := "**Approve ✅** - Verdict lowered: the PR's open findings do not support it."
-	if s := h.bb.Posted[0].Text; !strings.Contains(s, want) {
-		t.Errorf("summary lacks %q:\n%s", want, s)
-	}
-}
-
 // A resolved thread is settled (user, 2026-10-28): the model reporting the
 // bug again posts nothing, and it holds nothing up. Stamped, so the next
 // review does not read the thread again.

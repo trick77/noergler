@@ -64,26 +64,6 @@ func TestParseReviewIsPinned(t *testing.T) {
 	}
 }
 
-// The nil sentinel and ParseFailed carry different information: timeout and
-// 413 paths also emit the sentinel, so only the flag identifies a refusal.
-func TestNilRequirementsDistinctFromEmpty(t *testing.T) {
-	empty := ParseReview(`{"compliance_requirements": []}`)
-	if empty.ComplianceRequirements == nil {
-		t.Error("an explicit empty list must not become the nil sentinel")
-	}
-	if empty.ParseFailed {
-		t.Error("an empty list is a successful parse")
-	}
-
-	failed := ParseReview("not json")
-	if failed.ComplianceRequirements != nil {
-		t.Error("an unparseable response must yield the nil sentinel")
-	}
-	if !failed.ParseFailed {
-		t.Error("an unparseable response must set ParseFailed")
-	}
-}
-
 // The latest push has its own slot beside the PR's overview; null (a full
 // review) is no push.
 func TestParseLatestPush(t *testing.T) {

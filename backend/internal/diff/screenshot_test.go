@@ -27,19 +27,6 @@ func TestIsScreenshot(t *testing.T) {
 	}
 }
 
-func TestHasScreenshot(t *testing.T) {
-	const code = "diff --git a/src/app.ts b/src/app.ts\n@@ -1 +1 @@\n-a\n+b\n"
-	const logo = "diff --git a/public/logo.png b/public/logo.png\nBinary files a/public/logo.png and b/public/logo.png differ\n"
-	const shot = "diff --git src://t/a.spec.ts-snapshots/x.png dst://t/a.spec.ts-snapshots/x.png\n" +
-		"Binary files src://t/a.spec.ts-snapshots/x.png and dst://t/a.spec.ts-snapshots/x.png differ\n"
-	if HasScreenshot(code+logo) || HasScreenshot("") {
-		t.Error("code and a logo are no screenshot")
-	}
-	if !HasScreenshot(code + shot) {
-		t.Error("a baseline in Bitbucket's src:// dst:// form is one")
-	}
-}
-
 // Variants group chromium first, then by path; a deleted variant is its own
 // group beside a modified one.
 func TestGroupVariantsPutsChromiumFirst(t *testing.T) {

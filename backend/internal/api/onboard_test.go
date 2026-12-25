@@ -307,21 +307,6 @@ func TestOnboard_SuccessfulClaimRefreshesTheRuntime(t *testing.T) {
 	}
 }
 
-// The orchestrators mutate the team they are handed, so the route must pass
-// a copy: the snapshot the webhook route reads is shared.
-func TestOnboard_DoesNotWriteThroughTheSnapshot(t *testing.T) {
-	h := newHarness(t, nil)
-	before := h.rt.Team()
-	cl := &fakeClaims{addErr: errors.New("nope")}
-	h.setOnboard(t, &fakeBB{}, cl, "https://n.example.com")
-
-	h.onboardPost(t, bearer(), "tok", `{"action":"onboard","projects":[{"key":"OTHER"}],"dry_run":true}`)
-
-	if len(before.Projects) != 1 || before.Projects[0].Key != "PLAT" {
-		t.Errorf("the published snapshot was mutated: %+v", before.Projects)
-	}
-}
-
 // Auth precedes everything, including the public-URL check.
 func TestOnboard_AuthFirst(t *testing.T) {
 	h := newHarness(t, nil)

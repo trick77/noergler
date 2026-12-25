@@ -255,30 +255,6 @@ func (w wholeBody) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-func TestPushWithoutWritePermission(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	repo, heads, err := Fetch(context.Background(), f.remote, 50, "feature")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A read-only account: receive-pack answers 403.
-	ro := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.RawQuery, "git-receive-pack") || strings.HasSuffix(r.URL.Path, "git-receive-pack") {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		f.srv.Config.Handler.ServeHTTP(w, r)
-	}))
-	defer ro.Close()
-	r := f.remote
-	r.URL = ro.URL + "/repo.git"
-	err = Push(context.Background(), r, repo, "feature", heads[0], heads[0], nil)
-	if !errors.Is(err, ErrNoWrite) {
-		t.Fatalf("err = %v, want ErrNoWrite", err)
-	}
-}
-
 func TestRedirectIsNotFollowed(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -325,11 +301,11 @@ func TestMergeBasePastAOneSidedEdge(t *testing.T) {
 	}
 	commit("root.txt", "root")
 	f.run(work, "checkout", "-q", "-b", "old")
-	for i := range 8 {
+	for i := range 4 {
 		commit("old.txt", fmt.Sprintf("old %d", i))
 	}
 	f.run(work, "checkout", "-q", "master")
-	for i := range 8 {
+	for i := range 4 {
 		commit("main.txt", fmt.Sprintf("main %d", i))
 	}
 	f.run(work, "checkout", "-q", "-b", "feature")

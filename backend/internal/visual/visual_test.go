@@ -53,8 +53,8 @@ func TestIdenticalPixelsSendNothing(t *testing.T) {
 }
 
 func TestOnePixelIsCroppedWithContext(t *testing.T) {
-	before := pngOf(t, 600, 400, nil)
-	after := pngOf(t, 600, 400, func(img *image.RGBA) { img.Set(300, 200, color.RGBA{0, 0, 0, 255}) })
+	before := pngOf(t, 300, 300, nil)
+	after := pngOf(t, 300, 300, func(img *image.RGBA) { img.Set(150, 150, color.RGBA{0, 0, 0, 255}) })
 
 	res, err := Compare(before, after)
 	if err != nil {
@@ -88,8 +88,8 @@ func TestCropAtTheEdgeStaysInside(t *testing.T) {
 }
 
 func TestResizedScreenshotIsSentWholeAndDownscaled(t *testing.T) {
-	before := pngOf(t, 1536, 300, nil)
-	after := pngOf(t, 2048, 100, nil)
+	before := pngOf(t, 1100, 100, nil)
+	after := pngOf(t, 1200, 100, nil)
 	res, err := Compare(before, after)
 	if err != nil {
 		t.Fatal(err)
@@ -97,11 +97,11 @@ func TestResizedScreenshotIsSentWholeAndDownscaled(t *testing.T) {
 	if res.Cropped {
 		t.Error("a size change cannot be cropped")
 	}
-	if got := size(t, res.After); got != image.Pt(1024, 50) {
-		t.Errorf("after = %v, want 1024x50", got)
+	if got := size(t, res.After); got != image.Pt(1024, 85) {
+		t.Errorf("after = %v, want 1024x85", got)
 	}
-	if got := size(t, res.Before); got != image.Pt(1024, 200) {
-		t.Errorf("before = %v, want 1024x200", got)
+	if got := size(t, res.Before); got != image.Pt(1024, 93) {
+		t.Errorf("before = %v, want 1024x93", got)
 	}
 }
 

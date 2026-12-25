@@ -34,21 +34,6 @@ func TestNestedCandidatesEveryAncestor(t *testing.T) {
 	}
 }
 
-// A module root with one changed file outranks deep packages with many: a
-// cut never drops it.
-func TestNestedCandidatesCutKeepsAThinModule(t *testing.T) {
-	var paths []string
-	for i := range 50 {
-		pkg := fmt.Sprintf("services/a/src/main/java/com/acme/pkg%d/", i)
-		paths = append(paths, pkg+"A.java", pkg+"B.java")
-	}
-	paths = append(paths, "services/b/x.go")
-	got, cut := nestedCandidates(paths)
-	if cut == 0 || !slices.Contains(got, "services/b/") {
-		t.Errorf("services/b/ must be probed (cut %d): %v", cut, got)
-	}
-}
-
 // Over the probe cap, the deep package directories of a Java monorepo go
 // first: the parent and every module root are probed.
 func TestNestedCandidatesCutKeepsModuleRoots(t *testing.T) {

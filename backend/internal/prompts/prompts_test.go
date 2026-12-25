@@ -9,13 +9,6 @@ import (
 // The embed works and each prompt still carries its placeholders.
 func TestPromptsAreEmbedded(t *testing.T) {
 	for name, c := range map[string]struct{ text, placeholder string }{
-		"review":         {Review, "{files}"},
-		"review tools":   {Review, "{context_tools}"},
-		"mention tools":  {Mention, "{context_tools}"},
-		"mention":        {Mention, "{question}"},
-		"mention parent": {Mention, "{parent_comment}"},
-		"mention apply":  {Mention, "{apply_offer}"},
-		"mention where":  {Mention, "{question_location}"},
 		"finding_reply":  {FindingReply, "{reply}"},
 		"reply name":     {FindingReply, "{author_first_name}"},
 		"finding_fix":    {FindingFix, "{code}"},

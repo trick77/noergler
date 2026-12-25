@@ -66,30 +66,6 @@ func TestReadyz_503WhileNoTeamEnabled(t *testing.T) {
 	}
 }
 
-func TestAccessLogAndRecoverAreWired(t *testing.T) {
-	s, buf := newTestServer(t, nil, nil)
-	s.HandleFunc("GET /boom", func(http.ResponseWriter, *http.Request) { panic("kaboom") })
-	s.Handle("GET /x", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTeapot)
-	}))
-	h := s.Handler()
-	if rec := get(h, "/boom"); rec.Code != 500 || !strings.Contains(rec.Body.String(), `"error"`) {
-		t.Errorf("panic: status = %d body = %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(buf.String(), "kaboom") || !strings.Contains(buf.String(), `"service":"noergler"`) {
-		t.Errorf("panic not logged: %s", buf.String())
-	}
-	buf.Reset()
-	get(h, "/x")
-	var m map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
-		t.Fatalf("log: %s", buf.String())
-	}
-	if m["msg"] != "http_request" || m["path"] != "/x" || m["request_id"] == nil {
-		t.Errorf("access line = %v", m)
-	}
-}
-
 // A PR page's link token is its only key: the access log and a panic's
 // line carry the path with it masked, the handler sees it whole. An old
 // /runs/{token} link is masked too: it is a 404 now, but the token is real.

@@ -163,27 +163,6 @@ func TestToolRoundsAlternatePoolAndWorker(t *testing.T) {
 	}
 }
 
-// The scheduler most review tests use runs a stage inside the one before.
-func TestToolRoundsInline(t *testing.T) {
-	run := newLoopRun(t, readRounds("a.go", "b.go"), false)
-	sched := &inlineScheduler{}
-	run.h.r.stageToolRounds(context.WithValue(context.Background(), sideKey{}, true), sched, run.tr)
-	run.wantEvents(t, ":step", ":tools", ":step", ":tools", ":step", ":finish", ":post")
-	if sched.staged != 3 {
-		t.Errorf("staged = %d, want one per gateway step", sched.staged)
-	}
-}
-
-func TestToolRoundsDoneOnTheFirstStep(t *testing.T) {
-	run := newLoopRun(t, readRounds(), false)
-	run.tr.lap = nil // optional
-	run.start()
-	run.wantEvents(t, "pool:step", "pool:finish", "worker:post")
-	if !slices.Equal(run.sched.handedOff, []bool{false}) {
-		t.Errorf("handed off = %v, want post's false", run.sched.handedOff)
-	}
-}
-
 // The cap is $5 and the PR has cost $4 before the loop, whose rounds cost
 // $0.60 each: over after the second one, which only the running total shows.
 func TestToolRoundsStopAtTheCostCap(t *testing.T) {

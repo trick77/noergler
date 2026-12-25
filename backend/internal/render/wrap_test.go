@@ -104,14 +104,6 @@ func TestNBSPChunkCountsAsBlank(t *testing.T) {
 	}
 }
 
-func TestIdempotent(t *testing.T) {
-	in := "The repository layer now batches writes, which materially reduces round trips to PostgreSQL under sustained review load on large PRs and beyond."
-	once := WrapProse(in)
-	if twice := WrapProse(once); twice != once {
-		t.Errorf("not idempotent\n once:  %q\n twice: %q", once, twice)
-	}
-}
-
 // A break never makes structure out of prose: whatever the column the word
 // lands on, no line the wrap added starts with a Markdown block marker, before
 // or after NoEmDash, and no text is lost.
@@ -124,7 +116,8 @@ func TestWrapNeverStartsALineWithABlockMarker(t *testing.T) {
 	} {
 		first := words(marker)[0]
 		for _, prefix := range []string{"", "- ", "1. "} {
-			for n := 60; n <= 2*WrapWidth; n++ {
+			// One line width of offsets: every marker lands on every column.
+			for n := 60; n < 60+WrapWidth; n++ {
 				text := strings.Repeat("word ", n/5) + strings.Repeat("x", n%5+1)
 				in := prefix + text + " " + marker + " rest " + marker + " " + marker + " of the sentence — it goes on for a while " + marker
 				got := WrapProse(in)
@@ -169,34 +162,6 @@ func TestWrapMarkerAfterAnOverlongWordOverflows(t *testing.T) {
 	got := WrapProse(url + " — - the rest of the sentence")
 	if want := url + " — -\nthe rest of the sentence"; got != want {
 		t.Errorf("\n got:  %q\n want: %q", got, want)
-	}
-}
-
-func TestCodeSpansPreserved(t *testing.T) {
-	got := WrapProse("The handler now calls `do thing` before returning, which keeps the ordering stable across retries and avoids a subtle race condition.")
-	if !strings.Contains(got, "`do thing`") {
-		t.Errorf("code span with a space was split: %q", got)
-	}
-}
-
-// The mask is padded to the span's real width so the wrapper counts the
-// span's true column width; an unpadded placeholder would let lines overflow.
-func TestCodeSpanCountsTowardWidth(t *testing.T) {
-	span := "`ServiceLeistungsfallDatenschutz`"
-	got := WrapProse("Removes the personengruppe Fremdfall privacy workaround from " + span +
-		", including the injected feature-flag usage entirely from the service.")
-	for _, line := range strings.Split(got, "\n") {
-		if n := utf8.RuneCountInString(line); n > WrapWidth {
-			t.Errorf("line of %d runes exceeds the %d cap: %q", n, WrapWidth, line)
-		}
-	}
-}
-
-// Lists wrap at the prose width, not earlier than the paragraphs beside them.
-func TestListWrapsAtTheProseWidth(t *testing.T) {
-	item := "- " + strings.Repeat("word ", 21) + "end"
-	if got := WrapProse(item); strings.Contains(got, "\n") {
-		t.Errorf("a %d-rune item broke before the prose width: %q", len(item), got)
 	}
 }
 

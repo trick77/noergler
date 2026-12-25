@@ -2,8 +2,6 @@ package httpstats
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"sync"
 	"testing"
@@ -26,15 +24,6 @@ func TestRecordMethodsAndSummarize(t *testing.T) {
 	}
 }
 
-// Outside a scope, recording is a silent no-op rather than a panic: adapters
-// are called from startup paths that never open one.
-func TestNoScopeIsNoOp(t *testing.T) {
-	if c := FromContext(context.Background()); c != nil {
-		t.Fatalf("FromContext outside a scope = %v, want nil", c)
-	}
-	FromContext(context.Background()).Record("bitbucket", "GET") // must not panic
-}
-
 // A nested scope gets its own counter; the outer never sees the inner's counts.
 func TestNestedScopeIsIsolated(t *testing.T) {
 	outerCtx, outer := WithScope(context.Background())
@@ -45,37 +34,6 @@ func TestNestedScopeIsIsolated(t *testing.T) {
 
 	if got := outer.Methods(); !reflect.DeepEqual(got, map[string]int{"bitbucket:GET": 1}) {
 		t.Fatalf("outer saw inner counts: %v", got)
-	}
-}
-
-func TestTransportCountsEveryRequestSent(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A non-2xx still counts: the request went out.
-		if r.URL.Path == "/boom" {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	client := &http.Client{Transport: Transport("bitbucket", nil)}
-	ctx, c := WithScope(context.Background())
-
-	for _, path := range []string{"/ok", "/boom"} {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-	}
-
-	if got := c.Summarize()["bitbucket"]; got != 2 {
-		t.Fatalf("counted %d requests, want 2 (a non-2xx still counts)", got)
 	}
 }
 

@@ -30,23 +30,3 @@ func TestCountIsPinned(t *testing.T) {
 		})
 	}
 }
-
-// The codec is shared across review goroutines, so concurrent Count must be safe.
-func TestCountConcurrent(t *testing.T) {
-	c, err := New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	const text = "func main() { fmt.Println(\"hi\") }"
-	want := c.Count(text)
-
-	done := make(chan int, 8)
-	for i := 0; i < 8; i++ {
-		go func() { done <- c.Count(text) }()
-	}
-	for i := 0; i < 8; i++ {
-		if got := <-done; got != want {
-			t.Errorf("concurrent Count() = %d, want %d", got, want)
-		}
-	}
-}

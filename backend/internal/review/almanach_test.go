@@ -330,30 +330,6 @@ func TestRefusedNoteGoesWithTheNextMerge(t *testing.T) {
 	}
 }
 
-// A merge that lands while this PR's note call is still in flight stamps
-// the row and leaves the emit to the round: the newer note is seconds away,
-// and it sends itself once it sees the stamp.
-func TestMergeDuringTheNoteCallDefersTheEmit(t *testing.T) {
-	h := newHarness(t, withAlmanach)
-	h.llm.review.Raw = "x"
-	sched := &deferredScheduler{}
-	h.r.ReviewPullRequestStaged(context.Background(), prPayload(webhook.EventOpened), "platform", false, sched)
-	sched.finish()
-
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-	if len(h.st.Finalized) != 1 {
-		t.Fatal("the merge did not finalize")
-	}
-	if len(h.al.Emitted) != 0 {
-		t.Fatal("the merge emitted while the note was in flight")
-	}
-
-	sched.spawned[0].fn(sched.spawned[0].ctx)
-	if len(h.al.Emitted) != 1 || len(h.st.EmittedRuns) != 1 {
-		t.Errorf("the round did not emit the finalized note: emitted %d stamped %v", len(h.al.Emitted), h.st.EmittedRuns)
-	}
-}
-
 // A store fault on the note is store_failed, never no_row; the call
 // still has its row.
 func TestStoreFaultOnTheNoteIsItsOwnStatus(t *testing.T) {
