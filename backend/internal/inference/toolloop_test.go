@@ -144,6 +144,57 @@ func TestToolLoopNoMoreToolsForcesTheFinalRound(t *testing.T) {
 	}
 }
 
+// A round without a Worker call stops the loop too, its calls not yet run:
+// refused at the cap, the next gateway call is the final one.
+func TestToolLoopStopsAfterARoundWithoutWorkerTools(t *testing.T) {
+	f := &fakeGateway{chatBodies: []string{toolCallBody("team_config"), toolCallBody("team_config"), chatBody(`{"answer": "done"}`)}}
+	c := toolClient(t, f)
+	ctx := context.Background()
+	configs := 0
+	l, _ := c.StartMention(MentionRequest{Prompt: "x", Tools: []MentionTool{
+		fixedTool("read_file", "code", new(int), true), fixedTool("team_config", "cfg", &configs, false)}})
+
+	if l.Step(ctx) || f.gotChat != 1 {
+		t.Fatalf("calls = %d, want the loop open after one", f.gotChat)
+	}
+	if configs != 0 || l.NeedsWorker() || !slices.Equal(l.Pending(), []PendingCall{{Name: "team_config", Arguments: "{}"}}) {
+		t.Errorf("configs = %d, needs worker = %v, pending = %+v", configs, l.NeedsWorker(), l.Pending())
+	}
+	l.RunPending(ctx)
+	if l.Step(ctx) || f.gotChat != 2 || configs != 1 {
+		t.Fatalf("calls = %d, configs = %d, want the loop open after two, the first round's tool run", f.gotChat, configs)
+	}
+	l.RefusePending("cap")
+	l.NoMoreTools()
+	if !l.Step(ctx) {
+		t.Fatal("the final round must finish the loop")
+	}
+
+	last := decodeLoopRequest(t, f.chatRequests[2])
+	if got, want := last.toolResults(), []string{"call_0=cfg", "call_0=cap"}; !slices.Equal(got, want) {
+		t.Errorf("tool results = %v, want %v", got, want)
+	}
+	if f.gotChat != 3 || configs != 1 || last.ToolChoice != "none" {
+		t.Errorf("calls = %d, configs = %d, tool_choice = %v, want 3, 1, none", f.gotChat, configs, last.ToolChoice)
+	}
+}
+
+// A round with a Worker call among others needs the worker until it ran.
+func TestToolLoopNeedsWorker(t *testing.T) {
+	f := &fakeGateway{chatBodies: []string{toolCallBody("team_config", "read_file"), chatBody(`{"answer": "done"}`)}}
+	c := toolClient(t, f)
+	ctx := context.Background()
+	l, _ := c.StartMention(MentionRequest{Prompt: "x", Tools: []MentionTool{
+		fixedTool("read_file", "code", new(int), true), fixedTool("team_config", "cfg", new(int), false)}})
+	if l.Step(ctx) || !l.NeedsWorker() {
+		t.Error("a round with a worker call must need the worker")
+	}
+	l.RunPending(ctx)
+	if l.NeedsWorker() {
+		t.Error("nothing is pending after RunPending")
+	}
+}
+
 func contextTestSchema() *llmwire.ResponseFormat {
 	return &llmwire.ResponseFormat{Kind: llmwire.FormatJSONSchema, Name: "review_response", Strict: true,
 		Schema: map[string]any{"type": "object", "properties": map[string]any{"overview": map[string]any{"type": "string"}},

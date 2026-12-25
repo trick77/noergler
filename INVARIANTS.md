@@ -56,7 +56,8 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   runs a round's reads. At the cap the reads are refused and the next call
   is the final one, never an abort: one last call above the cap. An
   unpriced round counts as nothing there. A Q&A round of non-worker tools
-  alone never leaves the pool and is not re-checked.
+  alone never leaves the pool and is re-checked there. A Q&A without read
+  tools loops inside the client and is not re-checked.
 - The Almanach note call lives in `almanach_calls` only (decided): never
   `llm_calls`, never summed into a PR, a team or the rollup, never
   cap-checked.

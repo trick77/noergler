@@ -266,7 +266,10 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	// room decide.
 	readTools := r.cfg.ContextTools && r.llm.Tools()
 	readToolsOff := ""
-	if r.cfg.ContextTools && !readTools {
+	switch {
+	case !r.cfg.ContextTools:
+		readToolsOff = "disabled (context_tools)"
+	case !readTools:
 		readToolsOff = "the model's profile has no tool support"
 	}
 	promptReq := inference.MentionPromptRequest{

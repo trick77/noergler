@@ -1465,31 +1465,43 @@ func (l *fakeLoop) tool(name string) (inference.MentionTool, bool) {
 
 func (l *fakeLoop) Step(ctx context.Context) bool {
 	l.f.Steps++
-	for !l.done && len(l.pending) == 0 {
-		cost := l.f.roundCost
-		cost.Answered = true
-		l.costs = append(l.costs, cost)
-		if l.noMore || l.round >= len(l.f.toolRounds) {
-			l.done = true
-			if l.during != nil {
-				l.during()
-			}
-			break
+	if l.done || len(l.pending) > 0 {
+		return l.done
+	}
+	cost := l.f.roundCost
+	cost.Answered = true
+	l.costs = append(l.costs, cost)
+	if l.noMore || l.round >= len(l.f.toolRounds) {
+		l.done = true
+		if l.during != nil {
+			l.during()
 		}
-		calls := l.f.toolRounds[l.round]
-		l.round++
-		for _, call := range calls {
-			switch tool, known := l.tool(call.Name); {
-			case !known:
-				l.f.ToolResults = append(l.f.ToolResults, `{"error": "unknown tool"}`)
-			case tool.Worker:
-				l.pending = append(l.pending, call)
-			default:
-				l.f.ToolResults = append(l.f.ToolResults, tool.Run(ctx, call.Args))
-			}
+		return true
+	}
+	calls := l.f.toolRounds[l.round]
+	l.round++
+	needsWorker := slices.ContainsFunc(calls, func(call fakeToolCall) bool {
+		tool, _ := l.tool(call.Name)
+		return tool.Worker
+	})
+	for _, call := range calls {
+		switch tool, known := l.tool(call.Name); {
+		case !known:
+			l.f.ToolResults = append(l.f.ToolResults, `{"error": "unknown tool"}`)
+		case tool.Worker || !needsWorker:
+			l.pending = append(l.pending, call)
+		default:
+			l.f.ToolResults = append(l.f.ToolResults, tool.Run(ctx, call.Args))
 		}
 	}
-	return l.done
+	return false
+}
+
+func (l *fakeLoop) NeedsWorker() bool {
+	return slices.ContainsFunc(l.pending, func(call fakeToolCall) bool {
+		tool, _ := l.tool(call.Name)
+		return tool.Worker
+	})
 }
 
 func (l *fakeLoop) Pending() []inference.PendingCall {

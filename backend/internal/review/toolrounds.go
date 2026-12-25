@@ -16,8 +16,9 @@ type toolRounds struct {
 	team  string
 	prTag string
 	loop  inference.Loop
-	// lap, when set, is called with stageQueued before each gateway step,
-	// stageGateway after it and stageTools after the worker ran the tools.
+	// lap, when set, is called with stageQueued at the start of each pool
+	// stage, stageGateway at its end and stageTools after the worker ran the
+	// tools.
 	lap func(name string)
 	// finish runs on the pool right after the last gateway step (take the
 	// result there; a mention makes its fix call there).
@@ -30,17 +31,29 @@ type toolRounds struct {
 	abandoned func(ctx context.Context, sched Scheduler) (handedOff bool)
 }
 
-// stageToolRounds stages the loop's next gateway step, and from its worker
-// side the tools that step asked for and the step after, until the loop is
-// done. The caller reports handedOff, as after any Stage.
+// stageToolRounds stages the loop's next gateway step (and the ones after it
+// while no round needs the worker), and from its worker side the tools that
+// step asked for and the step after, until the loop is done. The caller
+// reports handedOff, as after any Stage.
 //
 // ctx is the review's or mention's own. The queue hands it back to both
 // sides, so every round logs and counts HTTP calls under it.
 func (r *Reviewer) stageToolRounds(ctx context.Context, sched Scheduler, tr toolRounds) {
-	done := false
+	done, givenUp := false, false
 	sched.StageThen(ctx, tr.key, tr.team, func(ctx context.Context) {
 		tr.lapped(stageQueued)
-		done = tr.loop.Step(ctx)
+		// A round that needs no Bitbucket is settled here, on the same pool
+		// slot, under the same checks as one that goes to the worker.
+		for {
+			done = tr.loop.Step(ctx)
+			if done || tr.loop.NeedsWorker() {
+				break
+			}
+			if claimed, _ := r.settleRound(ctx, tr); !claimed {
+				givenUp = true
+				break
+			}
+		}
 		tr.lapped(stageGateway)
 		if done {
 			tr.finish(ctx)
@@ -49,23 +62,39 @@ func (r *Reviewer) stageToolRounds(ctx context.Context, sched Scheduler, tr tool
 		if done {
 			return tr.post(ctx, sched)
 		}
-		// Given up during the step: neither read the repo nor pay for
-		// another round of an answer nobody may post.
-		if r.owns != nil && !r.owns(tr.key.Project, tr.key.Repo) {
-			r.log.InfoContext(ctx, tr.prTag+": repo no longer claimed by the team, tools not run")
+		if givenUp {
 			return tr.abandoned(ctx, sched)
 		}
-		if r.roundsOverCap(ctx, tr.key, tr.loop.RoundCosts()) {
-			r.log.InfoContext(ctx, tr.prTag+": cost cap reached, no further tool round")
-			tr.loop.RefusePending(capRefusal)
-			tr.loop.NoMoreTools()
-		} else {
-			tr.loop.RunPending(ctx)
+		claimed, ran := r.settleRound(ctx, tr)
+		if !claimed {
+			return tr.abandoned(ctx, sched)
+		}
+		if ran {
 			tr.lapped(stageTools)
 		}
 		r.stageToolRounds(ctx, sched, tr)
 		return true
 	})
+}
+
+// settleRound stands between every two gateway rounds: it re-asks the
+// ownership and the cost cap, then runs the round's pending calls, or at the
+// cap refuses them (ran false) and makes the next round the final one. Not
+// claimed: the repo was given up during the step, nothing is run and no
+// further round may be paid for. On the worker when the calls need it.
+func (r *Reviewer) settleRound(ctx context.Context, tr toolRounds) (claimed, ran bool) {
+	if r.owns != nil && !r.owns(tr.key.Project, tr.key.Repo) {
+		r.log.InfoContext(ctx, tr.prTag+": repo no longer claimed by the team, tools not run")
+		return false, false
+	}
+	if r.roundsOverCap(ctx, tr.key, tr.loop.RoundCosts()) {
+		r.log.InfoContext(ctx, tr.prTag+": cost cap reached, no further tool round")
+		tr.loop.RefusePending(capRefusal)
+		tr.loop.NoMoreTools()
+		return true, false
+	}
+	tr.loop.RunPending(ctx)
+	return true, true
 }
 
 func (tr toolRounds) lapped(name string) {
