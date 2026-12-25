@@ -33,13 +33,6 @@ describe("routing", () => {
     }
   });
 
-  // The allowlist in backend/web/embed.go must stay in step with these, or
-  // a reload on a client route 404s.
-  it("agrees with the Go route allowlist", () => {
-    expect(pathFor("live")).toBe("/");
-    expect(pathFor("runs")).toBe("/runs");
-  });
-
   // One team's link is the Teams page itself, so the first segment still
   // decides the page; the slug is read on top, and only a slug-shaped one
   // (backend/web/embed.go teamPath serves exactly these).

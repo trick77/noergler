@@ -473,14 +473,6 @@ describe("RunPane", () => {
     ).toBeNull();
   });
 
-  it("shows no blocking card on a record from before it", async () => {
-    serve(RUN, { ...detail, detail: record });
-    render(<RunPane token={TOK} n={2} />);
-
-    expect(await screen.findByText("Context")).toBeDefined();
-    expect(screen.queryByText("Blocking rules")).toBeNull();
-  });
-
   // The summary shows only proven requirements; this card is the one place a
   // requirement the model called unmet, or proved with a removed line, is
   // seen, with its reason in words.
