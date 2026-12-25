@@ -358,6 +358,7 @@ var reviewOverrides = map[string]reviewOverride{
 		r.DiffMaxExtraLinesDynamicContext = v
 	}),
 	"diff_allow_dynamic_context": field((*blockErrors).boolField, func(r *Review, v bool) { r.DiffAllowDynamicContext = v }),
+	"context_tools":              field((*blockErrors).boolField, func(r *Review, v bool) { r.ContextTools = v }),
 	"ticket_compliance_check":    field((*blockErrors).boolField, func(r *Review, v bool) { r.TicketComplianceCheck = v }),
 	"require_agents_md":          field((*blockErrors).boolField, func(r *Review, v bool) { r.RequireAgentsMD = v }),
 	"agents_md_warn_tokens":      field((*blockErrors).intField, func(r *Review, v int) { r.AgentsMDWarnTokens = v }),

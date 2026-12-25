@@ -73,6 +73,7 @@ Everything here is a default a team block may replace.
 | `REVIEW_DIFF_EXTRA_LINES_AFTER` | `2` | Context lines added after each hunk. |
 | `REVIEW_DIFF_MAX_EXTRA_LINES_DYNAMIC_CONTEXT` | `10` | How far above the window to search for the enclosing definition. |
 | `REVIEW_DIFF_ALLOW_DYNAMIC_CONTEXT` | `true` | Extend context to include the enclosing function or class. |
+| `REVIEW_CONTEXT_TOOLS` | `true` | Let the model read files the PR does not change (read a file, list a directory, search code) during a review and a Q&A: up to 3 tool rounds, 12 reads, 2 searches. Needs a profile with tool support; `false`, or a profile without it, reviews in one call. |
 | `REVIEW_TICKET_COMPLIANCE_CHECK` | `true` | Evaluate the PR against the Jira ticket's acceptance criteria. |
 | `REVIEW_REQUIRE_AGENTS_MD` | `true` | Skip the review, with a summary saying why, when the repo has no `AGENTS.md`. An empty file counts as present. |
 | `REVIEW_AGENTS_MD_WARN_TOKENS` | `4000` | Warn in the summary above this size. |
