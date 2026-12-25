@@ -2,56 +2,56 @@
  "_schema": {
   "json_len": 3276,
   "tokens": 1000,
-  "system_tokens": 164
+  "system_tokens": 199
  },
  "english": {
-  "prompt_sha256": "4e2b458fc133596bb89cb1414334860f9463ed490adf9d3271b4c919b244e3f6",
+  "prompt_sha256": "292a89aa15de76be38412d862fafd444f968d8c14c4300552cbcb9948e155869",
   "breakdown": {
    "template": 5969,
    "repo_instructions": 0,
    "files": 78
   },
-  "prompt_tokens": 7189,
-  "prompt_len": 25793
+  "prompt_tokens": 7224,
+  "prompt_len": 25794
  },
  "everything": {
-  "prompt_sha256": "c546663c44c2909434ab875162ae6a988eb148e26f9e3b6434daec2271343b75",
+  "prompt_sha256": "6271f7e78678b5fb48f96506ca097bae5d022babf5ee45d9dde2db29f399c360",
   "breakdown": {
    "template": 6018,
    "repo_instructions": 6,
    "files": 152
   },
-  "prompt_tokens": 8025,
-  "prompt_len": 29490
+  "prompt_tokens": 8060,
+  "prompt_len": 29491
  },
  "minimal": {
-  "prompt_sha256": "712613ff0e7853b8838577183731432d56c1467e9b43cf0de70d03e129c65bd5",
+  "prompt_sha256": "35c7c42f202b2183ea41cbd9be49cf3dcaa84f6ce242f2d03134f66c038b4b6e",
   "breakdown": {
    "template": 6018,
    "repo_instructions": 0,
    "files": 78
   },
-  "prompt_tokens": 7238,
-  "prompt_len": 26012
+  "prompt_tokens": 7273,
+  "prompt_len": 26013
  },
  "with_blocking_rules": {
-  "prompt_sha256": "408b5dd057e06878e0052d1d49a7441d299e46f41441a0cfeea98b814f6fab0e",
+  "prompt_sha256": "c94fe299277154ec244a0aaa60c05fb3612bbdbb83b4d773e44cb4038e5e1fef",
   "breakdown": {
    "template": 6018,
    "repo_instructions": 12,
    "files": 78
   },
-  "prompt_tokens": 7287,
-  "prompt_len": 26222
+  "prompt_tokens": 7322,
+  "prompt_len": 26223
  },
  "with_previous_overview": {
-  "prompt_sha256": "813390b43d10f93a3b0a5f2a668bb3966bc08985f9d610b5c73143a34abbec18",
+  "prompt_sha256": "7961d6942dd1e3c1f0f150864b0e21c1137423c282f7db83b9f93cac5e295f7d",
   "breakdown": {
    "template": 6018,
    "repo_instructions": 0,
    "files": 78
   },
-  "prompt_tokens": 7446,
-  "prompt_len": 26970
+  "prompt_tokens": 7481,
+  "prompt_len": 26971
  }
 }

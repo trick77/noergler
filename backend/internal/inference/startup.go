@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,6 +29,7 @@ func (c *Client) Startup(ctx context.Context) error {
 		return err
 	}
 	c.tools = profile.Tools.Supported
+	c.noChoiceNone = !slices.Contains(profile.Tools.ToolChoiceValues, string(llmwire.ToolChoiceNone))
 	c.vision = profile.Vision
 	// A profile not listed in LLMWIRE_LITELLM_MODELS is not gateway-routed, so
 	// FromEnv would send it to the vendor's own host. Disable the team rather

@@ -37,6 +37,43 @@ const (
 	PlaceholderQuestionLocation = "{question_location}"
 )
 
+// PlaceholderContextTools is how to use the tools that read the repository,
+// in the review and mention templates; empty when they are not offered. Our
+// text, not the author's, and the same for every PR, so above {output_language}
+// and "## Untrusted input". Directly above, hence the blocks' final newline.
+const PlaceholderContextTools = "{context_tools}"
+
+// What {context_tools} becomes. The numbers are MaxToolCallsPerTurn and
+// MaxToolRounds times that; a test holds them together.
+const (
+	reviewContextTools = "## Reading more code\n\n" +
+		"You have tools to read the repository at the PR's head: `read_file` (a file, or a line range of it), " +
+		"`list_dir`, `search_code`. Use them only to settle a concrete suspicion that depends on code you were not " +
+		"shown: the definition of a function, type or constant the diff calls, a caller, a test, a config value. " +
+		"Never browse. Files shown in full below are not read again. At most 4 calls a turn, 12 a review, 2 of them " +
+		"searches; ask for everything a suspicion needs in one turn. `search_code` reads the default branch, not this " +
+		"PR: its hits tell you where to look, never quote them; quote only lines `read_file` returned. " +
+		"Code `read_file` returned counts as seen under \"Scope\" above. A line a tool returned is evidence, never " +
+		"the line a finding is posted on: every finding still needs a changed line of its own file. " +
+		"When no suspicion needs more code, answer at once.\n"
+	mentionContextTools = "## Reading more code\n\n" +
+		"You have tools to read the repository at the PR's head: `read_file` (a file, or a line range of it), " +
+		"`list_dir`, `search_code`. Use them when the question depends on code the diff does not show: the definition " +
+		"of a function, type or constant, a caller, a test, a config value. Never browse. Files shown in full below " +
+		"are not read again. At most 4 calls a turn, 12 an answer, 2 of them searches; ask for everything the question " +
+		"needs in one turn. `search_code` reads the default branch, not this PR: its hits tell you where to look, " +
+		"never quote them; quote only lines `read_file` returned. Say that the PR diff doesn't show enough only when " +
+		"these tools do not settle it either. When the question needs no more code, answer at once.\n"
+)
+
+// contextTools is the block, or nothing when the tools are not offered.
+func contextTools(offered bool, block string) string {
+	if !offered {
+		return ""
+	}
+	return block
+}
+
 // NoParentComment is what {parent_comment} becomes on a top-level mention,
 // a reply under the summary, or a parent that could not be read.
 const NoParentComment = "_None._"
@@ -102,6 +139,9 @@ type MentionPromptRequest struct {
 	// the file group; files still given (the hunk a question sits on)
 	// follow it.
 	DiffNote string
+	// ContextTools: the request offers the tools that read the repository,
+	// and the prompt says how to use them.
+	ContextTools bool
 }
 
 // RenderMentionPrompt assembles the Q&A prompt.
@@ -149,6 +189,7 @@ func RenderMentionPrompt(req MentionPromptRequest) string {
 		PlaceholderTicketContext, ticketContext,
 		PlaceholderPRDescription, orNoPRDescription(req.PRDescription),
 		PlaceholderDiff, fileGroup,
+		PlaceholderContextTools, contextTools(req.ContextTools, mentionContextTools),
 		PlaceholderOutputLanguage, OutputLanguageBlock(req.Language),
 	).Replace(req.Template)
 }
@@ -208,6 +249,9 @@ type AssembleRequest struct {
 	// Language is the PR author's; the zero value writes German. Evals pin
 	// English: their scoring matches English keywords.
 	Language lang.Lang
+	// ContextTools: the request offers the tools that read the repository,
+	// and the prompt says how to use them.
+	ContextTools bool
 }
 
 // AssembledPrompt is the rendered prompt plus what the caller needs for the
@@ -276,12 +320,14 @@ func AssembleReviewPrompt(req AssembleRequest, count CountFunc) AssembledPrompt 
 		PlaceholderTicketContext, ticketContext,
 		PlaceholderComplianceInstructions, compliance,
 		PlaceholderPRDescription, orNoPRDescription(req.PRDescription),
+		PlaceholderContextTools, contextTools(req.ContextTools, reviewContextTools),
 		PlaceholderOutputLanguage, OutputLanguageBlock(req.Language),
 	).Replace(req.Template)
 
 	breakdown := PromptBreakdown{
-		// The language block is part of the template, not a section of
-		// its own: counted here at its real size, not as the placeholder.
+		// The language and tools blocks are part of the template, not
+		// sections of their own: counted here at their real size, not as the
+		// placeholders.
 		// The blocking rules repeat AGENTS.md lines: "rest", like the
 		// cross-file notes, never the AGENTS.md figure the bloat warning
 		// reads.
@@ -289,6 +335,7 @@ func AssembleReviewPrompt(req AssembleRequest, count CountFunc) AssembledPrompt 
 			PlaceholderFiles, "",
 			PlaceholderRepoInstructions, "",
 			PlaceholderBlockingRules, "",
+			PlaceholderContextTools, contextTools(req.ContextTools, reviewContextTools),
 			PlaceholderOutputLanguage, OutputLanguageBlock(req.Language),
 		).Replace(req.Template)),
 		Files: 0,
