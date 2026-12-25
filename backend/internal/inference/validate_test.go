@@ -366,6 +366,24 @@ func TestValidateFindings_EvidenceFromTheContextDiff(t *testing.T) {
 	}
 }
 
+// read_file prints a line as number, tab, text; a quote may carry the number.
+func TestValidateFindings_EvidenceWithItsReadFileGutter(t *testing.T) {
+	idx := validateFixture()
+	idx.AddContextLines([]string{"\treturn nil, nil", "7\tseven"})
+	for quote, kept := range map[string]bool{
+		"34\t\treturn nil, nil":  true,
+		" 34\t\treturn nil, nil": true,
+		"7\tseven":               true, // the file's own number, as written
+		"34\t\treturn nil, err":  false,
+		"x34\t\treturn nil, nil": false,
+	} {
+		v := ValidateFindings([]ReviewFinding{vf("src/labels.ts", 17, "a()", quote)}, idx)
+		if (len(v.Kept) == 1) != kept {
+			t.Errorf("%q: kept = %+v, dropped = %+v, want kept %v", quote, v.Kept, v.Dropped, kept)
+		}
+	}
+}
+
 // The quote as written is tried everywhere before a stripped form is tried
 // anywhere. A removed YAML list item must not match an unrelated shown line
 // once its leading `-` is stripped, and so must not move the finding there.

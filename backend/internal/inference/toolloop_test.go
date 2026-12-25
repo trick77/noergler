@@ -1,8 +1,10 @@
 package inference
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -265,6 +267,80 @@ func TestToolHeadroomIsTheRequests(t *testing.T) {
 // there: the final round goes out with "auto", and a call made anyway is not
 // run.
 func TestToolLoopFinalRoundOnAnAutoOnlyProfile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		last    string
+		outcome Outcome
+		raw     string
+		logged  bool
+	}{
+		"answers":         {chatBody(`{"overview": "fine"}`), OutcomeOK, `{"overview": "fine"}`, false},
+		"calls once more": {toolCallBody("t"), OutcomeUnparseable, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The first call is the startup ping.
+			f := &fakeGateway{chatBodies: []string{chatBody("ok"), toolCallBody("t"), toolCallBody("t"), toolCallBody("t"), tc.last}}
+			var logs bytes.Buffer
+			c := autoOnlyClient(t, f, &logs)
+			runs := 0
+
+			got := c.Review(context.Background(), ReviewRequest{Prompt: "x", Tools: []MentionTool{countingTool("t", &runs)}})
+
+			if got.Err != nil || got.Outcome != tc.outcome || got.Raw != tc.raw || len(got.Rounds) != MaxToolRounds+1 {
+				t.Errorf("outcome = %v (err %v), raw %q, %d rounds", got.Outcome, got.Err, got.Raw, len(got.Rounds))
+			}
+			if f.gotChat != 1+MaxToolRounds+1 || runs != MaxToolRounds {
+				t.Errorf("calls = %d, runs = %d, want %d, %d", f.gotChat, runs, 1+MaxToolRounds+1, MaxToolRounds)
+			}
+			const cause = "final round returned 1 tool call(s) and no answer"
+			if n := strings.Count(logs.String(), cause); (n == 1) != tc.logged || n > 1 {
+				t.Errorf("cause logged %d times, want it: %v\n%s", n, tc.logged, &logs)
+			}
+			if tc.logged && (!got.Review.ParseFailed || got.Review.Summary.VerdictDecision != DefaultVerdictDecision ||
+				len(got.Review.Diagnostics) != 1 || !strings.Contains(got.Review.Diagnostics[0].Message, cause)) {
+				t.Errorf("review = %+v, want failed with the cause alone", got.Review)
+			}
+
+			// Only the last request carries the note, after the history the
+			// round before ended on.
+			for i, body := range f.chatRequests[1:] {
+				req := decodeLoopRequest(t, body)
+				if req.ToolChoice != "auto" || len(req.Tools) != 1 {
+					t.Errorf("round %d: tool_choice = %v, tools = %d, want auto with the tools", i, req.ToolChoice, len(req.Tools))
+				}
+				end := req.Messages[len(req.Messages)-1]
+				if noted := end.Role == "user" && end.Content == finalRoundNote; noted != (i == MaxToolRounds) {
+					t.Errorf("round %d ends on %s %q", i, end.Role, end.Content)
+				}
+				if i == MaxToolRounds && req.Messages[len(req.Messages)-2].Role != "tool" {
+					t.Errorf("the note does not follow the tool results: %+v", req.Messages)
+				}
+			}
+		})
+	}
+}
+
+// Where "none" goes out it says it all: no note. A call made against it gets
+// the same named end, in a mention too.
+func TestToolLoopFinalRoundWithNone(t *testing.T) {
+	f := &fakeGateway{chatBodies: []string{toolCallBody("t"), toolCallBody("t"), toolCallBody("t"), toolCallBody("t")}}
+	c := toolClient(t, f)
+	var logs bytes.Buffer
+	c.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	got := c.Mention(context.Background(), MentionRequest{Prompt: "x", Tools: []MentionTool{countingTool("t", new(int))}})
+
+	if got.Answer != "" || f.gotChat != MaxToolRounds+1 || !strings.Contains(logs.String(), "final round returned 1 tool call(s) and no answer") {
+		t.Errorf("answer %q, calls %d, logs %s", got.Answer, f.gotChat, &logs)
+	}
+	if strings.Contains(string(f.lastChatBody), finalRoundNote) {
+		t.Errorf("the note goes out beside tool_choice none: %s", f.lastChatBody)
+	}
+}
+
+// autoOnlyClient is a started client on a profile that takes tool_choice
+// "auto" alone.
+func autoOnlyClient(t *testing.T, f *fakeGateway, logs *bytes.Buffer) *Client {
+	t.Helper()
 	doc := strings.Replace(string(llmwiretest.Profiles()), "providers:\n", "providers:\n  litellm: {}\n", 1)
 	doc = strings.ReplaceAll(doc, "tool_choice_values: [auto, none, required]\n      supports_forced_choice: true", "tool_choice_values: [auto]")
 	reg, err := llmwire.NewRegistry([]byte(doc))
@@ -272,26 +348,14 @@ func TestToolLoopFinalRoundOnAnAutoOnlyProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	const alias = "gateway-alias"
-	// The first call is the startup ping.
-	f := &fakeGateway{chatBodies: []string{chatBody("ok"), toolCallBody("t"), toolCallBody("t"), toolCallBody("t"), toolCallBody("t")}}
 	srv := f.start(t, alias)
-	c := newTestClient(t, srv, alias, func(o *Options) { o.Registry = reg })
+	c := newTestClient(t, srv, alias, func(o *Options) {
+		o.Registry, o.Logger = reg, slog.New(slog.NewTextHandler(logs, nil))
+	})
 	if err := c.Startup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	runs := 0
-
-	got := c.Review(context.Background(), ReviewRequest{Prompt: "x", Tools: []MentionTool{countingTool("t", &runs)}})
-
-	if got.Err != nil || got.Outcome != OutcomeUnparseable {
-		t.Errorf("outcome = %v (err %v), want unparseable: the last round had no content", got.Outcome, got.Err)
-	}
-	if f.gotChat != 1+MaxToolRounds+1 || runs != MaxToolRounds {
-		t.Errorf("calls = %d, runs = %d, want %d, %d", f.gotChat, runs, 1+MaxToolRounds+1, MaxToolRounds)
-	}
-	if last := decodeLoopRequest(t, f.lastChatBody); last.ToolChoice != "auto" || len(last.Tools) != 1 {
-		t.Errorf("last round: tool_choice = %v, tools = %d, want auto with the tools", last.ToolChoice, len(last.Tools))
-	}
+	return c
 }
 
 // Tools and the strict schema go out together, on Chat Completions and on

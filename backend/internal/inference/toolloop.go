@@ -2,6 +2,8 @@ package inference
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -177,6 +179,11 @@ func (l *ToolLoop) Step(ctx context.Context) (done bool) {
 		// profile that takes "auto" only, so there "auto" goes out again and
 		// a call the model makes anyway is not run.
 		final := l.noMoreTools || l.round >= MaxToolRounds
+		if final && l.c.noChoiceNone {
+			// Nothing else in that request says the tools are over. At the
+			// end, so everything before it stays as sent (prefix cache).
+			l.messages = append(l.messages, llmwire.User(finalRoundNote))
+		}
 		chat := llmwire.ChatRequest{Model: l.c.model, Reasoning: l.c.reasoning(), Messages: l.messages, Tools: l.tools,
 			ToolChoice: llmwire.ToolChoice{Mode: llmwire.ToolChoiceAuto}}
 		if final && !l.c.noChoiceNone {
@@ -200,7 +207,7 @@ func (l *ToolLoop) Step(ctx context.Context) (done bool) {
 		}
 		l.Rounds = append(l.Rounds, costOf(resp, warnings))
 		if len(resp.ToolCalls) == 0 || final {
-			l.finish(ctx, resp.Content)
+			l.finish(ctx, resp.Content, len(resp.ToolCalls))
 			break
 		}
 		// The turn as the model sent it: on the Responses protocol it carries
@@ -212,11 +219,26 @@ func (l *ToolLoop) Step(ctx context.Context) (done bool) {
 	return l.done
 }
 
-// finish takes the final content.
-func (l *ToolLoop) finish(ctx context.Context, content string) {
+// finalRoundNote ends the final request where tool_choice "none" cannot say it.
+const finalRoundNote = "No more tools are available: do not call any. Answer now with what you have, in the format asked for above."
+
+// finish takes the final content; calls counts the tool calls the turn made
+// anyway, which are not run.
+func (l *ToolLoop) finish(ctx context.Context, content string, calls int) {
 	// A stray </think> was seen after a multi-turn tool history (llmwire
 	// FINDINGS §2): it is markup, never the answer.
 	l.done, l.content = true, strings.ReplaceAll(content, "</think>", "")
+	if calls > 0 && strings.TrimSpace(l.content) == "" {
+		// Named here, or it reads as a refusal or as broken JSON.
+		d := ParseDiagnostic{Level: slog.LevelWarn,
+			Message: fmt.Sprintf("final round returned %d tool call(s) and no answer: not run, no further gateway call", calls)}
+		l.c.log.Log(ctx, d.Level, d.Message)
+		if l.review {
+			l.outcome = OutcomeUnparseable
+			l.parsed = ParsedReview{Summary: NewReviewSummary(), ParseFailed: true, Diagnostics: []ParseDiagnostic{d}}
+		}
+		return
+	}
 	if !l.review {
 		return
 	}
