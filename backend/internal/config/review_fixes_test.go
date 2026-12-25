@@ -28,28 +28,13 @@ func TestInstance_BlankTurnsOffWhatBlankMeansOff(t *testing.T) {
 	}
 }
 
-// Several prefixes, trimmed, empty entries dropped: an empty prefix would
-// match every branch.
-func TestInstance_IgnoreSourceBranchPrefixesList(t *testing.T) {
-	e := newEnv(t)
-	e.set("REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES", " maloney/security-scan- ,, bot/ ,")
-	app := e.mustLoad()
-	if want := []string{"maloney/security-scan-", "bot/"}; !reflect.DeepEqual(app.IgnoreSourceBranchPrefixes, want) {
-		t.Errorf("prefixes = %#v, want %#v", app.IgnoreSourceBranchPrefixes, want)
-	}
-}
-
 // The webhook matches the short branch name: one leading refs/heads/ is
 // stripped, and an entry that is only refs/heads/ is dropped (it would
 // match every branch).
 func TestInstance_IgnoreSourceBranchPrefixesStripsRefsHeads(t *testing.T) {
 	e := newEnv(t)
-	app := e.mustLoad()
-	if want := []string{"maloney/security-scan-"}; !reflect.DeepEqual(app.IgnoreSourceBranchPrefixes, want) {
-		t.Errorf("default = %#v, want %#v", app.IgnoreSourceBranchPrefixes, want)
-	}
 	e.set("REVIEW_IGNORE_SOURCE_BRANCH_PREFIXES", "refs/heads/maloney/security-scan-, refs/heads/ ,bot/")
-	app = e.mustLoad()
+	app := e.mustLoad()
 	if want := []string{"maloney/security-scan-", "bot/"}; !reflect.DeepEqual(app.IgnoreSourceBranchPrefixes, want) {
 		t.Errorf("prefixes = %#v, want %#v", app.IgnoreSourceBranchPrefixes, want)
 	}

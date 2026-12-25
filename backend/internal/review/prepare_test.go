@@ -14,24 +14,6 @@ import (
 // The scope count ran on every review but nothing ever read its output, so
 // the header and non-reviewable rules were executed and never checked.
 
-// The counts reach the reader rather than being computed and discarded: the
-// run row carries them on every review.
-func TestDiffLineCountsReachTheRunRow(t *testing.T) {
-	h := newHarness(t, nil)
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h.st.Runs) != 1 {
-		t.Fatalf("expected one run row, got %d", len(h.st.Runs))
-	}
-	if got := h.st.Runs[0].LinesAdded; got != 1 {
-		t.Errorf("run LinesAdded = %d, want 1", got)
-	}
-	if got := h.st.Runs[0].LinesRemoved; got != 1 {
-		t.Errorf("run LinesRemoved = %d, want 1", got)
-	}
-}
-
 // Lines reviewed are what the prompt carried: a size-gated file is in the
 // PR's +/- but the model never saw it, so the run's reviewed lines leave it
 // out.

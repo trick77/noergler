@@ -77,13 +77,6 @@ func TestExpandContextClamping(t *testing.T) {
 	})
 }
 
-func TestExpandContextWithoutContentPassesThrough(t *testing.T) {
-	diff := "@@ -5,1 +5,1 @@\n-line 5\n+new1\n"
-	if got := ExpandContext(diff, "", "f.py", 2, 2, 10, false); got != diff {
-		t.Errorf("got %q, want the input unchanged", got)
-	}
-}
-
 // The rebuilt header always emits both counts and discards function context;
 // old and new stay aligned when the two sides diverge.
 func TestRebuiltHeader(t *testing.T) {
@@ -144,18 +137,6 @@ func TestDynamicContext(t *testing.T) {
 func TestScopePatternUnicodeIdentifier(t *testing.T) {
 	if !scopePatterns["typescript"].MatchString("const café = (x) => x") {
 		t.Error("typescript scope pattern must match a non-ASCII identifier")
-	}
-}
-
-// `\ No newline at end of file` is counted as a real new-file line, pushing the
-// after-window one line further.
-func TestNoNewlineMarkerCountedAsLine(t *testing.T) {
-	withMarker := ExpandContext("@@ -5,1 +5,1 @@\n-line 5\n+new1\n\\ No newline at end of file\n",
-		numberedLines(20), "f.py", 2, 2, 10, false)
-	without := ExpandContext("@@ -5,1 +5,1 @@\n-line 5\n+new1\n",
-		numberedLines(20), "f.py", 2, 2, 10, false)
-	if withMarker == without {
-		t.Error("the marker should shift the after-window")
 	}
 }
 

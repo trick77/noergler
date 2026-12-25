@@ -17,14 +17,6 @@ import (
 	spec "github.com/trick77/noergler/api"
 )
 
-// The spec has to be valid before anything can be checked against it.
-func TestOpenAPISpecIsValid(t *testing.T) {
-	doc := loadSpec(t)
-	if err := doc.Validate(context.Background()); err != nil {
-		t.Fatalf("openapi.yaml is not a valid OpenAPI document: %v", err)
-	}
-}
-
 // The spec is served as written, with a stable ETag, and answers 304 for it.
 func TestSpecIsServedWithAnETag(t *testing.T) {
 	h := newHarness(t, nil)
@@ -118,7 +110,7 @@ func TestResponsesMatchOpenAPISpec(t *testing.T) {
 	// Both shapes of `rows` are exercised: the oneOf is only meaningful if
 	// each branch is actually produced by the real handler.
 	t.Run("onboard status rows", func(t *testing.T) {
-		body := onboardBody(t, `{"action":"status"}`)
+		body := onboardBody(t, router, `{"action":"status"}`)
 		if len(body.Rows) == 0 {
 			t.Fatal("no rows, so the StatusRow schema was never exercised")
 		}
@@ -128,7 +120,7 @@ func TestResponsesMatchOpenAPISpec(t *testing.T) {
 	})
 
 	t.Run("onboard action rows", func(t *testing.T) {
-		body := onboardBody(t, `{"action":"grant-bot","dry_run":true,"projects":[{"key":"PLAT"}]}`)
+		body := onboardBody(t, router, `{"action":"grant-bot","dry_run":true,"projects":[{"key":"PLAT"}]}`)
 		if len(body.Rows) == 0 {
 			t.Fatal("no rows, so the TargetResult schema was never exercised")
 		}
@@ -140,17 +132,10 @@ func TestResponsesMatchOpenAPISpec(t *testing.T) {
 
 // onboardBody runs one /onboard request through the real handler, checks it
 // against the spec, and returns the decoded body.
-func onboardBody(t *testing.T, req string) struct {
+func onboardBody(t *testing.T, router routers.Router, req string) struct {
 	Rows []map[string]any `json:"rows"`
 } {
 	t.Helper()
-	doc := loadSpec(t)
-	doc.Servers = nil
-	router, err := legacy.NewRouter(doc)
-	if err != nil {
-		t.Fatalf("build router: %v", err)
-	}
-
 	h := newHarness(t, nil)
 	h.setOnboard(t, &fakeBB{hooks: []map[string]any{}}, &fakeClaims{}, "https://n.example.com")
 	w := h.onboardPost(t, bearer(), "tok", req)

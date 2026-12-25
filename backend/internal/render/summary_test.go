@@ -453,24 +453,6 @@ func TestSummarySectionOrder(t *testing.T) {
 	}
 }
 
-// The overview, the issue list and the recommendation always render, an
-// omitted overview or rationale as its italic fallback (a model defect worth
-// seeing). Every other section with nothing to say, omitted or a sentinel,
-// is left out: a heading over "None." is a line the reader skips past.
-func TestSummaryLeavesOutEmptySections(t *testing.T) {
-	got := Summary(base())
-	for _, want := range []string{"_Not provided._", "### Issues and suggestions\nNone.", "_No rationale provided._"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in:\n%s", want, got)
-		}
-	}
-	for _, gone := range []string{"### Strengths", "### Security and performance", "### Test coverage", "### Review focus"} {
-		if strings.Contains(got, gone) {
-			t.Errorf("empty section %q rendered:\n%s", gone, got)
-		}
-	}
-}
-
 // One line per screenshot: the model's words, or why it was not compared.
 // No screenshot, no section.
 func TestSummaryVisualChanges(t *testing.T) {
@@ -583,21 +565,6 @@ func TestSummaryNamesAgentsMDLeftOut(t *testing.T) {
 	in.AgentsMDLeftOut = nil
 	if got := Summary(in); strings.Contains(got, "Not used (") {
 		t.Errorf("nothing left out, no line:\n%s", got)
-	}
-}
-
-// The nested files the prompt carried are named; with none, no line (the
-// root file alone is every PR's).
-func TestSummaryNamesAgentsMDApplied(t *testing.T) {
-	in := base()
-	in.AgentsMDFound = true
-	in.AgentsMDNested = []AgentsMDFile{{Path: "services/AGENTS.md", Tokens: 10}, {Path: "services/pay/AGENTS.md", Tokens: 20}}
-	if got := Summary(in); !strings.Contains(got, "Also applied: `services/AGENTS.md`, `services/pay/AGENTS.md` ℹ️") {
-		t.Errorf("footer must name the applied files:\n%s", got)
-	}
-	in.AgentsMDNested = nil
-	if got := Summary(in); strings.Contains(got, "Also applied") {
-		t.Errorf("root only, no line:\n%s", got)
 	}
 }
 

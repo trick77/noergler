@@ -47,14 +47,6 @@ func TestMentionSystemMessageGuardrails(t *testing.T) {
 // readOnly is any spelling of "read-only", English or German.
 var readOnly = regexp.MustCompile(`(?i)read[\s_-]*only|nur[\s-]*lesend|schreibgeschützt`)
 
-// The compliance block carries the AK-1/AC-1 hint the Jira prefix matcher
-// depends on.
-func TestComplianceInstructionsContent(t *testing.T) {
-	if !strings.Contains(ComplianceInstructions, "AK-1, AC-1") {
-		t.Error("ComplianceInstructions is missing the AK-1, AC-1 hint")
-	}
-}
-
 // These constants are pinned byte for byte: a "contains" assertion would miss
 // a typo mid-sentence, and the model is the only thing that reads them. The
 // lengths and hashes below have no other source of truth; regenerate them

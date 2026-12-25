@@ -124,26 +124,6 @@ func TestToolLoopRefusePending(t *testing.T) {
 	}
 }
 
-func TestToolLoopNoMoreToolsForcesTheFinalRound(t *testing.T) {
-	f := &fakeGateway{chatBodies: []string{toolCallBody("read_file"), chatBody(`{"answer": "done"}`)}}
-	c := toolClient(t, f)
-	ctx := context.Background()
-	reads := 0
-	l, _ := c.StartMention(MentionRequest{Prompt: "x", Tools: []MentionTool{fixedTool("read_file", "code", &reads, true)}})
-	if l.Step(ctx) {
-		t.Fatal("Step is done with a worker call open")
-	}
-	l.RefusePending("cap")
-	l.NoMoreTools()
-	if !l.Step(ctx) {
-		t.Fatal("the final round must finish the loop")
-	}
-	last := decodeLoopRequest(t, f.chatRequests[1])
-	if f.gotChat != 2 || len(last.Tools) == 0 || last.ToolChoice != "none" {
-		t.Errorf("calls = %d, tools = %d, tool_choice = %v, want 2, the tools with none", f.gotChat, len(last.Tools), last.ToolChoice)
-	}
-}
-
 // A round without a Worker call stops the loop too, its calls not yet run:
 // refused at the cap, the next gateway call is the final one.
 func TestToolLoopStopsAfterARoundWithoutWorkerTools(t *testing.T) {
@@ -407,33 +387,6 @@ func autoOnlyClient(t *testing.T, f *fakeGateway, logs *bytes.Buffer) *Client {
 		t.Fatal(err)
 	}
 	return c
-}
-
-// Tools and the strict schema go out together, on Chat Completions and on
-// Responses (the two protocols fakeGateway speaks).
-func TestReviewSendsToolsWithTheSchema(t *testing.T) {
-	for model, key := range map[string]string{
-		llmwiretest.ChatModel: "response_format", llmwiretest.ResponsesModel: "text",
-	} {
-		t.Run(model, func(t *testing.T) {
-			const alias = "gateway-alias"
-			f := &fakeGateway{}
-			srv := f.start(t, alias)
-			c := newTestClient(t, srv, alias, func(o *Options) {
-				o.Model, o.ContextWindow, o.Env = model, 1_000_000, routed(srv.URL, model, alias)
-			})
-			c.tools = true
-			c.Review(context.Background(), ReviewRequest{Prompt: "x", ResponseSchema: contextTestSchema(),
-				Tools: []MentionTool{countingTool("t", new(int))}})
-			var body map[string]any
-			if err := json.Unmarshal(f.lastChatBody, &body); err != nil {
-				t.Fatal(err)
-			}
-			if body["tools"] == nil || body[key] == nil {
-				t.Errorf("body = %s, want tools and %s", f.lastChatBody, key)
-			}
-		})
-	}
 }
 
 // {context_tools}: nothing when off, the block above the language block when

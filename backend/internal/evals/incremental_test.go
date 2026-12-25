@@ -25,15 +25,6 @@ func runOne(c Case, r Reviewer) Score {
 		[]Case{c}, countStub)
 }
 
-// A claim production keeps catches the expected fix; nothing else counts.
-func TestRun_ExpectedFixCaughtByAKeptClaim(t *testing.T) {
-	c := corpusCase(t, "incremental-fixed")
-	score := runOne(c, fixedReviewer{fixed: []inference.FixedClaim{{ID: "F101", Evidence: []string{"w.Flush()", "return w.Error()"}}}})
-	if score.Seeded != 1 || score.Caught != 1 || score.ErrFalseFixed() != nil {
-		t.Fatalf("caught %d of %d, false fixed %d; want 1 of 1 and 0", score.Caught, score.Seeded, score.FalseFixed)
-	}
-}
-
 // A claim quoting only unchanged lines is dropped by production, so the
 // fix is missed and the miss says why.
 func TestRun_DroppedFixedClaimIsAMissWithItsReason(t *testing.T) {

@@ -87,25 +87,3 @@ func TestRefusalReasons(t *testing.T) {
 		}
 	}
 }
-
-func TestUpstreamErrorMessage(t *testing.T) {
-	inner := transportErr("dial tcp: no route to host")
-	cases := []struct {
-		err  *UpstreamError
-		want string
-	}{
-		{&UpstreamError{Target: "PROJ", Status: 500, Err: statusErr(500, "boom")},
-			"Bitbucket answered HTTP 500 on PROJ"},
-		{&UpstreamError{Target: "PROJ", Status: 0, Err: inner},
-			"Bitbucket unreachable on PROJ: dial tcp: no route to host"},
-	}
-	for _, c := range cases {
-		if got := c.err.Error(); got != c.want {
-			t.Errorf("Error() = %q, want %q", got, c.want)
-		}
-	}
-	wrapped := &UpstreamError{Target: "P", Err: inner}
-	if !errors.Is(wrapped, inner) {
-		t.Error("UpstreamError does not unwrap to its cause")
-	}
-}

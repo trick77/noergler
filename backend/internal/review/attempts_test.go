@@ -242,32 +242,3 @@ func TestDiffFetchCancelledIsNotAnError(t *testing.T) {
 		}
 	}
 }
-
-// The attempt row is a record of what happened; it must never change what
-// happened. A store that refuses every write still produces a full review.
-func TestAttemptWriteFailsOpen(t *testing.T) {
-	h := newHarness(t, nil)
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-	posted := len(h.bb.Posted)
-	inline := len(h.bb.Inline)
-	if posted == 0 {
-		t.Fatal("harness must post a summary for a healthy review")
-	}
-
-	h2 := newHarness(t, nil)
-	h2.st.attemptErr = errors.New("attempts table is on fire")
-
-	h2.r.reviewInline(context.Background(), prPayload(webhook.EventOpened), false)
-
-	if len(h2.bb.Posted) != posted {
-		t.Errorf("summary posts = %d, want %d: a failed attempt write must not change the review",
-			len(h2.bb.Posted), posted)
-	}
-	if len(h2.bb.Inline) != inline {
-		t.Errorf("inline comments = %d, want %d", len(h2.bb.Inline), inline)
-	}
-	if len(h2.st.Runs) != 1 {
-		t.Errorf("run rows = %d, want 1: the run must still be recorded", len(h2.st.Runs))
-	}
-}

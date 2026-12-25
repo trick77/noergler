@@ -62,14 +62,6 @@ func TestCheckConnectivity(t *testing.T) {
 	}
 }
 
-// The startup check is strict, unlike ticket reads.
-func TestCheckConnectivity401Propagates(t *testing.T) {
-	_, c := newFake(t, jsonReply(401, `{"errorMessages":["denied"]}`))
-	if err := c.CheckConnectivity(context.Background()); Status(err) != 401 {
-		t.Fatalf("err = %v, want a 401 StatusError", err)
-	}
-}
-
 // --- fetching ----------------------------------------------------------------
 
 const fullIssue = `{

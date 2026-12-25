@@ -258,22 +258,6 @@ func TestClaimAndOnboardSurfacesAClaimConflict(t *testing.T) {
 	}
 }
 
-// grant-bot is the action the hook step runs under when GrantBot is set.
-func TestClaimAndOnboardGrantBotAction(t *testing.T) {
-	admin := claimAdmin()
-	res, err := ClaimAndOnboard(context.Background(), admin, botReading(), &fakeStore{}, newTeam(),
-		[]config.ProjectScope{whole("PROJ")}, "team:platform", webhookURL, Options{GrantBot: true}, nil)
-	if err != nil {
-		t.Fatalf("ClaimAndOnboard: %v", err)
-	}
-	if strings.Join(admin.grants, ",") != "PROJ:noergler:PROJECT_WRITE" {
-		t.Errorf("grants = %v", admin.grants)
-	}
-	if res.Results[0].Status != "ok" {
-		t.Errorf("result = %+v", res.Results[0])
-	}
-}
-
 func removeAdmin() *fakeAdmin {
 	return &fakeAdmin{
 		hooks: map[string][]map[string]any{

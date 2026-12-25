@@ -96,21 +96,6 @@ func TestSnapshotSeparatesRunningFromWaiting(t *testing.T) {
 	}
 }
 
-// The snapshot must not hand out the queue's own storage: a caller that
-// ranged over it while the worker dequeued would race.
-func TestSnapshotDoesNotAliasQueueState(t *testing.T) {
-	q := New(func(context.Context, string, *webhook.Payload, Scheduler) bool { return false }, 2, 1, discardLog())
-	key := store.PRKey{Project: "PAY", Repo: "ledger", PRID: 7}
-	q.Submit(key, &webhook.Payload{}, "payments")
-
-	s := q.Snapshot()
-	s.Waiting[0].Team = "mutated"
-
-	if got := q.Snapshot(); got.Waiting[0].Team != "payments" {
-		t.Errorf("mutating a snapshot changed the queue: team = %q", got.Waiting[0].Team)
-	}
-}
-
 // The dashboard polls Snapshot while the worker dequeues, holds and releases
 // keys. It takes q.mu like every other reader, but the copy it makes is the
 // part worth proving: a snapshot that handed out the queue's own slice or

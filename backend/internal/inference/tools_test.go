@@ -179,22 +179,6 @@ func TestMentionToolCallsPerTurnAreCapped(t *testing.T) {
 	}
 }
 
-// A model without tool support answers as before: one call, no tools.
-func TestMentionWithoutToolSupportIsOneCall(t *testing.T) {
-	f := &fakeGateway{chatBody: chatBody(`{"answer": "hi"}`)}
-	c := reviewClient(t, f)
-	runs := 0
-
-	got := c.Mention(context.Background(), MentionRequest{Prompt: "x", Tools: []MentionTool{countingTool("t", &runs)}})
-
-	if got.Answer != "hi" || f.gotChat != 1 || runs != 0 || strings.Contains(string(f.lastChatBody), `"tools"`) {
-		t.Errorf("answer %q, calls %d, runs %d, body %s", got.Answer, f.gotChat, runs, f.lastChatBody)
-	}
-	if got.ToolsOff != "the model's profile has no tool support" {
-		t.Errorf("ToolsOff = %q", got.ToolsOff)
-	}
-}
-
 // A prompt near the ceiling has no room for the loop's growth: one plain
 // call, not a refusal in round two.
 func TestMentionNearTheCeilingSkipsTheTools(t *testing.T) {

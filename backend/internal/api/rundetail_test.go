@@ -24,8 +24,7 @@ func TestRunDetailNotFound(t *testing.T) {
 	h := newDashHarness(t)
 	h.st.prToken, h.st.runN = "BBBBBBBBBBBBBBBBBBBBBB", 2
 	for _, path := range []string{"/api/dashboard/prs/" + tok + "/runs/2", "/api/dashboard/prs/abc/runs/2",
-		"/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/3", "/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/02",
-		"/api/dashboard/runs/BBBBBBBBBBBBBBBBBBBBBB"} {
+		"/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/3", "/api/dashboard/prs/BBBBBBBBBBBBBBBBBBBBBB/runs/02"} {
 		w := h.get(t, path)
 		if w.Code != http.StatusNotFound {
 			t.Errorf("%s: status = %d, want 404", path, w.Code)

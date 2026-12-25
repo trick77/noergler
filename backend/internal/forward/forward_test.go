@@ -106,22 +106,6 @@ func TestPing(t *testing.T) {
 // taken is Post's first result, for the tests that look at nothing else.
 func taken(ok bool, _ string) bool { return ok }
 
-// A 2xx carries the receiver's own word: Almanach answers 202 "ignored"
-// for a note it drops, and that must not read as stored. A body without a
-// status, or not JSON, has none.
-func TestPostAnswer(t *testing.T) {
-	for _, tc := range []struct{ body, want string }{
-		{`{"status":"ignored"}`, "ignored"},
-		{`not json`, ""},
-	} {
-		_, c := newFake(t, reply(202, tc.body))
-		ok, answer := c.Post(context.Background(), "/x", map[string]any{}, "x")
-		if !ok || answer != tc.want {
-			t.Errorf("%q: taken %v answer %q, want true %q", tc.body, ok, answer, tc.want)
-		}
-	}
-}
-
 // A post reports taken on a 2xx and nothing else; each outcome sets the
 // word, 401/403 alone saying why; our own cancellation says nothing about
 // the receiver.

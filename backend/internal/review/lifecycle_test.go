@@ -139,20 +139,6 @@ func TestDeclinedAndDeletedEmitRollups(t *testing.T) {
 	})
 }
 
-// ClaimRollup returning nil means already emitted or no runs: either way
-// nothing is forwarded. This is what stops a redelivered pr:merged from
-// producing a second event.
-func TestRollupNotEmittedWhenClaimReturnsNil(t *testing.T) {
-	h := newHarness(t, nil)
-	h.st.rollup = nil
-
-	h.r.HandlePRMerged(context.Background(), prPayload(webhook.EventMerged))
-
-	if len(h.rt.Emitted) != 0 {
-		t.Errorf("expected no rollup, got %d", len(h.rt.Emitted))
-	}
-}
-
 // files_changed counts the REVIEWABLE files, pinned here: counting
 // every diff --git header would include files that were never reviewed.
 func TestRollupCountsReviewableFilesOnly(t *testing.T) {

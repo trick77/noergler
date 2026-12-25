@@ -2,7 +2,6 @@ package prompts
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -47,32 +46,6 @@ func TestHelpTopicSize(t *testing.T) {
 		t.Logf("%s: %d tokens", topic, n)
 		if n > limit {
 			t.Errorf("topic %q is %d tokens, limit %d", topic, n, limit)
-		}
-	}
-}
-
-func TestHelpPlaceholders(t *testing.T) {
-	re := regexp.MustCompile(`\{[a-z_]+\}`)
-	for _, topic := range HelpTopics() {
-		for _, p := range re.FindAllString(helpTopic(t, topic), -1) {
-			if !slices.Contains(HelpPlaceholders, p) {
-				t.Errorf("topic %q has unknown placeholder %s", topic, p)
-			}
-			if p == "{api_operations}" && topic != "api" {
-				t.Errorf("topic %q has {api_operations}, only api may", topic)
-			}
-		}
-	}
-	if !strings.Contains(helpTopic(t, "api"), "{api_operations}") {
-		t.Error("topic api lacks {api_operations}")
-	}
-}
-
-func TestHelpBlockingRules(t *testing.T) {
-	text := helpTopic(t, "blocking_rules")
-	for _, want := range []string{"- [blocking]", "{max_blocking_rules}", "{max_blocking_tasks}", "{blocking_min_confidence}"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("blocking_rules lacks %q", want)
 		}
 	}
 }

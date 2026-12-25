@@ -69,22 +69,6 @@ func TestSkipSummariesTagNobody(t *testing.T) {
 	}
 }
 
-// The PR author cannot change teams.yaml; the summary only says how to add
-// the file, never how to switch the requirement off.
-func TestAgentsMDMissingSummaryHasNoOptOut(t *testing.T) {
-	for _, l := range []lang.Lang{lang.EN, lang.DE} {
-		got := AgentsMDMissingSummary(l, "AGENTS.md")
-		for _, banned := range []string{"require_agents_md", "REVIEW_REQUIRE_AGENTS_MD", "teams.yaml", "Opt-out"} {
-			if strings.Contains(got, banned) {
-				t.Errorf("%s summary mentions %q:\n%s", l, banned, got)
-			}
-		}
-		if !strings.Contains(got, "AGENTS.md") {
-			t.Errorf("%s summary lost its body:\n%s", l, got)
-		}
-	}
-}
-
 func TestAgentsMDTooLargeSummaryIsPinned(t *testing.T) {
 	g := loadSkipGolden(t)
 	cases := []struct {

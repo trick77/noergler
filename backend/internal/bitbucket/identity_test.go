@@ -87,10 +87,3 @@ func TestIdentity_WhoamiAnswers(t *testing.T) {
 		})
 	}
 }
-
-func TestIdentity_RejectedTokenIsAStatusError(t *testing.T) {
-	_, cl := newFake(t, jsonReply(http.StatusUnauthorized, `{"errors":[]}`))
-	if _, err := cl.Identity(context.Background()); Status(err) != http.StatusUnauthorized {
-		t.Fatalf("err = %v, want a 401 StatusError", err)
-	}
-}

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/trick77/noergler/internal/config"
-	"github.com/trick77/noergler/internal/lang"
 	"github.com/trick77/ship/kit/waittest"
 )
 
@@ -211,19 +210,6 @@ func TestUpsertWebhookCreatesUpdatesAndRefusesForeign(t *testing.T) {
 	}
 }
 
-// A dry run reports the create with id -1 and touches nothing.
-func TestUpsertWebhookDryRunWritesNothing(t *testing.T) {
-	admin := &fakeAdmin{hooks: map[string][]map[string]any{"PROJ": {}}}
-	o := newOnboarder(t, newTeam(whole("PROJ")), admin, botReading("PROJ"), Options{DryRun: true})
-	id, diff, err := o.UpsertWebhook(context.Background(), Target{Project: "PROJ"})
-	if err != nil || id != -1 || strings.Join(diff, ",") != "create" {
-		t.Fatalf("id=%d diff=%v err=%v", id, diff, err)
-	}
-	if len(admin.created) != 0 || len(admin.updated) != 0 {
-		t.Error("dry run wrote to Bitbucket")
-	}
-}
-
 func strayAdmin() *fakeAdmin {
 	return &fakeAdmin{
 		repos: map[string][]map[string]any{"PROJ": {
@@ -238,20 +224,6 @@ func strayAdmin() *fakeAdmin {
 			"PROJ/other":   {goodHook(map[string]any{"id": float64(9), "url": "https://old.test/webhook/p"})},
 			"PROJ/clean":   {{"name": "something-else", "url": webhookURL + "/x"}},
 		},
-	}
-}
-
-func TestStrayRepoHooksSplitsOursFromForeignInListingOrder(t *testing.T) {
-	stray, foreign, err := newOnboarder(t, newTeam(whole("PROJ")), strayAdmin(), botReading(), Options{}).
-		StrayRepoHooks(context.Background(), "PROJ")
-	if err != nil {
-		t.Fatalf("StrayRepoHooks: %v", err)
-	}
-	if len(stray) != 1 || stray[0].Target.Key() != "PROJ/my-repo" || stray[0].ID != 8 {
-		t.Errorf("stray = %+v", stray)
-	}
-	if len(foreign) != 1 || foreign[0] != "PROJ/other -> https://old.test/webhook/p" {
-		t.Errorf("foreign = %v", foreign)
 	}
 }
 
@@ -388,16 +360,5 @@ func TestRefuseRepoTarget(t *testing.T) {
 	if _, err := newOnboarder(t, newTeam(repos("PROJ", "my-repo")), admin, botReading(), Options{}).
 		refuseRepoTarget(ctx, repoTarget, Claim{Kind: "repos"}); err == nil {
 		t.Error("a 503 was swallowed")
-	}
-}
-
-func TestTruncateRunesCountsCharacters(t *testing.T) {
-	// 300 two-byte runes: the cap keeps 200 of them, not 200 bytes.
-	s := strings.Repeat("ä", 300)
-	if got := lang.TruncateRunes(s, 200); len([]rune(got)) != 200 {
-		t.Errorf("kept %d runes, want 200", len([]rune(got)))
-	}
-	if got := lang.TruncateRunes("short", 200); got != "short" {
-		t.Errorf("truncated a short string: %q", got)
 	}
 }

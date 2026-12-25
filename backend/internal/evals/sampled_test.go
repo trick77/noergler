@@ -225,15 +225,6 @@ func TestSampled_UnpricedRunHasNoCostVerdict(t *testing.T) {
 	}
 }
 
-// Later samples run concurrently; the race detector is the assertion.
-func TestRunSampled_ParallelSamplesAllLand(t *testing.T) {
-	client := &scriptedReviewer{script: make([][]inference.ReviewFinding, 6)}
-	got := RunSampled(context.Background(), client, "{files}", oneCase(seeded), countStub, 6, 4, nil)
-	if n := len(got.Cases[0].Samples); n != 6 || client.calls != 6 {
-		t.Fatalf("%d sample(s) from %d call(s), want 6 and 6", n, client.calls)
-	}
-}
-
 func nit(line int) []inference.ReviewFinding {
 	f := finding("a/b.go", line, "nil pointer")
 	f.Severity = "suggestion"

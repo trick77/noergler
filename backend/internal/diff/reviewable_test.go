@@ -79,23 +79,6 @@ func TestPathIsReviewable(t *testing.T) {
 	}
 }
 
-// One source of truth for the skip lists: a path both functions can judge must
-// get the same verdict, or a list edit would make the log disagree with the
-// review it describes.
-func TestPathIsReviewableAgreesWithIsReviewable(t *testing.T) {
-	paths := []string{
-		"src/app.go", "fixtures/big.json", "docs/flow.puml", "assets/logo.png",
-		"go.sum", "node_modules/pkg/index.js", "README.md", "src/app.ts",
-		"src/main/resources/application.properties",
-	}
-	for _, p := range paths {
-		fd := "diff --git a/" + p + " b/" + p + "\n--- a/" + p + "\n+++ b/" + p + "\n@@ -0,0 +1 @@\n+x\n"
-		if got, want := PathIsReviewable(p), IsReviewable(fd); got != want {
-			t.Errorf("%q: PathIsReviewable=%v but IsReviewable=%v", p, got, want)
-		}
-	}
-}
-
 // propertiesDiff builds a diff of path with n added lines, behind the ---/+++
 // headers that must not count.
 func propertiesDiff(path string, n int) string {

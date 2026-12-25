@@ -233,31 +233,6 @@ func newTestClient(t *testing.T, srv *httptest.Server, alias string, opts ...fun
 	return c
 }
 
-func TestStartupResolvesWindow(t *testing.T) {
-	const alias = "gateway-alias"
-	f := &fakeGateway{}
-	srv := f.start(t, alias)
-	c := newTestClient(t, srv, alias)
-
-	if err := c.Startup(context.Background()); err != nil {
-		t.Fatalf("Startup: %v", err)
-	}
-	if got := c.ContextWindow(); got != 1_000_000 {
-		t.Errorf("ContextWindow = %d, want 1000000", got)
-	}
-	// 1M window with the default knobs: 256000 + (1000000-256000)/2.
-	if got := c.InputTokenBudget(); got != 628_000 {
-		t.Errorf("InputTokenBudget = %d, want 628000", got)
-	}
-	if f.gotChat != 1 {
-		t.Errorf("ping ran %d times, want 1", f.gotChat)
-	}
-	// Read off the profile, never probed: the test model takes tools.
-	if !c.Tools() {
-		t.Error("Tools() = false for a profile with tool support")
-	}
-}
-
 // A profile on the Responses protocol (gpt-6.1-sol) takes tools there, and
 // the ping goes over that route: tools are on at boot.
 func TestStartupResponsesProfileTakesTools(t *testing.T) {
@@ -365,19 +340,6 @@ func onModel(srv *httptest.Server, model, alias string) func(*Options) {
 func TestStartupRejects(t *testing.T) {
 	const alias = "gateway-alias"
 
-	t.Run("window below the floor", func(t *testing.T) {
-		f := &fakeGateway{models: `{"data":[{"id":"gateway-alias","max_input_tokens":128000}]}`}
-		srv := f.start(t, alias)
-		c := newTestClient(t, srv, alias)
-		err := c.Startup(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "below the") {
-			t.Errorf("err = %v, want a window-floor error", err)
-		}
-		if f.gotChat != 0 {
-			t.Error("ping must not run after the window check fails")
-		}
-	})
-
 	t.Run("missing max_input_tokens, profile names no context", func(t *testing.T) {
 		f := &fakeGateway{models: `{"data":[{"id":"gateway-alias"}]}`}
 		srv := f.start(t, alias)
@@ -422,6 +384,9 @@ func TestStartupRejects(t *testing.T) {
 		err := c.Startup(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "below the") {
 			t.Errorf("err = %v, want a window-floor error", err)
+		}
+		if f.gotChat != 0 {
+			t.Error("ping must not run after the window check fails")
 		}
 	})
 

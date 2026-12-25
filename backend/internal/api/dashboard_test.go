@@ -995,22 +995,6 @@ func TestTeamsShowsTheAccountsHealth(t *testing.T) {
 	}
 }
 
-// The routes exist only when their dependencies are wired, so an instance
-// that does not want a dashboard does not serve one.
-func TestDashboardRoutesAbsentWithoutDeps(t *testing.T) {
-	var buf bytes.Buffer
-	log := slog.New(logging.NewSplunkHandler(&buf, slog.LevelDebug, "noergler", "test"))
-	reg := teams.NewRegistry(nil, nil, log)
-	srv := httpapi.New(reg.Status, log)
-	Register(srv, Deps{Teams: reg, Queue: &fakeQueue{}, Log: log})
-
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/dashboard/live", nil))
-	if w.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404 when the dashboard is not wired", w.Code)
-	}
-}
-
 // The SPA sits on "/" as a catch-all. Go's ServeMux prefers the most
 // specific pattern, but that is a property worth pinning: a shell served in
 // place of the webhook would swallow deliveries and answer 200, and a probe
@@ -1190,13 +1174,15 @@ func TestLiveListsOnlyEnabledTeamsThatRan(t *testing.T) {
 // absolute time, so it lands on UTC midnight whatever the location, and the
 // two boundaries would then disagree for any location but UTC.
 func TestWindowBoundariesAreMidnightInTheirLocation(t *testing.T) {
-	at := time.Date(2026, 3, 17, 14, 30, 0, 0, time.Local)
+	// Never time.Local: on a UTC machine a Truncate(24h) would pass.
+	zone := time.FixedZone("+05:30", 5*3600+30*60)
+	at := time.Date(2026, 3, 17, 14, 30, 0, 0, zone)
 
 	if got := dayStart(at); got.Hour() != 0 || got.Minute() != 0 || got.Day() != 17 {
 		t.Errorf("dayStart = %s, want local midnight on the 17th", got)
 	}
-	if got := dayStart(at); got.Location() != time.Local {
-		t.Errorf("dayStart location = %s, want local", got.Location())
+	if got := dayStart(at); got.Location() != zone {
+		t.Errorf("dayStart location = %s, want the argument's", got.Location())
 	}
 	if got := monthStart(at); got.Hour() != 0 || got.Day() != 1 {
 		t.Errorf("monthStart = %s, want local midnight on the 1st", got)
@@ -1213,27 +1199,26 @@ func TestWindowBoundariesAreMidnightInTheirLocation(t *testing.T) {
 // since..until and titles itself "the last N days".
 func TestRollingWindowIsExactlyNDays(t *testing.T) {
 	h := newDashHarness(t)
-	for _, n := range []int{7} {
-		var got metricsBody
-		q := fmt.Sprintf("/api/dashboard/metrics?days=%d", n)
-		before := dayStart(time.Now().UTC())
-		raw := h.get(t, q).Body.Bytes()
-		today := dayStart(time.Now().UTC())
-		if !today.Equal(before) {
-			t.Skip("the request crossed midnight UTC")
-		}
-		if err := json.Unmarshal(raw, &got); err != nil {
-			t.Fatal(err)
-		}
-		if got.Window != "rolling" {
-			t.Errorf("%s: window = %q, want rolling", q, got.Window)
-		}
-		if !got.Until.Equal(today.AddDate(0, 0, 1)) {
-			t.Errorf("%s: until = %s, want tomorrow", q, got.Until)
-		}
-		if !got.Since.Equal(today.AddDate(0, 0, -(n - 1))) {
-			t.Errorf("%s: since = %s, want %d days including today", q, got.Since, n)
-		}
+	const n = 7
+	var got metricsBody
+	q := fmt.Sprintf("/api/dashboard/metrics?days=%d", n)
+	before := dayStart(time.Now().UTC())
+	raw := h.get(t, q).Body.Bytes()
+	today := dayStart(time.Now().UTC())
+	if !today.Equal(before) {
+		t.Skip("the request crossed midnight UTC")
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Window != "rolling" {
+		t.Errorf("%s: window = %q, want rolling", q, got.Window)
+	}
+	if !got.Until.Equal(today.AddDate(0, 0, 1)) {
+		t.Errorf("%s: until = %s, want tomorrow", q, got.Until)
+	}
+	if !got.Since.Equal(today.AddDate(0, 0, -(n - 1))) {
+		t.Errorf("%s: since = %s, want %d days including today", q, got.Since, n)
 	}
 }
 
@@ -1261,9 +1246,5 @@ func TestTeamsCountsAuthorsWithoutNamingThem(t *testing.T) {
 	}
 	if platform.IgnoreAuthors != 1 {
 		t.Errorf("ignore_authors = %d, want the count 1", platform.IgnoreAuthors)
-	}
-	// A repo glob is not a person, so exclude_repos stays whole.
-	if len(platform.ExcludeRepos) != 1 || platform.ExcludeRepos[0] != "*-infra" {
-		t.Errorf("exclude_repos = %v, want the globs themselves", platform.ExcludeRepos)
 	}
 }

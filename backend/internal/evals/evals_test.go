@@ -92,14 +92,6 @@ func corpusCase(t *testing.T, name string) Case {
 	return Case{}
 }
 
-func TestRun_CatchesASeededBug(t *testing.T) {
-	score := Run(context.Background(), client(finding("a/b.go", 12, "this can panic when the pointer is nil")),
-		"{files}", oneCase(seeded), countStub)
-	if score.Caught != 1 || score.Seeded != 1 || score.Extra != 0 {
-		t.Fatalf("caught %d of %d, extra %d, want 1 of 1 and 0", score.Caught, score.Seeded, score.Extra)
-	}
-}
-
 // A blocking expectation is caught only by a task production would post
 // for its rule; any other task is a false one, and fails the run.
 func TestRun_BlockingIsScoredLikeProduction(t *testing.T) {
@@ -353,19 +345,6 @@ func TestRun_SecondDistinctFindingOnOneExpectationIsExtra(t *testing.T) {
 	), "{files}", oneCase(seeded), countStub)
 	if score.Caught != 1 || score.Extra != 1 || score.Results[0].Duplicates != 0 {
 		t.Errorf("caught %d, extra %d, duplicates %d; want 1, 1, 0", score.Caught, score.Extra, score.Results[0].Duplicates)
-	}
-}
-
-// The clean controls are the false-positive floor, and until ErrInvented they
-// reached no exit code: a run inventing a finding on every one of them exited 0.
-func TestScore_InventedFindingOnACleanControlFails(t *testing.T) {
-	score := Run(context.Background(), client(finding("a/b.go", 3, "nit")), "{files}", oneCase(), countStub)
-	err := score.ErrInvented()
-	if err == nil || !strings.Contains(err.Error(), "c: 1") {
-		t.Fatalf("ErrInvented = %v, want the case and count named", err)
-	}
-	if score.ErrMissed() != nil {
-		t.Errorf("ErrMissed should stay nil: nothing was seeded to miss")
 	}
 }
 

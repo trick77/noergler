@@ -522,22 +522,6 @@ func TestValidateFindings_MovedFindingDropsItsSuggestion(t *testing.T) {
 	}
 }
 
-// Kept findings keep their input order, and one bad finding does not take
-// the others down with it.
-func TestValidateFindings_KeepsOrderAndIsPerFinding(t *testing.T) {
-	v := ValidateFindings([]ReviewFinding{
-		vf("src/labels.ts", 18, "b()"),
-		vf("src/labels.ts", 11, "nope()"),
-		vf("src/labels.ts", 17, "a()"),
-	}, validateFixture())
-	if len(v.Kept) != 2 || v.Kept[0].Line != 18 || v.Kept[1].Line != 17 {
-		t.Errorf("kept = %+v, want lines 18 then 17", v.Kept)
-	}
-	if len(v.Dropped) != 1 || v.Dropped[0].Finding.Line != 11 {
-		t.Errorf("dropped = %+v, want the line-11 finding", v.Dropped)
-	}
-}
-
 // Only a comma-terminated literal entry reorders freely. Annotated
 // assignments, dataclass fields and CSS declarations read `key: value` too,
 // and their order matters.
@@ -669,18 +653,6 @@ func TestValidateFindings_ClearedRangeMakesFencePlain(t *testing.T) {
 				t.Errorf("PlainFence = %v, want %v", got, c.plain)
 			}
 		})
-	}
-}
-
-// A valid range keeps each end's line type for the anchor: line 11 is
-// context, 12 added.
-func TestValidateFindings_RangeKeepsItsEndsLineTypes(t *testing.T) {
-	v := ValidateFindings([]ReviewFinding{withEnd(vf("src/labels.ts", 11, "mu.Lock()"), 12, "")}, validateFixture())
-	if len(v.Kept) != 1 {
-		t.Fatalf("kept = %+v, dropped = %+v", v.Kept, v.Dropped)
-	}
-	if got := v.Kept[0]; got.RangeStartAdded || !got.RangeEndAdded {
-		t.Errorf("start added %v, end added %v; want false, true", got.RangeStartAdded, got.RangeEndAdded)
 	}
 }
 

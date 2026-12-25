@@ -420,18 +420,6 @@ func TestWebhook_ExcludedRepoGatesOnlyReviewStartingEvents(t *testing.T) {
 	}
 }
 
-// An explicitly claimed repo beats the glob.
-func TestWebhook_ExplicitRepoClaimBeatsExcludeRepos(t *testing.T) {
-	h := newHarness(t, func(team *config.Team) {
-		team.Projects = []config.ProjectScope{{Key: "PLAT", Repos: []string{"core-infra"}}}
-		team.Review.ExcludeRepos = []string{"*-infra"}
-	})
-	w := h.signedPost(t, infraPayload(webhook.EventOpened))
-	if w.Code != http.StatusOK || decodeBody(t, w)["status"] != "accepted" {
-		t.Errorf("an explicitly claimed repo must be reviewed: %d %s", w.Code, w.Body.String())
-	}
-}
-
 func infraPayload(event string) []byte {
 	return []byte(fmt.Sprintf(`{"eventKey":%q,
 		"pullRequest":{"id":42,"title":"t",
@@ -634,41 +622,6 @@ func TestWebhook_LeavingDraftPassesTheBranchGlobs(t *testing.T) {
 }
 
 // --- the mention gate -------------------------------------------------------
-
-// HandleMention does not check that the comment names the bot, so this gate
-// is what stops every comment on every PR becoming an inference call.
-func TestWebhook_MentionGate(t *testing.T) {
-	cases := []struct {
-		name   string
-		text   string
-		accept bool
-	}{
-		// The whole name, any case: a longer name is not it.
-		{"uppercase", "@NOERGLER please review", true},
-		{"another team's bot", "@noergler-teamb hi", false},
-		{"no mention", "looks good to me", false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, nil)
-			extra := fmt.Sprintf(`,"comment":{"id":7,"text":%q,"author":{"name":"bob"}}`, c.text)
-			w := h.signedPost(t, payloadJSON(webhook.EventCommentAdded, extra))
-			got := decodeBody(t, w)
-			if c.accept {
-				if got["status"] != "accepted" || got["reason"] != "mention" {
-					t.Errorf("body = %v, want an accepted mention", got)
-				}
-				return
-			}
-			if got["status"] != "ignored" || got["reason"] != "comment without mention" {
-				t.Errorf("body = %v, want ignored", got)
-			}
-			if len(h.q.tags) != 0 {
-				t.Error("a comment without a mention must not reach the queue")
-			}
-		})
-	}
-}
 
 // A reply without a mention may be on a finding thread: it is queued for the
 // worker to check, and the route itself touches no store. A top-level

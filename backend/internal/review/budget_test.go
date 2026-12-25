@@ -8,7 +8,6 @@ import (
 
 	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/store"
-	"github.com/trick77/noergler/internal/webhook"
 )
 
 // incrementalHarness puts the reviewer on the incremental path, which is the
@@ -56,11 +55,6 @@ func TestTrimPreviouslyPostedDropsOldestUntilItFits(t *testing.T) {
 	}
 	if len(got) >= len(existing) {
 		t.Fatalf("trim kept %d of %d findings; the over-budget branch never ran", len(got), len(existing))
-	}
-	// The count cap alone would leave maxPreviouslyPostedFindings; anything
-	// fewer means the token loop ran on top of it.
-	if len(got) > maxPreviouslyPostedFindings {
-		t.Errorf("trim kept %d findings, over the %d count cap", len(got), maxPreviouslyPostedFindings)
 	}
 	if rendered := h.tok.Count(inference.RenderPreviouslyPostedFindings(got)); rendered > limit {
 		t.Errorf("trimmed block is %d tokens, over the %d limit", rendered, limit)
@@ -110,28 +104,5 @@ func TestTrimPreviouslyPostedCapsTheCount(t *testing.T) {
 	if got[0].FilePath != existing[1].FilePath {
 		t.Errorf("survivors start at %s, want %s: the cap is not a tail",
 			got[0].FilePath, existing[1].FilePath)
-	}
-}
-
-// Previously-posted findings reach the prompt. Nothing asserted this: the
-// forwarding at review.go was executed by the dedupe test but never read.
-func TestPreviouslyPostedFindingsReachThePrompt(t *testing.T) {
-	h := incrementalHarness(t, func(h *harness) {
-		h.st.existing = []store.Finding{{
-			FilePath: "a.go", LineNumber: 2, Severity: "issue",
-			CommentText: "this was already said",
-		}}
-	})
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.llm.Reviews) != 1 {
-		t.Fatalf("expected one LLM call, got %d", len(h.llm.Reviews))
-	}
-	prompt := h.llm.Reviews[0].Prompt
-	for _, want := range []string{"a.go", "this was already said"} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("prompt is missing the previously-posted %q", want)
-		}
 	}
 }

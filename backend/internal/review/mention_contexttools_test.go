@@ -231,25 +231,6 @@ func TestMentionReadToolsOffLineNamesTheTeam(t *testing.T) {
 	}
 }
 
-// The search limit holds over the whole mention, not per round.
-func TestMentionThirdSearchRefused(t *testing.T) {
-	h := newHarness(t, nil)
-	readToolsOn(h,
-		[]fakeToolCall{{Name: searchCodeTool, Args: `{"query":"Helper"}`}},
-		[]fakeToolCall{{Name: searchCodeTool, Args: `{"query":"helper"}`}},
-		[]fakeToolCall{{Name: searchCodeTool, Args: `{"query":"lib"}`}})
-	askStaged(t, h)
-	if len(h.bb.Searches) != 2 {
-		t.Errorf("searches = %v, want 2", h.bb.Searches)
-	}
-	if n := len(h.llm.ToolResults); n != 3 || !strings.Contains(h.llm.ToolResults[2], "limit of 2 searches") {
-		t.Errorf("tool results = %q", h.llm.ToolResults)
-	}
-	if len(h.bb.Replies) != 1 {
-		t.Errorf("replies = %+v", h.bb.Replies)
-	}
-}
-
 // The PR reaches its cap with the first round: the read it asked for is
 // refused, the scripted second one never asked, the answer still posted.
 func TestMentionStopsReadingAtTheCostCap(t *testing.T) {

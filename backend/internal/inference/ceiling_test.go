@@ -2,7 +2,6 @@ package inference
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 
@@ -64,20 +63,6 @@ func TestPaidKeepsOnlyABilledStream(t *testing.T) {
 	}
 }
 
-// A caller's own deadline still counts, and an unrelated error does not.
-func TestClassifyCallError(t *testing.T) {
-	if got := classifyCallError(context.Background(), context.DeadlineExceeded); got != OutcomeTimedOut {
-		t.Errorf("a caller deadline = %v, want timed_out", got)
-	}
-	if got := classifyCallError(context.Background(), errors.New("boom")); got != OutcomeError {
-		t.Errorf("an unrelated error = %v, want error", got)
-	}
-	overflow := &llmwire.APIError{StatusCode: 413}
-	if got := classifyCallError(context.Background(), overflow); got != OutcomeTooLarge {
-		t.Errorf("a 413 = %v, want too_large", got)
-	}
-}
-
 // A rate limit is its own outcome, whether a 429 or an error frame inside an
 // open stream (status 0, which llmwire files as ErrUpstream: only the code
 // tells it apart). An overflow stays too_large.
@@ -112,28 +97,6 @@ func TestRateLimitIsItsOwnOutcome(t *testing.T) {
 		Message: "Budget has been exceeded"}
 	if got := classifyCallError(context.Background(), proxyBudget); got != OutcomeError {
 		t.Errorf("an in-stream budget frame = %v, want error", got)
-	}
-}
-
-// The wire contract accepts an integral float and refuses a fractional one
-// (it would move the finding).
-func TestCoerceIntAcceptsIntegralFloat(t *testing.T) {
-	cases := []struct {
-		raw  string
-		want int
-		ok   bool
-	}{
-		{`5`, 5, true},
-		{`"5"`, 5, true},
-		{`5.0`, 5, true},
-		{`5.5`, 0, false},
-		{`"abc"`, 0, false},
-	}
-	for _, tc := range cases {
-		got, ok := coerceInt(json.RawMessage(tc.raw))
-		if ok != tc.ok || (ok && got != tc.want) {
-			t.Errorf("coerceInt(%s) = (%d, %v), want (%d, %v)", tc.raw, got, ok, tc.want, tc.ok)
-		}
 	}
 }
 

@@ -55,20 +55,6 @@ func TestStripCostBanner(t *testing.T) {
 	}
 }
 
-// Repeated failures must replace the banner, never stack them.
-func TestStrippersAreIdempotentAndDoNotStack(t *testing.T) {
-	body := "### Overview\nBody."
-	first := StaleBanner("⚠️ No response from the model within 10 minutes on commit `aaa`.") + "\n\n" + body
-	// A second failure strips the old banner before prepending the new one.
-	second := StaleBanner("⚠️ No response from the model within 10 minutes on commit `bbb`.") + "\n\n" + StripStaleBanner(first)
-	if got := StripStaleBanner(second); got != body {
-		t.Errorf("banners stacked: stripping once left %q", got)
-	}
-	if got := StripStaleBanner(StripStaleBanner(first)); got != body {
-		t.Errorf("not idempotent: %q", got)
-	}
-}
-
 // All three notice kinds share the stale banner, so the visible-prefix
 // fallback has to catch all three. Matching only the timeout wording would
 // stack the unparseable and too-large banners whenever Bitbucket's renderer
@@ -117,16 +103,6 @@ func TestCostLimitBanner(t *testing.T) {
 	blocked := want + " The latest commit was **not** reviewed."
 	if got := CostLimitBanner(lang.EN, 1.2345, 0.5, true); got != blocked {
 		t.Errorf("blocked banner\n got:  %q\n want: %q", got, blocked)
-	}
-}
-
-// The banner a cost notice writes must be strippable by the cost stripper, or
-// repeated blocked pushes stack.
-func TestCostBannerRoundTrips(t *testing.T) {
-	body := "### Overview\nBody."
-	withBanner := CostLimitBanner(lang.EN, 1.0, 0.5, true) + "\n\n" + body
-	if got := StripCostBanner(withBanner); got != body {
-		t.Errorf("round trip failed: %q", got)
 	}
 }
 

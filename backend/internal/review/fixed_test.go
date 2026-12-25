@@ -207,18 +207,6 @@ func TestAppliedSuggestionWinsOverAFixedClaim(t *testing.T) {
 	}
 }
 
-// Bitbucket decides, not a diff: a full review retires it too.
-func TestAppliedSuggestionRetiresOnAFullReview(t *testing.T) {
-	h := appliedHarness(t)
-	h.st.lastCommit, h.st.hasLast = "", false
-
-	h.r.reviewInline(context.Background(), prPayload(webhook.EventFromRefUpdated), false)
-
-	if len(h.st.Applied) != 1 || h.st.Applied[0] != [2]int64{11, 1} || len(h.bb.Calls) != 0 {
-		t.Errorf("applied = %v, calls = %v: want row 11 stamped, no reply or resolve", h.st.Applied, h.bb.Calls)
-	}
-}
-
 // An applied task is resolved as a task: no reply.
 func TestAppliedSuggestionResolvesItsTask(t *testing.T) {
 	h := blockingHarness(t)

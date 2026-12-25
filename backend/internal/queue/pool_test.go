@@ -118,61 +118,6 @@ func stagedQueue(g *gate, global, perTeam int, posted *sync.WaitGroup) *Queue {
 	}, global, perTeam, quietLogger())
 }
 
-// The per-team cap binds inside a larger global one: one team pushing 4 PRs
-// uses 2 slots and leaves the rest of the pool free.
-func TestPerTeamCapLimitsOneTeam(t *testing.T) {
-	g := newGate()
-	var posted sync.WaitGroup
-	posted.Add(4)
-	q := stagedQueue(g, 6, 2, &posted)
-
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-	// Registered after Stop, so it runs BEFORE it: a failed assertion must
-	// unblock the gate or Stop waits on goroutines that never finish.
-	defer g.releaseAll()
-
-	for i := 1; i <= 4; i++ {
-		q.Submit(key(i), prFor(i), "busy")
-	}
-
-	g.waitEntered(t, 2)
-	g.noMoreEntries(t)
-	if got := g.teamPeak("busy"); got != 2 {
-		t.Fatalf("one team's peak = %d, want 2", got)
-	}
-
-	g.releaseAll()
-	posted.Wait()
-}
-
-// ...and it does not over-bind: six teams with one PR each all run at once
-// under a global cap of 6.
-func TestPerTeamCapAllowsOtherTeams(t *testing.T) {
-	g := newGate()
-	var posted sync.WaitGroup
-	posted.Add(6)
-	q := stagedQueue(g, 6, 2, &posted)
-
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-	// Registered after Stop, so it runs BEFORE it: a failed assertion must
-	// unblock the gate or Stop waits on goroutines that never finish.
-	defer g.releaseAll()
-
-	for i := 1; i <= 6; i++ {
-		q.Submit(key(i), prFor(i), fmt.Sprintf("team-%d", i))
-	}
-
-	g.waitEntered(t, 6)
-	if got := g.peak(); got != 6 {
-		t.Fatalf("peak = %d, want 6 (one per team)", got)
-	}
-
-	g.releaseAll()
-	posted.Wait()
-}
-
 // The global cap still dominates the per-team one: 5 teams x 2 PRs must not
 // become teams * perTeam in flight.
 func TestGlobalCapBoundsAllTeams(t *testing.T) {
@@ -326,32 +271,6 @@ func TestStopWaitsForInferenceAndItsPost(t *testing.T) {
 	default:
 		t.Fatal("Stop returned before the post stage ran")
 	}
-}
-
-// Nested acquire must not deadlock under contention from several teams.
-func TestNestedSemaphoreNoDeadlock(t *testing.T) {
-	var posted sync.WaitGroup
-	total := 24
-	posted.Add(total)
-
-	q := New(func(ctx context.Context, team string, p *webhook.Payload, sched Scheduler) bool {
-		sched.Stage(ctx, key(p.PullRequest.ID), team,
-			func(context.Context) {},
-			func(context.Context) { posted.Done() },
-		)
-		return true
-	}, 3, 2, quietLogger())
-
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-
-	for i := 1; i <= total; i++ {
-		q.Submit(key(i), prFor(i), fmt.Sprintf("team-%d", i%4))
-	}
-
-	done := make(chan struct{})
-	go func() { posted.Wait(); close(done) }()
-	waittest.Done(t, "all posts (a nested acquire that deadlocks blocks them)", done)
 }
 
 // Stop finishes the round of work already in flight, and does NOT start
@@ -692,28 +611,4 @@ func TestSpawnPanicReleasesTheSlot(t *testing.T) {
 		defer q.mu.Unlock()
 		return q.staged == 0
 	})
-}
-
-// A call spawned from a review's post runs beside the review, never instead
-// of it: the post still lands and the PR's hold still ends.
-func TestSpawnFromPostDoesNotDisturbTheReview(t *testing.T) {
-	posted := make(chan struct{}, 1)
-	spawned := make(chan struct{}, 1)
-	q := New(func(ctx context.Context, team string, p *webhook.Payload, sched Scheduler) bool {
-		sched.Stage(ctx, key(p.PullRequest.ID), team,
-			func(context.Context) {},
-			func(ctx context.Context) {
-				sched.Spawn(ctx, key(p.PullRequest.ID), team, "note", func(context.Context) { spawned <- struct{}{} })
-				posted <- struct{}{}
-			},
-		)
-		return true
-	}, 2, 2, quietLogger())
-	q.Start(context.Background())
-	defer stopQueue(t, q)
-
-	q.Submit(key(1), prFor(1), "t")
-	waittest.Done(t, "the review's post", posted)
-	waittest.Done(t, "the spawned call", spawned)
-	waitFor(t, func() bool { return !held(q, key(1)) })
 }

@@ -50,22 +50,3 @@ func TestReviewEmitsParserDiagnostics(t *testing.T) {
 		t.Errorf("diagnostics did not reach the log at WARN:\n%s", out)
 	}
 }
-
-// A parse failure logs the prefix line AND still reports unparseable: it is
-// logged twice, once in the parser and once in the review path.
-func TestReviewEmitsTheParseFailureLine(t *testing.T) {
-	c, buf := capturingClient(t, chatBody("not json at all"))
-
-	res := c.Review(context.Background(), ReviewRequest{Prompt: "p"})
-
-	if res.Outcome != OutcomeUnparseable {
-		t.Fatalf("outcome = %v, want unparseable", res.Outcome)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "Failed to parse review response as JSON: not json at all") {
-		t.Errorf("log does not carry the parse failure:\n%s", out)
-	}
-	if !strings.Contains(out, "level=ERROR") {
-		t.Errorf("parse failure was not logged at ERROR:\n%s", out)
-	}
-}

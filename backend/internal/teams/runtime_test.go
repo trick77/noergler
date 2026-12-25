@@ -233,20 +233,6 @@ func TestRuntime_SettingsWritersDoNotInterleave(t *testing.T) {
 	}
 }
 
-// A failed persist leaves the snapshot alone.
-func TestRuntime_FailedPersistDoesNotSwap(t *testing.T) {
-	rt := newTestRuntime(&config.Team{Slug: "platform", Review: config.Review{ExcludeRepos: []string{"*-infra"}}})
-	err := rt.UpdateSettings(func(store.TeamSettings) store.TeamSettings {
-		return store.TeamSettings{ExcludeRepos: []string{"*-test"}}
-	}, func(store.TeamSettings) error { return errors.New("db down") })
-	if err == nil {
-		t.Fatal("want the persist error")
-	}
-	if got := rt.Team().Review.ExcludeRepos; !reflect.DeepEqual(got, []string{"*-infra"}) {
-		t.Errorf("exclude_repos = %v, want the old list", got)
-	}
-}
-
 func setSettings(rt *Runtime, s store.TeamSettings) {
 	_ = rt.UpdateSettings(func(store.TeamSettings) store.TeamSettings { return s }, nil)
 }

@@ -88,9 +88,7 @@ func TestRecentAttemptsCapsTheLimitAtAHundred(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	upsert(t, s, key, "c1")
-	for range maxAttempts + 1 {
-		attempt(t, s, key, "ok", "", nil)
-	}
+	addAttempts(t, s, maxAttempts+1)
 	for _, limit := range []int{0, maxAttempts + 1} {
 		if rows, err := s.RecentAttempts(ctx, "", AttemptsAll, limit); err != nil || len(rows) != maxAttempts {
 			t.Errorf("limit %d returned %d rows, %v, want %d", limit, len(rows), err, maxAttempts)
