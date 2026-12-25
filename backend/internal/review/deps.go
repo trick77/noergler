@@ -64,9 +64,10 @@ type BitbucketClient interface {
 	PostInlineTask(ctx context.Context, project, repo string, prID int, file string, line int, rng bitbucket.Range, body string) (int, error)
 	ResolveTask(ctx context.Context, project, repo string, prID, commentID int) error
 	DefaultBranch(ctx context.Context, project, repo string) (string, error)
-	// SearchCode serves the two code searches a review may make: unchanged
-	// callers (references.go) and the rules files below the root
-	// (nestedagents.go).
+	// SearchCode serves the two code searches a review's code may make,
+	// unchanged callers (references.go) and the rules files below the root
+	// (nestedagents.go), and the model's search_code tool
+	// (contexttools.go, at most maxContextSearches more).
 	SearchCode(ctx context.Context, query string, limit int) ([]bitbucket.CodeHit, bool, error)
 }
 

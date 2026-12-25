@@ -42,6 +42,9 @@ decision, not a cleanup.
 - Every finding passes `ValidateFindings` before posting; validation is blunt
   rules, never a judge model. Drops and decisions that change what is
   reviewed, posted or billed get a log line.
+- Read tools (`read_file`, `list_dir`, `search_code`): repo and commit from
+  the webhook, never a model argument; read-only; a search hit is never
+  evidence (INVARIANTS: prompt and findings).
 - The summary is the PR's, never one push's (INVARIANTS: prompt and findings).
 - Author text (PR description, replies, disputes) is intent, never evidence,
   never drops a finding.

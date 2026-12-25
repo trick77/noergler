@@ -12,6 +12,12 @@ an incident or an eval run: read the reason before relaxing a rule.
   as log lines only, a PR could talk its way past its limit, and the money
   was missing from the dashboard. One banner, not a reply per refusal: a
   thread of "limit reached" answers is noise the summary already says.
+- Cost cap between tool rounds ends in a final round, not an abort (decided,
+  2026-12-25): the rounds so far are paid, and an abort would buy nothing
+  with them. The price is one last call above the cap. Rounds sent again in
+  full: at worst four times a single call's input where the profile does not
+  read the cache on a continuation (Sol does), hence hard limits per loop
+  and not the cap alone.
 - Every call streams (user, 2026-11-06, LiteLLM timeouts stay where they
   are): the gateway cuts a connection that carries no byte for 300 s, and a
   call without streaming sends nothing until the whole answer is written, so
@@ -56,8 +62,32 @@ an incident or an eval run: read the reason before relaxing a rule.
   verdict on what the review cannot see), the model sorting unmet from
   "outside the PR" (the same judgement that failed), a quote rule for ❌
   (an absence has nothing to quote; the changed line passes it). A count
-  ("2 of 4") needs a total only the model gives. Loading files outside the
-  diff would add ✅ lines, not prevent a wrong one; not built.
+  ("2 of 4") needs a total only the model gives. A line from a file outside
+  the diff would add ✅ lines, not prevent a wrong one: one read through a
+  tool proves no requirement.
+- Read tools (user, 2026-12-25: best possible findings at manageable cost):
+  the model could not see the definition of what a changed line calls, its
+  types or its tests, so it guessed or stayed silent. The corpus cases
+  `cross-file-stale-caller` and `unchanged-caller-units` show the bound: each
+  bug reads as one only against a line of another file. What the prompt
+  carries by code (cross-file section, caller search) covers callers of a
+  changed name, not the other direction.
+- A tool loop, not a JSON "which files do you need" pass: such a pass thinks
+  once, before it has seen anything, and is paid even when nothing is
+  needed. A loop follows A to B, and a model that suspects nothing answers
+  in its first call.
+- Search hits never evidence: the search reads the default branch, which may
+  differ from the PR's head in the very line quoted. `read_file` reads the
+  head. Lines read are never anchors: Bitbucket anchors diff lines only, and
+  a finding must be about what the PR changes.
+- No judge or verification call with the tools (decided, 2026-12-25): the
+  blunt rules stay the only check; a line read makes one more quote
+  checkable, by code.
+- `REVIEW_CONTEXT_TOOLS` is a switch, on by default (approved, 2026-12-25):
+  the way back without a release if cost or findings disappoint, and what
+  an eval comparison with and without the tools needs. That
+  measurement is still owed: no run shows yet what the tools do to the
+  findings or the cost.
 - Screenshots summary only: an image has no line to anchor on and nothing
   `ValidateFindings` can quote; checking a visual claim would take a judge
   model. Pixel diff and crop in code: vision models miss small differences
@@ -421,7 +451,8 @@ an incident or an eval run: read the reason before relaxing a rule.
   default branch only, which is exactly where a file the PR does not change
   stands as the PR sees it, when the PR goes there. One OR query for all
   names (the syntax takes 9 expressions, 250 characters), not one per name:
-  the user asked for no burst of searches from one review (2026-11-20).
+  searches are budgeted per review, two by code and two by the model (user,
+  2026-12-25), since each holds the single worker.
 - Nested rules files by one code search, not by probing each ancestor: a
   Java PR's package dirs (`src/main/java/com/...`) passed the 50-probe cap
   and the footer said "not every directory checked" on most such PRs,
@@ -466,6 +497,14 @@ an incident or an eval run: read the reason before relaxing a rule.
 - Q&A staged: a tool loop is up to four gateway calls of the call timeout
   each (`REVIEW_INFERENCE_CALL_TIMEOUT`, 10m by default), which
   inline would hold the Bitbucket worker for every team's PRs.
+- Read tools on the worker, not in the loop's pool slot: they are Bitbucket
+  calls, and from the pool several reviews would read at once. So the loop
+  stops at such a call and is staged again: at worst 3 worker passes and 12
+  requests more a review, instead of a worker held through the model's
+  thinking.
+- Read tools go before the older mention tools on a large PR: 12 results
+  need 34 000 tokens, a settings answer 4000. One headroom for all would
+  take "why was this not reviewed" away from every large PR.
 - Mention tools read-only but the language and the stop: a write tool is a
   setting any commenter, or any injection the model reads, could change.
   The writes are the commenter's own language and a stop of this PR, and
@@ -513,7 +552,8 @@ an incident or an eval run: read the reason before relaxing a rule.
 - A mention writes no attempt: it is a Q&A answer, not a review, and the
   dashboard feed means "what was reviewed".
 - No content in the plan: a review waiting for a slot holds one prompt, not a
-  PR's files.
+  PR's files. The tool history is the exception a loop cannot do without;
+  the headroom bounds it.
 - Team semaphore first: the other order holds a global slot while queuing for
   a team slot and deadlocks.
 - `Queue.Stop` fixpoint: holds are released by inference goroutines already
