@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -39,8 +40,11 @@ type runDetailBody struct {
 	// Cost is the run's, or the attempt's for a billed call with no run.
 	Cost *string `json:"cost_usd"`
 
-	Run      *runFactsBody `json:"run"`
+	Run *runFactsBody `json:"run"`
+	// Call is the whole run's (totalCall), Calls its gateway rounds in order,
+	// one for a review without tools.
 	Call     *callBody     `json:"call"`
+	Calls    []callBody    `json:"calls"`
 	Findings []findingBody `json:"findings"`
 	Fixed    []findingBody `json:"fixed"`
 
@@ -78,7 +82,7 @@ func runFacts(f *store.RunFacts) *runFactsBody {
 	}
 }
 
-// callBody is the llm_calls row. Every nil is "the gateway did not send it",
+// callBody is an llm_calls row, or a run's rows as one. Every nil is "the gateway did not send it",
 // which the page shows as absent, never as zero.
 type callBody struct {
 	Profile             string   `json:"profile"`
@@ -105,6 +109,80 @@ type callBody struct {
 	HeadersMS           *int64   `json:"headers_ms"`
 	TotalMS             *int64   `json:"total_ms"`
 	Warnings            []string `json:"warnings"`
+}
+
+func callBodyOf(c store.LLMCall) callBody {
+	b := callBody{
+		Profile: c.Profile, Model: c.Model, Deployment: c.Deployment, ReasoningSent: c.ReasoningSent,
+		FinishReason: c.FinishReason, CallID: c.CallID, LiteLLMVersion: c.GatewayVer,
+		InputTokens: c.InputTokens, InputUncachedTokens: c.InputUncachedTokens,
+		CacheReadTokens: c.CacheReadTokens, CacheWriteTokens: c.CacheWriteTokens,
+		OutputTokens: c.OutputTokens, ReasoningTokens: c.ReasoningTokens,
+		Cost: usd(c.CostNanoUSD), CostInput: usd6(c.CostInputNanoUSD),
+		CostCacheRead: usd6(c.CostCacheReadNanoUSD), CostCacheWrite: usd6(c.CostCacheWriteNanoUSD),
+		CostOutput: usd6(c.CostOutputNanoUSD), CostReasoning: usd6(c.CostReasoningNanoUSD),
+		CostToolUsage: usd6(c.CostToolUsageNanoUSD), KeySpend: usd(c.KeySpendNanoUSD),
+		HeadersMS: c.HeadersMS, TotalMS: c.TotalMS, Warnings: c.Warnings,
+	}
+	if b.Warnings == nil {
+		b.Warnings = []string{}
+	}
+	return b
+}
+
+// totalCall is a run's gateway rounds (at least one) as one call: tokens,
+// cost lanes and times summed, the rest the last round's, which wrote the
+// review. A lane is nil only when no round had it; the cost is nil as soon
+// as one round is unpriced (inference.SumCosts), because a partial sum would
+// read as the price. The key spend is a gauge: the last reading, never a
+// sum. Every round's warnings are kept, each once.
+func totalCall(rounds []store.LLMCall) store.LLMCall {
+	out := rounds[len(rounds)-1]
+	if len(rounds) == 1 {
+		return out
+	}
+	sum := func(lane func(store.LLMCall) *int64) *int64 {
+		var total *int64
+		for _, r := range rounds {
+			v := lane(r)
+			if v == nil {
+				continue
+			}
+			if total == nil {
+				total = new(int64)
+			}
+			*total += *v
+		}
+		return total
+	}
+	out.InputTokens = sum(func(c store.LLMCall) *int64 { return c.InputTokens })
+	out.InputUncachedTokens = sum(func(c store.LLMCall) *int64 { return c.InputUncachedTokens })
+	out.CacheReadTokens = sum(func(c store.LLMCall) *int64 { return c.CacheReadTokens })
+	out.CacheWriteTokens = sum(func(c store.LLMCall) *int64 { return c.CacheWriteTokens })
+	out.OutputTokens = sum(func(c store.LLMCall) *int64 { return c.OutputTokens })
+	out.ReasoningTokens = sum(func(c store.LLMCall) *int64 { return c.ReasoningTokens })
+	out.CostInputNanoUSD = sum(func(c store.LLMCall) *int64 { return c.CostInputNanoUSD })
+	out.CostCacheReadNanoUSD = sum(func(c store.LLMCall) *int64 { return c.CostCacheReadNanoUSD })
+	out.CostCacheWriteNanoUSD = sum(func(c store.LLMCall) *int64 { return c.CostCacheWriteNanoUSD })
+	out.CostOutputNanoUSD = sum(func(c store.LLMCall) *int64 { return c.CostOutputNanoUSD })
+	out.CostReasoningNanoUSD = sum(func(c store.LLMCall) *int64 { return c.CostReasoningNanoUSD })
+	out.CostToolUsageNanoUSD = sum(func(c store.LLMCall) *int64 { return c.CostToolUsageNanoUSD })
+	out.HeadersMS = sum(func(c store.LLMCall) *int64 { return c.HeadersMS })
+	out.TotalMS = sum(func(c store.LLMCall) *int64 { return c.TotalMS })
+
+	out.CostNanoUSD = sum(func(c store.LLMCall) *int64 { return c.CostNanoUSD })
+	out.Warnings = nil
+	for _, r := range rounds {
+		if r.CostNanoUSD == nil {
+			out.CostNanoUSD = nil
+		}
+		for _, w := range r.Warnings {
+			if !slices.Contains(out.Warnings, w) {
+				out.Warnings = append(out.Warnings, w)
+			}
+		}
+	}
+	return out
 }
 
 type findingBody struct {
@@ -181,24 +259,13 @@ func (d Deps) prRunDetail(w http.ResponseWriter, r *http.Request) {
 	if det.Run != nil {
 		body.Cost = usd(det.Run.CostNanoUSD)
 	}
-	// The last round: the call that wrote the review.
-	if n := len(det.Calls); n > 0 {
-		c := det.Calls[n-1]
-		body.Call = &callBody{
-			Profile: c.Profile, Model: c.Model, Deployment: c.Deployment, ReasoningSent: c.ReasoningSent,
-			FinishReason: c.FinishReason, CallID: c.CallID, LiteLLMVersion: c.GatewayVer,
-			InputTokens: c.InputTokens, InputUncachedTokens: c.InputUncachedTokens,
-			CacheReadTokens: c.CacheReadTokens, CacheWriteTokens: c.CacheWriteTokens,
-			OutputTokens: c.OutputTokens, ReasoningTokens: c.ReasoningTokens,
-			Cost: usd(c.CostNanoUSD), CostInput: usd6(c.CostInputNanoUSD),
-			CostCacheRead: usd6(c.CostCacheReadNanoUSD), CostCacheWrite: usd6(c.CostCacheWriteNanoUSD),
-			CostOutput: usd6(c.CostOutputNanoUSD), CostReasoning: usd6(c.CostReasoningNanoUSD),
-			CostToolUsage: usd6(c.CostToolUsageNanoUSD), KeySpend: usd(c.KeySpendNanoUSD),
-			HeadersMS: c.HeadersMS, TotalMS: c.TotalMS, Warnings: c.Warnings,
-		}
-		if body.Call.Warnings == nil {
-			body.Call.Warnings = []string{}
-		}
+	body.Calls = make([]callBody, 0, len(det.Calls))
+	for _, c := range det.Calls {
+		body.Calls = append(body.Calls, callBodyOf(c))
+	}
+	if len(det.Calls) > 0 {
+		c := callBodyOf(totalCall(det.Calls))
+		body.Call = &c
 	}
 	// Full finding text behind a token: no cache keeps a copy.
 	w.Header().Set("Cache-Control", "no-store")

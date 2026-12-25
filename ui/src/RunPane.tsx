@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { RunCall, RunDetail, RunFinding } from "./api";
+import type { RunCall, RunDetail, RunFinding, RunPipeline } from "./api";
 import {
   commitRange,
   duration,
@@ -20,6 +20,7 @@ import {
   prUrl,
   runKindWord,
   when,
+  type Tone,
 } from "./format";
 import {
   ComplianceCard,
@@ -49,6 +50,7 @@ import {
   table,
   td,
   tdNum,
+  tdTag,
   th,
   thNum,
 } from "./ui";
@@ -242,7 +244,7 @@ export function RunPane({
       >
         {tab === "overview" && <Overview d={d} />}
         {tab === "findings" && <Findings d={d} pr={pr} />}
-        {tab === "cost" && <CostTab call={call} />}
+        {tab === "cost" && <CostTab d={d} />}
         {tab === "input" && <InputTab p={d.detail} />}
       </Tabs>
     </>
@@ -455,13 +457,121 @@ function Seg({
   return <div className={"h-full " + cls} style={{ flex: v }} title={title} />;
 }
 
-function CostTab({ call }: { call: RunCall | null }) {
+/** RoundsCard is each gateway call of a review that used the tools; the
+ *  cards above it hold their totals. */
+function RoundsCard({ calls }: { calls: RunCall[] }) {
   const { t } = useTranslation();
+  const tokens = (v: number | null) => (
+    <td className={tdNum + (v === null ? " italic text-faint" : "")}>
+      {v === null ? t("run.absent") : num(v)}
+    </td>
+  );
+  return (
+    <Card title={t("run.roundsTitle")}>
+      <TableScroll>
+        <table className={table}>
+          <thead>
+            <tr>
+              <th className={th}>{t("run.round")}</th>
+              <th className={thNum}>{t("run.input")}</th>
+              <th className={thNum}>{t("run.laneCacheRead")}</th>
+              <th className={thNum}>{t("run.output")}</th>
+              <th className={thNum}>{t("run.cost")}</th>
+              <th className={thNum}>{t("run.roundTime")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {calls.map((c, i) => (
+              <tr key={i}>
+                <td className={td}>{i + 1}</td>
+                {tokens(c.input_tokens)}
+                {tokens(c.cache_read_tokens)}
+                {tokens(c.output_tokens)}
+                <td className={tdNum}>{money(c.cost_usd)}</td>
+                <td className={tdNum}>{duration(c.total_ms)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
+    </Card>
+  );
+}
+
+type ToolCall = NonNullable<RunPipeline["tool_calls"]>[number];
+
+const toolTone: Record<ToolCall["outcome"], Tone> = {
+  ok: "ok",
+  truncated: "skip",
+  shown: "none",
+  not_found: "none",
+  refused: "skip",
+  error: "fail",
+};
+
+/** ToolCallsCard is what the model asked to read, never what it got. An
+ *  outcome a newer binary wrote prints as its code, capitalised like every
+ *  pill word. */
+function ToolCallsCard({ calls }: { calls: ToolCall[] }) {
+  const { t } = useTranslation();
+  return (
+    <Card title={t("run.toolCallsTitle")}>
+      <TableScroll>
+        <table className={table}>
+          <thead>
+            <tr>
+              <th className={th + " w-px"}>{t("run.tool")}</th>
+              <th className={th}>{t("run.toolTarget")}</th>
+              <th className={th + " w-px"}>{t("run.result")}</th>
+              <th className={thNum + " w-px"}>{t("run.tokens")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {calls.map((c, i) => {
+              const code = c.outcome.replaceAll("_", " ");
+              return (
+                <tr key={i}>
+                  <td className={tdTag}>{c.tool}</td>
+                  {/* anywhere, not break-word: only it lets a long path
+                      shrink its column. The floor keeps it readable on a
+                      phone, where the table scrolls. */}
+                  <td className={td + " min-w-[180px]"}>
+                    <code className="font-mono text-[12.5px] wrap-anywhere">
+                      {c.target || "—"}
+                    </code>
+                  </td>
+                  <td className={td}>
+                    <Pill tone={toolTone[c.outcome] ?? "none"}>
+                      {t(`run.toolOutcome.${c.outcome}`, {
+                        defaultValue:
+                          code.charAt(0).toUpperCase() + code.slice(1),
+                      })}
+                    </Pill>
+                  </td>
+                  <td className={tdNum}>{num(c.tokens)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </TableScroll>
+    </Card>
+  );
+}
+
+function CostTab({ d }: { d: RunDetail }) {
+  const { t } = useTranslation();
+  const call = d.call;
+  const rounds = d.calls ?? [];
+  const toolCalls = d.detail?.tool_calls ?? [];
   if (call === null) {
     return (
-      <Card>
-        <Empty>{t("run.noCall")}</Empty>
-      </Card>
+      <>
+        <Card>
+          <Empty>{t("run.noCall")}</Empty>
+        </Card>
+        {toolCalls.length > 0 && <ToolCallsCard calls={toolCalls} />}
+      </>
     );
   }
   const absent = t("run.absent");
@@ -730,7 +840,12 @@ function CostTab({ call }: { call: RunCall | null }) {
             }
           />
         </dl>
+        {d.detail?.tools_off && toolCalls.length === 0 && (
+          <Note>{t("run.toolsOff", { reason: d.detail.tools_off })}</Note>
+        )}
       </Card>
+      {rounds.length > 1 && <RoundsCard calls={rounds} />}
+      {toolCalls.length > 0 && <ToolCallsCard calls={toolCalls} />}
     </>
   );
 }

@@ -629,6 +629,120 @@ describe("RunPane", () => {
     }
   });
 
+  const call = detail.call as NonNullable<RunDetail["call"]>;
+
+  // A review with tools: the totals stay, each round and each read the
+  // model asked for is listed under them.
+  it("lists the rounds and the tool calls", async () => {
+    window.history.replaceState({}, "", `/${RUN}#cost`);
+    serve(RUN, {
+      ...detail,
+      calls: [
+        {
+          ...call,
+          input_tokens: 11000,
+          cache_read_tokens: null,
+          output_tokens: 130,
+          cost_usd: "0.018",
+          total_ms: 8000,
+        },
+        {
+          ...call,
+          input_tokens: 30210,
+          output_tokens: 2700,
+          cost_usd: null,
+          total_ms: 50420,
+        },
+      ],
+      detail: {
+        ...record,
+        stages: [
+          { name: "queued", ms: 100 },
+          { name: "gateway", ms: 8000 },
+          { name: "tools", ms: 900 },
+          { name: "queued", ms: 200 },
+          { name: "gateway", ms: 50420 },
+        ],
+        tool_calls: [
+          {
+            tool: "read_file",
+            target: "a.go:1-80",
+            outcome: "ok",
+            tokens: 912,
+          },
+          {
+            tool: "search_code",
+            target: "RetryPolicy",
+            outcome: "not_found",
+            tokens: 9,
+          },
+          { tool: "list_dir", target: "", outcome: "rate_limited", tokens: 0 },
+        ],
+        // A reason never contradicts the calls that were made.
+        tools_off: "no room",
+      },
+    });
+    render(<RunPane token={TOK} n={2} />);
+
+    const rows = (title: string) =>
+      [
+        ...(screen
+          .getByRole("heading", { name: title })
+          .closest("section")
+          ?.querySelectorAll("tbody tr") ?? []),
+      ].map((r) => [...r.children].map((c) => c.textContent));
+    await screen.findByRole("heading", { name: "Rounds" });
+    expect(rows("Rounds")).toEqual([
+      ["1", "11'000", "not sent", "130", "$0.02", "8.0s"],
+      ["2", "30'210", "28'416", "2'700", "unpriced", "50.4s"],
+    ]);
+    // An outcome this build does not know still reads as a pill word.
+    expect(rows("Tool calls")).toEqual([
+      ["read_file", "a.go:1-80", "OK", "912"],
+      ["search_code", "RetryPolicy", "Not found", "9"],
+      ["list_dir", "—", "Rate limited", "0"],
+    ]);
+    expect(screen.queryByText(/Reviewed in one call/)).toBeNull();
+
+    // On the timeline a repeated stage carries its round.
+    fireEvent.click(screen.getByRole("tab", { name: /Overview/ }));
+    expect(screen.getByTitle("AI Gateway call 2: 50.4s")).toBeDefined();
+    expect(screen.getByTitle("Tools: 900ms")).toBeDefined();
+  });
+
+  it("shows no rounds and no tool calls for a single call", async () => {
+    window.history.replaceState({}, "", `/${RUN}#cost`);
+    serve(RUN, { ...detail, calls: [call], detail: record });
+    render(<RunPane token={TOK} n={2} />);
+
+    expect(
+      await screen.findByRole("heading", { name: "AI Gateway call" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Rounds" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Tool calls" })).toBeNull();
+    expect(screen.queryByText(/Reviewed in one call/)).toBeNull();
+  });
+
+  it("says why a review ran without tools", async () => {
+    window.history.replaceState({}, "", `/${RUN}#cost`);
+    serve(RUN, {
+      ...detail,
+      calls: [call],
+      detail: {
+        ...record,
+        tools_off: "the model's profile has no tool support",
+      },
+    });
+    render(<RunPane token={TOK} n={2} />);
+
+    expect(
+      await screen.findByText(
+        "Reviewed in one call: the model's profile has no tool support",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Tool calls" })).toBeNull();
+  });
+
   // Arrow keys move along the strip, wrapping, and the hash follows.
   it("moves between tabs with the arrow keys", async () => {
     serve(RUN, detail);

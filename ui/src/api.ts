@@ -305,7 +305,12 @@ export interface RunDetail {
   created_at: string;
   cost_usd: string | null;
   run: RunFacts | null;
+  /** The run's gateway rounds as one call: tokens, lanes and times summed,
+   *  the rest the last round's. */
   call: RunCall | null;
+  /** Each gateway round, in order: one for a review without tools. Absent
+   *  from an older server. */
+  calls?: RunCall[];
   findings: RunFinding[];
   fixed: RunFinding[];
   bitbucket_url: string;
@@ -468,6 +473,18 @@ export interface RunPipeline {
   }[];
   /** Requests per upstream, by name. */
   http: { upstream: string; calls: number }[];
+  /** The repository reads the model asked for, in order. Absent when it
+   *  asked for none, and on records from before the tools. */
+  tool_calls?: {
+    tool: string;
+    /** The path (with its lines) or the search query. */
+    target: string;
+    outcome: "ok" | "truncated" | "shown" | "not_found" | "refused" | "error";
+    /** The size of the result the model got. */
+    tokens: number;
+  }[];
+  /** Why the review ran without the tools: the server's text. */
+  tools_off?: string;
   /** The review's blocking rules and every claim the model made on one.
    *  Absent on records from before it was recorded. */
   blocking?: {
