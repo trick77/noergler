@@ -390,18 +390,27 @@ func main() {
 		w.Header().Set("x-litellm-response-cost", "0")
 		message := map[string]any{"role": "assistant", "content": content}
 		finish := "stop"
-		// A Q&A with tools on offer: one round asking for pr_status, then the
-		// answer quoting what the tool returned, so the log shows the loop.
-		if len(req.Tools) > 0 || hasToolResult(req.Messages) {
-			if result, ok := lastToolResult(req.Messages); ok {
-				answer, _ := json.Marshal(map[string]any{"answer": "pr_status said: " + result})
-				message["content"] = string(answer)
-			} else {
-				message["content"] = ""
-				message["tool_calls"] = []any{map[string]any{"id": "call_1", "type": "function",
-					"function": map[string]any{"name": "pr_status", "arguments": "{}"}}}
-				finish = "tool_calls"
+		callTool := func(name, arguments string) {
+			message["content"] = ""
+			message["tool_calls"] = []any{map[string]any{"id": "call_1", "type": "function",
+				"function": map[string]any{"name": name, "arguments": arguments}}}
+			finish = "tool_calls"
+		}
+		result, answered := lastToolResult(req.Messages)
+		switch {
+		case len(req.ResponseFormat) > 0:
+			// A review with tools on offer: one round reading a file the diff
+			// does not show, then the canned review.
+			if len(req.Tools) > 0 && !answered {
+				callTool("read_file", `{"path": "AGENTS.md"}`)
 			}
+		case answered:
+			// A Q&A: one round asking for pr_status, then the answer quoting
+			// what the tool returned, so the log shows the loop.
+			answer, _ := json.Marshal(map[string]any{"answer": "pr_status said: " + result})
+			message["content"] = string(answer)
+		case len(req.Tools) > 0:
+			callTool("pr_status", "{}")
 		}
 		if tc, ok := message["tool_calls"].([]any); ok {
 			for i, c := range tc {
@@ -910,13 +919,8 @@ type chatMessage = struct {
 	Content any    `json:"content"`
 }
 
-func hasToolResult(msgs []chatMessage) bool {
-	_, ok := lastToolResult(msgs)
-	return ok
-}
-
 // lastToolResult is the content of the last tool message, if the history
-// has one: the fake answers a Q&A once its tool has run.
+// has one: the fake answers once its tool has run.
 func lastToolResult(msgs []chatMessage) (string, bool) {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "tool" {

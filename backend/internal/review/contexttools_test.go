@@ -316,10 +316,25 @@ func TestSearchCodeScopeIsTheCodes(t *testing.T) {
 		"Touch NOT repo:my-repo":          "Touch",
 		"Touch -project:PROJ":             "Touch",
 		"Touch\u00a0project:OTHER":        "Touch",
-		"(repo:secret OR Touch)":          "( OR Touch)",
+		"(repo:secret OR Touch)":          "Touch",
 		`"Touch me`:                       "Touch me",
 		"Touch NOT":                       "Touch",
 		"myrepo:x":                        "myrepo:x",
+		"Touch\vproject:OTHER":            "Touch",
+		// An operator puts the terms in one group: the scope binds to all.
+		"Touch OR Hold":                   "(Touch OR Hold)",
+		"(Touch OR Hold)":                 "(Touch OR Hold)",
+		"NOT Touch":                       "(NOT Touch)",
+		"(Touch OR Hold) AND (a OR b)":    "((Touch OR Hold) AND (a OR b))",
+		"Touch) OR (Hold":                 "(Touch OR Hold)",
+		"((Touch OR Hold)":                "(Touch OR Hold)",
+		"Touch OR project:OTHER OR Hold":  "(Touch OR Hold)",
+		"Touch OR (repo:secret) OR Hold":  "(Touch OR Hold)",
+		"Touch AND NOT (project:OTHER)":   "Touch",
+		`"Touch OR (Hold"`:                `"Touch OR (Hold"`,
+		`Touch OR path:"my dir" OR "a b"`: `(Touch OR path:"my dir" OR "a b")`,
+		"Touch()":                         "Touch",
+		"Touch or Hold":                   "Touch or Hold",
 	}
 	for query, want := range cases {
 		h, ct, _ := contextHarness(t)
@@ -328,7 +343,7 @@ func TestSearchCodeScopeIsTheCodes(t *testing.T) {
 			t.Errorf("%q searched %q, want %q", query, h.bb.Searches, want+scope)
 		}
 	}
-	for _, query := range []string{"", "  ", "project:X repo:y", "NOT repo:y", `""`} {
+	for _, query := range []string{"", "  ", "project:X repo:y", "NOT repo:y", `""`, "()", "(repo:y OR project:X)", "OR"} {
 		h, ct, _ := contextHarness(t)
 		callContext(t, ct, "search_code", map[string]any{"query": query})
 		if len(h.bb.Searches) != 0 || lastCall(t, ct).Outcome != toolRefused {
@@ -353,12 +368,77 @@ func TestSearchCodeResult(t *testing.T) {
 	if len(ct.EvidenceLines()) != 0 || len(ct.ReadFiles()) != 0 {
 		t.Error("search text is evidence")
 	}
-	h.bb.searchHits = h.bb.searchHits[:2]
-	if got := callContext(t, ct, "search_code", map[string]any{"query": "Touch"}); got != "no hits" {
-		t.Errorf("foreign hits only: %q", got)
-	}
-	if len(ct.Calls()) != 2 || strings.Count(logs.String(), "\n") != 2 {
+	if len(ct.Calls()) != 1 || strings.Count(logs.String(), "\n") != 1 {
 		t.Errorf("calls %+v, logs %s", ct.Calls(), logs)
+	}
+}
+
+// morePages is a search that holds further pages.
+type morePages struct{ *fakeBitbucket }
+
+func (b morePages) SearchCode(ctx context.Context, query string, limit int) ([]bitbucket.CodeHit, bool, error) {
+	hits, _, err := b.fakeBitbucket.SearchCode(ctx, query, limit)
+	return hits, true, err
+}
+
+// "no hits" is a claim about the whole repository: an answer that is not
+// complete says so instead.
+func TestSearchCodeWithoutLinesIsOnlyNoHitsWhenComplete(t *testing.T) {
+	foreign := []bitbucket.CodeHit{{Project: "OTHER", Repo: "my-repo", File: "x.go"}}
+	const dropped, pages = "hits outside this repository were dropped", "more pages exist"
+	for name, tc := range map[string]struct {
+		hits    []bitbucket.CodeHit
+		more    bool
+		outcome string
+		says    []string
+	}{
+		"complete":     {nil, false, toolOK, []string{"no hits"}},
+		"foreign":      {foreign, false, toolTruncated, []string{"inconclusive", dropped}},
+		"more":         {nil, true, toolTruncated, []string{"inconclusive", pages}},
+		"foreign+more": {foreign, true, toolTruncated, []string{"inconclusive", dropped, pages}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, ct, _ := contextHarness(t)
+			h.bb.searchHits = tc.hits
+			if tc.more {
+				h.r.bitbucket = morePages{h.bb}
+			}
+			got := callContext(t, ct, "search_code", map[string]any{"query": "Touch"})
+			for _, s := range tc.says {
+				if !strings.Contains(got, s) {
+					t.Errorf("got %q, want %q in it", got, s)
+				}
+			}
+			if (got == "no hits") != (tc.outcome == toolOK) || strings.Contains(got, "x.go") || lastCall(t, ct).Outcome != tc.outcome {
+				t.Errorf("got %q, %+v", got, lastCall(t, ct))
+			}
+		})
+	}
+}
+
+// A target is the model's text: a secret in one reaches the search or the
+// read, never the log or the record. A Bitbucket error repeats the path.
+func TestToolTargetWithholdsSecrets(t *testing.T) {
+	const token = "Xk29fLq8Zr41mNv7Tb63"
+	const secret = "password=" + token
+	h, ct, logs := contextHarness(t)
+	h.bb.fileErr["src1:"+secret] = errors.New("GET /raw/" + secret + ": HTTP 500")
+
+	callContext(t, ct, "search_code", map[string]any{"query": secret})
+	callContext(t, ct, "read_file", map[string]any{"path": secret})
+	// Cut at 200 runes, only the token's start would be left.
+	callContext(t, ct, "search_code", map[string]any{"query": strings.Repeat("a ", 92) + secret})
+
+	if len(h.bb.Searches) != 2 || !strings.HasPrefix(h.bb.Searches[0], secret+" ") || !slices.Contains(h.bb.FileReads, "src1:"+secret) {
+		t.Errorf("searched %q, read %q, want the real target", h.bb.Searches, h.bb.FileReads)
+	}
+	for i, c := range ct.Calls() {
+		if c.Target != "(withheld)" {
+			t.Errorf("call %d recorded as %q", i, c.Target)
+		}
+	}
+	if s := logs.String(); strings.Contains(s, token[:6]) || strings.Count(s, "(withheld)") != 3 || !strings.Contains(s, "error text withheld") {
+		t.Errorf("logs:\n%s", s)
 	}
 }
 

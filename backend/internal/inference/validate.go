@@ -392,9 +392,10 @@ func validateOne(f ReviewFinding, idx diff.AnchorIndex) (DropReason, int) {
 
 // gutterRE is the line-number gutter NumberDiff writes, plus the diff marker
 // after it, in case the model copied the whole rendered line. The removed-line
-// form has a blank gutter, so it is the marker alone. ASCII digits on
-// purpose: the gutter is ours, never the file's text.
-var gutterRE = regexp.MustCompile(`^\s*[0-9]+ [ +]`)
+// form has a blank gutter, so it is the marker alone. A tab after the number
+// is read_file's gutter. ASCII digits on purpose: the gutter is ours, never
+// the file's text.
+var gutterRE = regexp.MustCompile(`^\s*[0-9]+(?:\t| [ +])`)
 
 // isAnnotation reports whether a quoted line is a note or an elision rather
 // than code: `//` or `#` followed by a space (or alone), a `/* … */` with

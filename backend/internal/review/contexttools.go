@@ -74,6 +74,8 @@ const (
 	badToolArguments = "the arguments do not match the tool's schema"
 	badToolPath      = "not a path in the repository: give it from the repository's root, with forward slashes and without \"..\""
 	searchHeading    = "Hits from the default branch, not this PR's head: where to look only, never quote them; read the file with read_file."
+	// searchInconclusive takes the reason.
+	searchInconclusive = "inconclusive: %s. This does not show that the code has no such use."
 )
 
 // contextTools are the read tools of one review or one mention: the PR's
@@ -97,7 +99,7 @@ type contextTools struct {
 // contextToolCall is the record of one call.
 type contextToolCall struct {
 	Tool    string // read_file, list_dir, search_code
-	Target  string // the path (with :start-end when given) or the query, cut to 200 runes
+	Target  string // the path (with :start-end when given) or the query, cut to 200 runes; "(withheld)" for a secret-like one
 	Outcome string // ok, truncated, shown, not_found, refused, error
 	Tokens  int    // size of the result handed to the model
 }
@@ -192,12 +194,17 @@ func (t *contextTools) tool(name string, run func(ctx context.Context, args stri
 			a.outcome = toolRefused
 			a.text = fmt.Sprintf("refused: the limit of %d tool calls is reached; answer with what you have", maxContextToolCalls)
 		}
-		call := contextToolCall{Tool: name, Target: toolTarget(a.target), Outcome: a.outcome, Tokens: t.r.tokens.Count(a.text)}
+		target, withheld := toolTarget(a.target)
+		call := contextToolCall{Tool: name, Target: target, Outcome: a.outcome, Tokens: t.r.tokens.Count(a.text)}
 		t.calls = append(t.calls, call)
 		msg := fmt.Sprintf("%s: tool %s %s: %s (%d tokens)", t.prTag, call.Tool, call.Target, call.Outcome, call.Tokens)
-		if a.err != nil {
+		switch {
+		case a.err != nil && withheld:
+			// A Bitbucket error names the path it was asked for.
+			t.r.log.WarnContext(ctx, msg, logging.Err(fmt.Errorf("error text withheld (HTTP status %d)", bitbucket.Status(a.err))))
+		case a.err != nil:
 			t.r.log.WarnContext(ctx, msg, logging.Err(a.err))
-		} else {
+		default:
 			t.r.log.InfoContext(ctx, msg)
 		}
 		return a.text
@@ -205,15 +212,20 @@ func (t *contextTools) tool(name string, run func(ctx context.Context, args stri
 }
 
 // toolTarget is a target as logged and recorded: the model's own text, so
-// without control characters (a NUL does not store either) and cut.
-func toolTarget(s string) string {
-	s = strings.Map(func(c rune) rune {
+// without control characters (a NUL does not store either) and cut, and
+// withheld when it holds a secret-like token. That is judged before the cut:
+// a token cut short no longer looks like one.
+func toolTarget(s string) (target string, withheld bool) {
+	clean := strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) {
 			return ' '
 		}
 		return c
 	}, s)
-	return lang.TruncateRunes(s, contextTextRunes)
+	if inference.HasSecret(s) || inference.HasSecret(clean) {
+		return "(withheld)", true
+	}
+	return lang.TruncateRunes(clean, contextTextRunes), false
 }
 
 // cleanToolPath is a path argument from the repository's root, "" being the
@@ -408,27 +420,88 @@ func (t *contextTools) listDir(ctx context.Context, args string, limited bool) t
 // included. The scope is the code's to set. No \b: RE2's is ASCII.
 var scopeModifier = regexp.MustCompile(`(^|[\s\p{Zs}(])(?:NOT[\s\p{Zs}]+)?-?(?i:project|repo):(?:"[^"]*"|[^\s\p{Zs}()"]*)`)
 
+// searchToken is one parenthesis, or one word with the quoted phrases in it.
+var searchToken = regexp.MustCompile(`[()]|(?:"[^"]*"|[^ ()"])+`)
+
+// searchOperator reports one of the search's operators, upper case only.
+func searchOperator(w string) bool { return w == "AND" || w == "OR" || w == "NOT" }
+
 // searchTerms is the model's query without any scope and without what would
-// act on the scope appended to it: an operator left at the end, or an
-// unclosed quote.
+// act on the scope appended to it: an operator without an operand, an
+// unclosed quote or an unbalanced parenthesis. Terms with an operator come
+// back in parentheses: appended to a bare `A OR B`, the scope could bind to
+// B alone.
 func searchTerms(query string) string {
-	q := scopeModifier.ReplaceAllString(query, "$1")
+	q := strings.Join(strings.Fields(query), " ")
+	q = scopeModifier.ReplaceAllString(q, "$1")
 	if strings.Count(q, `"`)%2 != 0 {
 		q = strings.ReplaceAll(q, `"`, "")
 	}
-	operator := func(w string) bool { return w == "AND" || w == "OR" || w == "NOT" }
-	words := strings.Fields(q)
-	for len(words) > 0 && operator(words[0]) && words[0] != "NOT" {
-		words = words[1:]
+	tokens := searchToken.FindAllString(q, -1)
+	if !balanced(tokens) {
+		tokens = slices.DeleteFunc(tokens, func(w string) bool { return w == "(" || w == ")" })
 	}
-	for len(words) > 0 && operator(words[len(words)-1]) {
-		words = words[:len(words)-1]
+	tokens = dropDangling(tokens)
+	// The group around everything is set below, where it is needed.
+	for len(tokens) > 1 && tokens[0] == "(" && tokens[len(tokens)-1] == ")" && balanced(tokens[1:len(tokens)-1]) {
+		tokens = tokens[1 : len(tokens)-1]
 	}
-	q = strings.Join(words, " ")
-	if strings.Trim(q, ` "()`) == "" {
+	var b strings.Builder
+	for i, w := range tokens {
+		if i > 0 && w != ")" && tokens[i-1] != "(" {
+			b.WriteByte(' ')
+		}
+		b.WriteString(w)
+	}
+	switch terms := b.String(); {
+	case strings.Trim(terms, ` "()`) == "":
 		return ""
+	case slices.ContainsFunc(tokens, searchOperator):
+		return "(" + terms + ")"
+	default:
+		return terms
 	}
-	return q
+}
+
+// balanced reports whether every parenthesis has its partner.
+func balanced(tokens []string) bool {
+	depth := 0
+	for _, w := range tokens {
+		switch w {
+		case "(":
+			depth++
+		case ")":
+			if depth--; depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// dropDangling removes operators without an operand and empty groups, which
+// a removed scope leaves behind.
+func dropDangling(tokens []string) []string {
+	for i := 0; i < len(tokens); {
+		w := tokens[i]
+		first := i == 0 || tokens[i-1] == "(" || searchOperator(tokens[i-1])
+		last := i == len(tokens)-1 || tokens[i+1] == ")"
+		n := 0
+		switch {
+		case w == "(" && i+1 < len(tokens) && tokens[i+1] == ")":
+			n = 2
+		case searchOperator(w) && last, (w == "AND" || w == "OR") && first:
+			n = 1
+		}
+		if n == 0 {
+			i++
+			continue
+		}
+		// What stood before may dangle now.
+		tokens = slices.Delete(tokens, i, i+n)
+		i = max(0, i-1)
+	}
+	return tokens
 }
 
 // searchCode is one code search in the PR's repository: never retried,
@@ -461,10 +534,12 @@ func (t *contextTools) searchCode(ctx context.Context, args string, limited bool
 		return a
 	}
 	var lines []string
+	dropped := false
 	for _, h := range hits {
 		// The query names the repository; a hit from another is the search
 		// ignoring it, never this team's to read.
 		if !strings.EqualFold(h.Project, t.project) || !strings.EqualFold(h.Repo, t.repo) {
+			dropped = true
 			continue
 		}
 		if len(h.Lines) == 0 {
@@ -474,7 +549,19 @@ func (t *contextTools) searchCode(ctx context.Context, args string, limited bool
 			lines = append(lines, fmt.Sprintf("%s:%d: %s", h.File, l.Line, lang.TruncateRunes(l.Text, contextTextRunes)))
 		}
 	}
-	if len(lines) == 0 {
+	// "no hits" reads as "nothing uses this", so only a complete answer says it.
+	switch {
+	case len(lines) > 0:
+	case dropped && more:
+		a.outcome, a.text = toolTruncated, fmt.Sprintf(searchInconclusive, "hits outside this repository were dropped and more pages exist")
+		return a
+	case dropped:
+		a.outcome, a.text = toolTruncated, fmt.Sprintf(searchInconclusive, "hits outside this repository were dropped")
+		return a
+	case more:
+		a.outcome, a.text = toolTruncated, fmt.Sprintf(searchInconclusive, "more pages exist")
+		return a
+	default:
 		a.outcome, a.text = toolOK, "no hits"
 		return a
 	}
