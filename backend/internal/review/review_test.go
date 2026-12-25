@@ -926,7 +926,7 @@ func TestUnpricedRunShowsNoCostLine(t *testing.T) {
 	if len(h.bb.Posted) != 1 {
 		t.Fatalf("expected one summary, got %d", len(h.bb.Posted))
 	}
-	if strings.Contains(h.bb.Posted[0].Text, "PR total") {
+	if strings.Contains(h.bb.Posted[0].Text, ", PR $") {
 		t.Error("an unpriced run must not print a PR total")
 	}
 	if len(h.st.Runs) != 1 || h.st.Runs[0].CostNanoUSD != nil {
