@@ -123,7 +123,7 @@ func TestInstance_RequiredVarsAndDefaults(t *testing.T) {
 	if app.Review.Language != lang.DE || app.Teams["platform"].Review.Language != lang.DE {
 		t.Errorf("language default = %q, want de", app.Review.Language)
 	}
-	if !app.Review.TicketComplianceCheck || !app.Review.DiffAllowDynamicContext || !app.Review.RequireAgentsMD {
+	if !app.Review.TicketComplianceCheck || !app.Review.DiffAllowDynamicContext || !app.Review.ContextTools || !app.Review.RequireAgentsMD {
 		t.Errorf("bool defaults: %+v", app.Review)
 	}
 	// The AGENTS.md budget: the warn threshold is advisory, the max is the
@@ -276,12 +276,13 @@ func TestInstance_ParseRules(t *testing.T) {
 	e.set("BITBUCKET_MAX_DIFF_BYTES", "2048", "BITBUCKET_MAX_FILE_BYTES", "512")
 	e.set("REVIEW_DIFF_EXTRA_LINES_BEFORE", " 5 ", "REVIEW_DIFF_EXTRA_LINES_AFTER", "4",
 		"REVIEW_TICKET_COMPLIANCE_CHECK", "False", "REVIEW_REQUIRE_AGENTS_MD", "YES", "REVIEW_DIFF_ALLOW_DYNAMIC_CONTEXT", "1",
+		"REVIEW_CONTEXT_TOOLS", "false",
 		"REVIEW_IGNORE_AUTHORS", "os-jenkins-bb, renovate,,", "REVIEW_MAX_PR_COST_USD", "8.50",
 		"OPENAI_REASONING_EFFORT", "HIGH", "REVIEW_OPT_OUT_BRANCH_KEYWORD", "skipme",
 		"NOERGLER_PUBLIC_URL", "https://n.example.com/")
 	app := e.mustLoad()
 	r := app.Review
-	if r.DiffExtraLinesBefore != 5 || r.DiffExtraLinesAfter != 4 || r.TicketComplianceCheck || !r.RequireAgentsMD || !r.DiffAllowDynamicContext {
+	if r.DiffExtraLinesBefore != 5 || r.DiffExtraLinesAfter != 4 || r.TicketComplianceCheck || !r.RequireAgentsMD || !r.DiffAllowDynamicContext || r.ContextTools {
 		t.Errorf("parsed: %+v", r)
 	}
 	if !reflect.DeepEqual(r.IgnoreAuthors, []string{"os-jenkins-bb", "renovate"}) || r.MaxPRCostUSD != 8.5 || r.OptOutBranchKeyword != "skipme" {
@@ -413,7 +414,7 @@ func TestTeams_OwnModelComparesWithTheInstance(t *testing.T) {
 func TestTeams_FullBlockResolvesOverridesOnTopOfInstanceDefaults(t *testing.T) {
 	e := newEnv(t)
 	e.teams(strings.Replace(twoTeams, "      max_pr_cost_usd: 8.5\n", "      max_pr_cost_usd: 8.5\n      language: en\n"+
-		"      dispute_signal_window_days: 14\n      dispute_signal_threshold: 2\n", 1))
+		"      dispute_signal_window_days: 14\n      dispute_signal_threshold: 2\n      context_tools: false\n", 1))
 	e.payments()
 	e.set("OPENAI_MODEL", "gpt-5.4", "REVIEW_MAX_COMMENTS", "7", "REVIEW_IGNORE_AUTHORS", "os-jenkins-bb, renovate")
 	app := e.mustLoad()
@@ -451,6 +452,9 @@ func TestTeams_FullBlockResolvesOverridesOnTopOfInstanceDefaults(t *testing.T) {
 		pay.Review.DisputeSignalWindowDays != 14 || pay.Review.DisputeSignalThreshold != 2 {
 		t.Errorf("payments language/dispute = %q %d %d, platform language %q", pay.Review.Language,
 			pay.Review.DisputeSignalWindowDays, pay.Review.DisputeSignalThreshold, plat.Review.Language)
+	}
+	if pay.Review.ContextTools || !plat.Review.ContextTools {
+		t.Errorf("ContextTools: payments %v, platform %v; want false, true", pay.Review.ContextTools, plat.Review.ContextTools)
 	}
 	if pay.Jira.URL != "https://jira.example.com" || pay.Jira.Token != "jira-tok" || !reflect.DeepEqual(pay.Jira.AcceptanceCriteriaPrefixes, []string{"AC", "DoD"}) {
 		t.Errorf("payments jira: %+v", pay.Jira)

@@ -105,13 +105,15 @@ type Review struct {
 	DiffExtraLinesAfter             int
 	DiffMaxExtraLinesDynamicContext int
 	DiffAllowDynamicContext         bool
-	TicketComplianceCheck           bool
-	RequireAgentsMD                 bool
-	AgentsMDWarnTokens              int
-	AgentsMDMaxTokens               int
-	AgentsMDCustomLink              string
-	OptOutBranchKeyword             string
-	MaxPRCostUSD                    float64
+	// ContextTools lets the model read files of the PR's repository through tools during a review and a Q&A (read_file, list_dir, search_code); off, a review is one call.
+	ContextTools          bool
+	TicketComplianceCheck bool
+	RequireAgentsMD       bool
+	AgentsMDWarnTokens    int
+	AgentsMDMaxTokens     int
+	AgentsMDCustomLink    string
+	OptOutBranchKeyword   string
+	MaxPRCostUSD          float64
 	// Language is the default for the prose noergler posts; a user's own
 	// choice (user_settings) wins over it.
 	Language lang.Lang
@@ -552,6 +554,7 @@ func LoadInstance(lookup func(string) (string, bool)) (*App, error) {
 			DiffExtraLinesAfter:             r.Int("REVIEW_DIFF_EXTRA_LINES_AFTER", 2),
 			DiffMaxExtraLinesDynamicContext: r.Int("REVIEW_DIFF_MAX_EXTRA_LINES_DYNAMIC_CONTEXT", 10),
 			DiffAllowDynamicContext:         r.Bool("REVIEW_DIFF_ALLOW_DYNAMIC_CONTEXT", true),
+			ContextTools:                    r.Bool("REVIEW_CONTEXT_TOOLS", true),
 			TicketComplianceCheck:           r.Bool("REVIEW_TICKET_COMPLIANCE_CHECK", true),
 			UsePRDescription:                true,
 			CreateTasks:                     true,

@@ -51,6 +51,7 @@ teams:
       # diff_extra_lines_after: 2                     # optional, default: instance REVIEW_DIFF_EXTRA_LINES_AFTER
       # diff_max_extra_lines_dynamic_context: 10      # optional, default: instance REVIEW_DIFF_MAX_EXTRA_LINES_DYNAMIC_CONTEXT
       # diff_allow_dynamic_context: true              # optional, default: instance REVIEW_DIFF_ALLOW_DYNAMIC_CONTEXT
+      # context_tools: true                           # optional, default: instance REVIEW_CONTEXT_TOOLS
       # ticket_compliance_check: true                 # optional, default: instance REVIEW_TICKET_COMPLIANCE_CHECK
       # require_agents_md: true                       # optional, default: instance REVIEW_REQUIRE_AGENTS_MD
       # agents_md_warn_tokens: 4000                   # optional, default: instance REVIEW_AGENTS_MD_WARN_TOKENS
