@@ -592,7 +592,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 			Key: key, TeamSlug: r.TeamSlug, Kind: runKind(plan.mention),
 			Outcome: "skipped", Reason: string(SkipRepoNotClaimed),
 			CostNanoUSD: result.Cost.NanoUSD,
-			Call:        r.llmCall(result.Cost),
+			Calls:       r.llmCalls(result.Cost),
 		})
 		return
 	}
@@ -765,7 +765,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	attempt := store.Attempt{
 		Key: key, TeamSlug: r.TeamSlug, Kind: runKind(plan.mention),
 		Outcome: inference.OutcomeOK.String(),
-		Call:    r.llmCall(result.Cost),
+		Calls:   r.llmCalls(result.Cost),
 	}
 	ms := elapsed.Milliseconds()
 	attempt.ElapsedMS = &ms
@@ -1128,7 +1128,7 @@ func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inferenc
 			Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 			Outcome:     result.Outcome.String(),
 			CostNanoUSD: result.Cost.NanoUSD,
-			Call:        r.llmCall(result.Cost),
+			Calls:       r.llmCalls(result.Cost),
 		})
 	}
 
@@ -1157,7 +1157,7 @@ func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inferenc
 		Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 		Outcome:     result.Outcome.String(),
 		CostNanoUSD: result.Cost.NanoUSD,
-		Call:        r.llmCall(result.Cost),
+		Calls:       r.llmCalls(result.Cost),
 	})
 }
 
@@ -1182,7 +1182,7 @@ func (r *Reviewer) handleRateLimited(ctx context.Context, l lang.Lang, result in
 		Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 		Outcome:     result.Outcome.String(),
 		CostNanoUSD: result.Cost.NanoUSD,
-		Call:        r.llmCall(result.Cost),
+		Calls:       r.llmCalls(result.Cost),
 	})
 	if promptTokens <= threshold {
 		return attemptID

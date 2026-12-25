@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestAttemptCallRoundTrip(t *testing.T) {
@@ -23,14 +26,15 @@ func TestAttemptCallRoundTrip(t *testing.T) {
 		HeadersMS: nano(58310), TotalMS: nano(58420),
 		Warnings: []string{"compatibility reasoning: mapped to effort"},
 	}
-	id, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "ok", Call: &call})
+	id, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "ok", Calls: []LLMCall{call}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok, err := s.AttemptCall(ctx, id)
-	if err != nil || !ok {
-		t.Fatalf("AttemptCall = %v, %v", ok, err)
+	calls, err := s.AttemptCalls(ctx, id)
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("AttemptCalls = %+v, %v", calls, err)
 	}
+	got := calls[0]
 	if !reflect.DeepEqual(got, call) {
 		t.Errorf("round trip:\n got %+v\nwant %+v", got, call)
 	}
@@ -44,8 +48,28 @@ func TestAttemptCallRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := s.AttemptCall(ctx, id); ok || err != nil {
-		t.Errorf("AttemptCall = %v, %v; want none", ok, err)
+	if calls, err := s.AttemptCalls(ctx, id); len(calls) != 0 || err != nil {
+		t.Errorf("AttemptCalls = %+v, %v; want none", calls, err)
+	}
+}
+
+// One refused round is reported and leaves the others recorded, at their own
+// place.
+func TestRefusedRoundKeepsTheOthers(t *testing.T) {
+	t.Parallel()
+	s := testStore(t)
+	ctx := context.Background()
+	if _, err := s.pool.Exec(ctx, `ALTER TABLE llm_calls ADD CONSTRAINT refuse_r2 CHECK (round <> 2)`); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "ok",
+		Calls: []LLMCall{{Profile: "p", CallID: "r1"}, {Profile: "p", CallID: "r2"}, {Profile: "p", CallID: "r3"}}})
+	if !errors.Is(err, ErrCallNotRecorded) || id == 0 {
+		t.Fatalf("InsertAttempt = %d, %v; want the attempt id and ErrCallNotRecorded", id, err)
+	}
+	calls, err := s.AttemptCalls(ctx, id)
+	if err != nil || len(calls) != 2 || calls[0].CallID != "r1" || calls[1].CallID != "r3" {
+		t.Errorf("AttemptCalls = %+v, %v; want r1 and r3", calls, err)
 	}
 }
 
@@ -58,21 +82,36 @@ func TestCallWriteNeverCostsTheAttempt(t *testing.T) {
 	ctx := context.Background()
 	upsert(t, s, key, "a")
 	id, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "unparseable",
-		CostNanoUSD: nano(400), Call: &LLMCall{Profile: "p", Deployment: "azure/\xff\xfe-model", CallID: "a\x00b",
-			Warnings: []string{"bad \xff"}}})
+		CostNanoUSD: nano(400), Calls: []LLMCall{{Profile: "p", Deployment: "azure/\xff\xfe-model", CallID: "a\x00b",
+			Warnings: []string{"bad \xff"}}}})
 	if err != nil {
 		t.Fatalf("a dirty header must be stored, not refused: %v", err)
 	}
-	got, ok, err := s.AttemptCall(ctx, id)
-	if err != nil || !ok || got.CallID != "ab" || got.Deployment != "azure/�-model" {
-		t.Errorf("stored call = %+v, %v, %v", got, ok, err)
+	got, err := s.AttemptCalls(ctx, id)
+	if err != nil || len(got) != 1 || got[0].CallID != "ab" || got[0].Deployment != "azure/�-model" {
+		t.Errorf("stored calls = %+v, %v", got, err)
 	}
 
-	// The unique index refuses a second call for one attempt. Here the
+	// The unique index refuses a second call for one round of an attempt and
+	// takes the other rounds, read back in round order, not insert order. The
 	// attempt is written first, so its cost survives the refusal.
-	if _, err := s.pool.Exec(ctx, `INSERT INTO llm_calls (attempt_id, team_slug, project_key, repo_slug, pr_id, kind, profile)
-		VALUES ($1, 'platform', 'PLAT', 'api', 7, 'review', 'p')`, id); err == nil {
-		t.Error("two calls for one attempt were accepted")
+	insert := func(round int, callID string) error {
+		_, err := s.pool.Exec(ctx, `INSERT INTO llm_calls (attempt_id, team_slug, project_key, repo_slug, pr_id, kind, profile, round, call_id)
+			VALUES ($1, 'platform', 'PLAT', 'api', 7, 'review', 'p', $2, $3)`, id, round, callID)
+		return err
+	}
+	var pgErr *pgconn.PgError
+	if err := insert(1, "again"); !errors.As(err, &pgErr) || pgErr.ConstraintName != "idx_llm_calls_attempt_round" {
+		t.Errorf("a second call for round 1 = %v, want refused by the unique index", err)
+	}
+	for _, round := range []int{3, 2} {
+		if err := insert(round, fmt.Sprintf("r%d", round)); err != nil {
+			t.Errorf("round %d refused: %v", round, err)
+		}
+	}
+	got, err = s.AttemptCalls(ctx, id)
+	if err != nil || len(got) != 3 || got[0].CallID != "ab" || got[1].CallID != "r2" || got[2].CallID != "r3" {
+		t.Errorf("AttemptCalls = %+v, %v; want rounds 1, 2, 3", got, err)
 	}
 	if c, _ := s.PRCost(ctx, key); c == nil || *c != 400 {
 		t.Errorf("PRCost = %v, want the attempt's 400", c)
@@ -85,7 +124,7 @@ func TestCallWriteNeverCostsTheAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, err = s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "unparseable",
-		CostNanoUSD: nano(100), Call: &LLMCall{Profile: "p"}})
+		CostNanoUSD: nano(100), Calls: []LLMCall{{Profile: "p"}}})
 	if !errors.Is(err, ErrCallNotRecorded) || id == 0 {
 		t.Fatalf("InsertAttempt = %d, %v; want the attempt id and ErrCallNotRecorded", id, err)
 	}
@@ -104,9 +143,9 @@ func TestCommentCallsCountTowardThePR(t *testing.T) {
 	ctx := context.Background()
 	prID := upsert(t, s, key, "c1")
 	runID := run(t, s, prID, "c1", nano(600), "gpt-5.5")
-	// The review's call carries the same 600 as its run: detail, not money.
+	// The review's rounds add up to the same 600 as its run: detail, not money.
 	if _, err := s.InsertAttempt(ctx, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "ok",
-		RunID: &runID, Call: &LLMCall{Profile: "p", CostNanoUSD: nano(600)}}); err != nil {
+		RunID: &runID, Calls: []LLMCall{{Profile: "p", CostNanoUSD: nano(250)}, {Profile: "p", CostNanoUSD: nano(350)}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.InsertCommentCall(ctx, "platform", key, CallReply, 501, LLMCall{Profile: "p", Model: "m", CostNanoUSD: nano(30)}); err != nil {

@@ -42,9 +42,11 @@ func TestRunDetailBody(t *testing.T) {
 		Run: &store.RunFacts{ID: 3, Incremental: true, FromCommit: "9f8e7d6", ToCommit: "3c41a0b",
 			ModelLabel: "gpt-5.5-medium", PromptTokens: 41210, CachedTokens: 28416, CompletionTokens: 2830,
 			CostNanoUSD: n64(47_845_000), FindingsPosted: 1},
-		Call: &store.LLMCall{Profile: "gpt-5.5-medium", Model: "gpt-5.5-2026-08-06",
-			CacheReadTokens: n64(28416), CostNanoUSD: n64(47_845_000),
-			CostCacheReadNanoUSD: n64(3_552_000), KeySpendNanoUSD: n64(812_400_000_000)},
+		// Two rounds: the body's call is the last.
+		Calls: []store.LLMCall{{Profile: "gpt-5.5-medium", CostCacheReadNanoUSD: n64(1_000_000)},
+			{Profile: "gpt-5.5-medium", Model: "gpt-5.5-2026-08-06",
+				CacheReadTokens: n64(28416), CostNanoUSD: n64(47_845_000),
+				CostCacheReadNanoUSD: n64(3_552_000), KeySpendNanoUSD: n64(812_400_000_000)}},
 		Findings: []store.RunFinding{{Severity: "issue", FilePath: "retry.go", Line: 88,
 			Headline: "Capture wird wiederholt", CommentText: "Die `Capture` in `RetryPolicy.run` ...",
 			Suggestion: strp("idempotency key"), DisputeText: strp("ist gewollt"), CommentID: n64(555)}},
@@ -132,7 +134,7 @@ func TestRunDetailCarriesNoMargin(t *testing.T) {
 	h := newDashHarness(t)
 	h.st.prToken, h.st.runN = tok, 2
 	h.st.run = store.RunDetail{ID: 1, Outcome: "ok", Run: &store.RunFacts{ID: 1},
-		Findings: []store.RunFinding{{Headline: "h"}}, Call: &store.LLMCall{Profile: "p"}}
+		Findings: []store.RunFinding{{Headline: "h"}}, Calls: []store.LLMCall{{Profile: "p"}}}
 	body := h.get(t, runPath).Body.String()
 	for _, banned := range []string{"margin", "discount", "original", "from_attempt"} {
 		if strings.Contains(body, banned) {

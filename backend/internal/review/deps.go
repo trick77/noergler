@@ -333,6 +333,18 @@ func (r *Reviewer) llmCall(c inference.CallCost) *store.LLMCall {
 	}
 }
 
+// llmCalls is the llm_calls rows for a review's gateway calls, in the order
+// given; an unanswered call has none.
+func (r *Reviewer) llmCalls(costs ...inference.CallCost) []store.LLMCall {
+	var out []store.LLMCall
+	for _, c := range costs {
+		if row := r.llmCall(c); row != nil {
+			out = append(out, *row)
+		}
+	}
+	return out
+}
+
 // runKind spells the auto/mention choice once. prepare, post and recordRun
 // all make it, and a fourth inline copy is how the three drift apart.
 func runKind(mention bool) store.RunKind {

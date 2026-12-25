@@ -59,7 +59,7 @@ func TestPRPageAndRuns(t *testing.T) {
 	first := addAttempt(t, s, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "ok", RunID: &earlier})
 	skip := addAttempt(t, s, Attempt{Key: key, TeamSlug: "platform", Kind: RunAuto, Outcome: "skipped", Reason: "head_unchanged"})
 	last := addAttempt(t, s, Attempt{Key: key, TeamSlug: "platform", Kind: RunMention, Outcome: "ok",
-		RunID: &runID, Call: &LLMCall{Profile: "m", CallID: "c1"}})
+		RunID: &runID, Calls: []LLMCall{{Profile: "m", CallID: "c1"}, {Profile: "m", CallID: "c2"}}})
 	if err := s.InsertRunDetail(ctx, last, Pipeline{Stages: []StageTime{{Name: "gateway", MS: 40}},
 		HTTP: []HTTPCount{{Upstream: "bitbucket", Calls: 4}}, PRScope: &PRScope{Added: 12, Removed: 4, Files: 3}}); err != nil {
 		t.Fatal(err)
@@ -105,8 +105,8 @@ func TestPRPageAndRuns(t *testing.T) {
 	if d.Run == nil || d.Run.ID != runID || d.Run.CostNanoUSD == nil || *d.Run.CostNanoUSD != 900 {
 		t.Errorf("run = %+v", d.Run)
 	}
-	if d.Call == nil || d.Call.CallID != "c1" || d.Detail == nil || len(d.Detail.Stages) != 1 {
-		t.Errorf("call = %+v, detail = %+v", d.Call, d.Detail)
+	if len(d.Calls) != 2 || d.Calls[0].CallID != "c1" || d.Calls[1].CallID != "c2" || d.Detail == nil || len(d.Detail.Stages) != 1 {
+		t.Errorf("calls = %+v, detail = %+v", d.Calls, d.Detail)
 	}
 	// The full text: the page is reached only by its PR's token.
 	if len(d.Findings) != 1 || d.Findings[0].Headline != "new one" || d.Findings[0].Line != 7 ||
@@ -119,7 +119,7 @@ func TestPRPageAndRuns(t *testing.T) {
 
 	// A skip has no run, no call, no findings, and is still a page.
 	d, ok, err = s.PRRun(ctx, token, 2)
-	if err != nil || !ok || d.ID != skip || d.Run != nil || d.Call != nil || len(d.Findings) != 0 || d.Reason != "head_unchanged" {
+	if err != nil || !ok || d.ID != skip || d.Run != nil || len(d.Calls) != 0 || len(d.Findings) != 0 || d.Reason != "head_unchanged" {
 		t.Errorf("skip = %+v, %v, %v", d, ok, err)
 	}
 	if d, ok, err := s.PRRun(ctx, token, 1); err != nil || !ok || d.ID != first {
