@@ -93,10 +93,11 @@ func TestRun_MixScoresTwoReportsWithoutAGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	opt := options{
-		mix:     primary + "," + writeFile(t, string(blob)),
-		jsonOut: filepath.Join(t.TempDir(), "mix.json"),
-		getenv:  func(string) string { return "" },
-		stdout:  &strings.Builder{},
+		mix:        primary + "," + writeFile(t, string(blob)),
+		jsonOut:    filepath.Join(t.TempDir(), "mix.json"),
+		getenv:     func(string) string { return "" },
+		stdout:     &strings.Builder{},
+		loadCorpus: loadedCorpus,
 	}
 	if missed, err := run(context.Background(), opt); err != nil || missed {
 		t.Fatalf("missed=%v err=%v", missed, err)
@@ -121,10 +122,11 @@ func TestRun_MixScoresTwoReportsWithoutAGateway(t *testing.T) {
 func TestRun_RescoreReadsOnlyTheReport(t *testing.T) {
 	t.Parallel()
 	opt := options{
-		rescore: sampledReport(t),
-		jsonOut: filepath.Join(t.TempDir(), "again.json"),
-		getenv:  func(string) string { return "" },
-		stdout:  &strings.Builder{},
+		rescore:    sampledReport(t),
+		jsonOut:    filepath.Join(t.TempDir(), "again.json"),
+		getenv:     func(string) string { return "" },
+		stdout:     &strings.Builder{},
+		loadCorpus: loadedCorpus,
 	}
 	if missed, err := run(context.Background(), opt); err != nil || missed {
 		t.Fatalf("missed=%v err=%v", missed, err)

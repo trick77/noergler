@@ -21,9 +21,8 @@ import (
 // is decided here, and a run that could not happen must not read as a prompt
 // regression.
 //
-// Every run() past its flag checks loads the corpus, which decodes and
-// compares every screenshot: about a second under -race. Keep run() calls
-// few; helpers read the corpus once through testCorpus.
+// Loading the corpus decodes and compares every screenshot: about a second
+// under -race. Every run() and helper shares one load through loadedCorpus.
 
 var loadedCorpus = sync.OnceValues(evals.LoadCorpus)
 
@@ -279,6 +278,7 @@ func baseOptions(t *testing.T, client evals.Reviewer) options {
 		newClient: func(evals.Settings, string) (evals.Reviewer, error) {
 			return client, nil
 		},
+		loadCorpus: loadedCorpus,
 	}
 }
 
