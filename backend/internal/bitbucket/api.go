@@ -300,6 +300,67 @@ func rawPath(project, repo, path string) string {
 	return fmt.Sprintf("%s/projects/%s/repos/%s/raw/%s", apiBase, project, repo, path)
 }
 
+// DirEntry is one child of a directory.
+type DirEntry struct {
+	// Name is relative to the listed directory. Bitbucket collapses a chain
+	// of single-child directories into one entry, so it can be "a/b/c".
+	Name string
+	Dir  bool // a directory (or submodule); false = a file
+}
+
+// ErrNotDirectory says the path names a file.
+var ErrNotDirectory = errors.New("bitbucket: not a directory")
+
+// ListDir lists one directory at one commit, at most limit entries, one
+// request, never paged; more says the directory holds further entries. path
+// "" is the repo's root. A path that names a file is ErrNotDirectory; an
+// entry without a name is skipped.
+func (c *Client) ListDir(ctx context.Context, project, repo, commit, path string, limit int) (entries []DirEntry, more bool, err error) {
+	var resp struct {
+		// A file answers with its lines and no children.
+		Children *struct {
+			IsLastPage *bool `json:"isLastPage"`
+			Values     []struct {
+				Path struct {
+					Name     string `json:"name"`
+					ToString string `json:"toString"`
+				} `json:"path"`
+				Type string `json:"type"`
+			} `json:"values"`
+		} `json:"children"`
+	}
+	query := url.Values{"at": {commit}, "limit": {strconv.Itoa(limit)}}
+	if err := c.do(ctx, http.MethodGet, browsePath(project, repo, path), query, nil, &resp); err != nil {
+		return nil, false, err
+	}
+	if resp.Children == nil {
+		return nil, false, ErrNotDirectory
+	}
+	entries = make([]DirEntry, 0, len(resp.Children.Values))
+	for _, v := range resp.Children.Values {
+		name := v.Path.Name
+		// A collapsed chain's name is its last directory only.
+		if name == "" || strings.Contains(v.Path.ToString, "/") {
+			name = v.Path.ToString
+		}
+		if name == "" {
+			continue
+		}
+		entries = append(entries, DirEntry{Name: name, Dir: v.Type == "DIRECTORY" || v.Type == "SUBMODULE"})
+	}
+	// Without the field the answer is all there is, as for paged listings.
+	return entries, resp.Children.IsLastPage != nil && !*resp.Children.IsLastPage, nil
+}
+
+// browsePath addresses one directory of a repo, "" being its root.
+func browsePath(project, repo, path string) string {
+	p := fmt.Sprintf("%s/projects/%s/repos/%s/browse", apiBase, project, repo)
+	if path == "" {
+		return p
+	}
+	return p + "/" + path
+}
+
 // PostInlineComment anchors a finished comment body to one line of one file.
 //
 // body is rendered by the caller: this client decides only where the comment
