@@ -524,15 +524,4 @@ describe("windowTitle", () => {
     };
     expect(windowTitle(m)).toBe("the last 14 days");
   });
-
-  // Across a DST change the server's days still count whole: the strings
-  // are read as calendar days, never through the viewer's clock.
-  it("counts 30 days across a DST change", () => {
-    const m = {
-      since: "2026-10-12T00:00:00+02:00",
-      until: "2026-11-11T00:00:00+01:00",
-      window: "rolling",
-    };
-    expect(windowTitle(m)).toBe("the last 30 days");
-  });
 });

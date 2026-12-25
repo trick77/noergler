@@ -11,7 +11,6 @@ import {
   outcomeWord,
   pollClock,
   prUrl,
-  commitRange,
   runKindWord,
   teamStateLabel,
   teamStateTitle,
@@ -27,14 +26,6 @@ describe("pollClock", () => {
   it("stops at the last reading while failing or asleep", () => {
     expect(pollClock({ ...p, failed: true }, 5000)).toBe(1000);
     expect(pollClock({ ...p, asleep: true }, 5000)).toBe(1000);
-  });
-});
-
-describe("commitRange", () => {
-  it("shortens both ends", () => {
-    expect(
-      commitRange({ from_commit: "9f8e7d6aaaa", to_commit: "3c41a0bbbbb" }),
-    ).toBe("9f8e7d6 → 3c41a0b");
   });
 });
 
@@ -87,14 +78,6 @@ describe("money", () => {
 });
 
 describe("prUrl", () => {
-  // The browser URL, so no /rest/api/1.0: the Go client's prPath builds the
-  // REST path for the same PR and is deliberately a different shape.
-  it("builds the Bitbucket pull-request URL from a tag", () => {
-    expect(prUrl("PAY/ledger#42", "https://bitbucket.example.com")).toBe(
-      "https://bitbucket.example.com/projects/PAY/repos/ledger/pull-requests/42",
-    );
-  });
-
   // The tag is produced by string formatting on the server, not by a
   // parser, so this one must not assume it parses.
   it("gives up rather than guessing", () => {

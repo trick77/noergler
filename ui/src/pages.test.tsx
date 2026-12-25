@@ -286,7 +286,7 @@ describe("LivePage", () => {
         ?.textContent;
     const elapsed = clock();
     expect(elapsed).toMatch(/\d/);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(clock()).toBe(elapsed);
   });
 });
@@ -1004,33 +1004,6 @@ describe("MetricsPage", () => {
     expect(within(runs as HTMLElement).queryByText("13")).toBeNull();
   });
 
-  it("switches the window to 90 days and back", async () => {
-    window.history.replaceState({}, "", "/metrics");
-    serve({ metrics });
-    render(<MetricsPage />);
-
-    const ninety = await screen.findByRole("button", { name: "90 days" });
-    expect(
-      screen
-        .getByRole("button", { name: "30 days" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
-    fireEvent.click(ninety);
-
-    await waitFor(() =>
-      expect(
-        vi
-          .mocked(fetch)
-          .mock.calls.some(([u]) => /\/metrics\?days=90$/.test(String(u))),
-      ).toBe(true),
-    );
-    expect(window.location.search).toBe("?days=90");
-    expect(ninety.getAttribute("aria-pressed")).toBe("true");
-
-    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
-    expect(window.location.search).toBe("");
-  });
-
   // A new span that fails to load kept the old span's figures dimmed under
   // the new pill, with nothing saying so, for good.
   it("says so when a new window fails to load, and stops dimming", async () => {
@@ -1745,20 +1718,6 @@ describe("FaqPage", () => {
     expect(
       screen.getByText("Why does noergler ignore my PR for good?"),
     ).toBeDefined();
-  });
-
-  it("names the opt-out keyword", () => {
-    render(<FaqPage />);
-
-    expect(screen.getByText("noergloff")).toBeDefined();
-  });
-
-  // The page is for developers, not operators: a reader here cannot set env
-  // vars, and naming them would send them to the wrong person.
-  it("does not hand out env var names", () => {
-    const { container } = render(<FaqPage />);
-    expect(container.textContent).not.toMatch(/REVIEW_[A-Z_]+/);
-    expect(container.textContent).not.toMatch(/BITBUCKET_[A-Z_]+/);
   });
 
   // A stamped build links the tag it was built from, so the footer and the

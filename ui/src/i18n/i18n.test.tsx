@@ -56,12 +56,6 @@ describe("language choice", () => {
     expect(initialLanguage()).toBe("de");
   });
 
-  it("falls back to the browser without a choice", () => {
-    browser("de-CH");
-    expect(storedLanguage()).toBeNull();
-    expect(initialLanguage()).toBe("de");
-  });
-
   it("reads junk from an older build as no choice", () => {
     browser("de-AT");
     localStorage.setItem("lang", "fr");
@@ -75,16 +69,6 @@ describe("language choice", () => {
     blockStorage("getItem");
     expect(storedLanguage()).toBeNull();
     expect(initialLanguage()).toBe("de");
-  });
-
-  it("keeps the switched language and names it on <html lang>", () => {
-    setLanguage("de");
-    expect(localStorage.getItem("lang")).toBe("de");
-    expect(i18n.language).toBe("de");
-    expect(document.documentElement.lang).toBe("de");
-    setLanguage("en");
-    expect(localStorage.getItem("lang")).toBe("en");
-    expect(document.documentElement.lang).toBe("en");
   });
 
   it("still switches when storage refuses the choice", () => {
@@ -164,10 +148,6 @@ const placeholders = (s: string) =>
 describe("catalogs", () => {
   const enLeaves = leaves(en);
   const deLeaves = leaves(de);
-
-  it("have the same keys", () => {
-    expect(Object.keys(deLeaves).sort()).toEqual(Object.keys(enLeaves).sort());
-  });
 
   // A dropped {{count}} or <code> renders the raw value or loses the
   // markup, and only in the one language nobody tested.

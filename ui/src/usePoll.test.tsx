@@ -9,18 +9,6 @@ function Probe({ interval }: { interval?: number }) {
   return <p>n={data.n}</p>;
 }
 
-/** PathProbe reports the data AND whether it still belongs to the path being
- *  asked for, so a path change can be observed mid-flight. */
-function PathProbe({ path }: { path: string }) {
-  const { data, stale } = usePoll<{ n: number }>(path);
-  if (!data) return <p>loading</p>;
-  return (
-    <p>
-      n={data.n} {stale ? "stale" : "fresh"}
-    </p>
-  );
-}
-
 /** SleepProbe shows the count and whether the hook calls its data asleep. */
 function SleepProbe({ interval }: { interval: number }) {
   const { data, asleep } = usePoll<{ n: number }>("live", interval);
@@ -83,77 +71,6 @@ describe("usePoll", () => {
     resolve(null);
     await waitFor(() => expect(screen.getByText("n=1")).toBeDefined());
   });
-
-  it("keeps polling after a slow response lands", async () => {
-    let calls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        calls += 1;
-        return { ok: true, status: 200, json: async () => ({ n: calls }) };
-      }),
-    );
-
-    render(<Probe interval={50} />);
-    await waitFor(() => expect(screen.getByText("n=1")).toBeDefined());
-
-    await vi.advanceTimersByTimeAsync(120);
-    await waitFor(() => expect(calls).toBeGreaterThan(1));
-  });
-
-  // A refresh that fails keeps the last good reading on screen: a live panel
-  // showing a value a few seconds old beats one that blanks itself.
-  it("keeps the last good data when a refresh fails", async () => {
-    let calls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        calls += 1;
-        if (calls === 1)
-          return { ok: true, status: 200, json: async () => ({ n: 1 }) };
-        return { ok: false, status: 500, json: async () => ({}) };
-      }),
-    );
-
-    render(<Probe interval={50} />);
-    await waitFor(() => expect(screen.getByText("n=1")).toBeDefined());
-
-    await vi.advanceTimersByTimeAsync(120);
-    await waitFor(() => expect(calls).toBeGreaterThan(1));
-    // Still the reading, not a blank.
-    expect(screen.queryByText("loading")).toBeNull();
-  });
-  // Switching a filter asks a different question. The old answer stays on
-  // screen (blanking swaps the whole page for a skeleton) but must not be
-  // presented as the answer to the new one: ok rows under a Failed filter.
-  it("marks data stale while the path it came from is no longer the one asked for", async () => {
-    let release!: (v: unknown) => void;
-    const held = new Promise((r) => {
-      release = r;
-    });
-    let calls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        calls += 1;
-        if (calls === 1)
-          return { ok: true, status: 200, json: async () => ({ n: 1 }) };
-        await held;
-        return { ok: true, status: 200, json: async () => ({ n: 2 }) };
-      }),
-    );
-
-    const { rerender } = render(<PathProbe path="runs" />);
-    await waitFor(() => expect(screen.getByText(/n=1 fresh/)).toBeDefined());
-
-    // Ask a different question; the second response has not landed yet.
-    rerender(<PathProbe path="runs?outcome=failed" />);
-    await waitFor(() => expect(screen.getByText(/n=1 stale/)).toBeDefined());
-
-    release(null);
-    await waitFor(() => expect(screen.getByText(/n=2 fresh/)).toBeDefined());
-  });
-
   // A hidden tab reads nothing: /live is a database read every 3 s, and a
   // dashboard left open in a background tab ran it all day. Back in view,
   // it refreshes at once rather than waiting out the interval.

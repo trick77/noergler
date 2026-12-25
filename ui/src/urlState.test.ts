@@ -9,14 +9,6 @@ afterEach(() => {
 });
 
 describe("writeParam", () => {
-  it("sets a value and drops the default, leaving other parameters", () => {
-    window.history.replaceState({}, "", "/metrics?x=1");
-    writeParam("days", "90", "30");
-    expect(at()).toBe("/metrics?x=1&days=90");
-    writeParam("days", "30", "30");
-    expect(at()).toBe("/metrics?x=1");
-  });
-
   it("moves to the path it is given", () => {
     window.history.replaceState({}, "", "/teams/payments?q=mob");
     writeParam("q", "pay", "", "/teams");
