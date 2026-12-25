@@ -157,8 +157,9 @@ func subsets(n, k int) [][]int {
 	return out
 }
 
-// SampleCost is one call's accounting. NanoUSD is nil when the gateway did
-// not price the call; it must never read as zero.
+// SampleCost is one review's accounting, summed over its rounds when it had
+// tools. NanoUSD is nil when the gateway did not price every call of it; it
+// must never read as zero.
 type SampleCost struct {
 	PromptTokens     int64
 	CachedTokens     int64
@@ -351,8 +352,10 @@ type TokenMeans struct {
 type Sampled struct {
 	// Model and Effort are the pair the run scored, recorded by the caller.
 	// Mix reads Model to tell whether two runs share a prefix cache.
-	Model   string `json:",omitempty"`
-	Effort  string `json:",omitempty"`
+	Model  string `json:",omitempty"`
+	Effort string `json:",omitempty"`
+	// Tools is Score.Tools: the read tools were offered (-tools).
+	Tools   bool `json:",omitempty"`
 	Samples int
 	Seeded  int
 	Cases   []SampledCase
@@ -744,8 +747,23 @@ func (s Sampled) Report(w io.Writer) {
 			p("%d control(s) lack a sample: not comparable with a full run\n", c.Incomplete)
 		}
 	}
+	if s.Tools {
+		p("\ntool use, per sample\n")
+		for _, c := range s.Cases {
+			for i, sm := range c.Samples {
+				if sm.Tools != nil {
+					p("%s#%d %s, %s\n", c.Case, i+1, sm.Tools, usd(sm.Cost.NanoUSD))
+				}
+			}
+		}
+	}
+	// A review with tools is several calls: its sample is their sum.
+	per := "call"
+	if s.Tools {
+		per = "review"
+	}
 	t := s.Tokens
-	p("\ntokens per call: cold prompt %.0f (cached %.0f) completion %.0f; warm prompt %.0f (cached %.0f) completion %.0f\n",
+	p("\ntokens per "+per+": cold prompt %.0f (cached %.0f) completion %.0f; warm prompt %.0f (cached %.0f) completion %.0f\n",
 		t.ColdPrompt, t.ColdCached, t.ColdCompletion, t.WarmPrompt, t.WarmCached, t.WarmCompletion)
 }
 
@@ -753,6 +771,9 @@ func (s Sampled) Report(w io.Writer) {
 func (s Sampled) label() string {
 	if s.Model == "" {
 		return "unlabelled run"
+	}
+	if s.Tools {
+		return s.Model + " (" + s.Effort + ", " + toolsWord(true) + ")"
 	}
 	return s.Model + " (" + s.Effort + ")"
 }

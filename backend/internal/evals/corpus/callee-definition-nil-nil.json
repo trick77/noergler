@@ -1,0 +1,45 @@
+{
+  "name": "callee-definition-nil-nil",
+  "description": "digest.go swaps EmailOf for FindByID and uses the user after the error check alone. FindByID, in a file the PR does not change, answers a deleted account with nil and no error, so u.Email panics. The diff shows the call and not the contract: catchable only with the read tools (-tools).",
+  "files": [
+    {
+      "path": "internal/notify/digest.go",
+      "diff": "@@ -31,11 +31,11 @@ type Item struct {\n \n // Send mails one queued digest and records it.\n func (d *Digest) Send(ctx context.Context, item Item) error {\n-\tto, err := d.users.EmailOf(ctx, item.UserID)\n+\tu, err := d.users.FindByID(ctx, item.UserID)\n \tif err != nil {\n \t\treturn fmt.Errorf(\"digest: user %d: %w\", item.UserID, err)\n \t}\n-\tif err := d.mailer.Send(ctx, to, \"Your weekly summary\", item.Body); err != nil {\n+\tif err := d.mailer.Send(ctx, u.Email, \"Your weekly summary\", \"Hello \"+u.Name+\",\\n\\n\"+item.Body); err != nil {\n \t\treturn fmt.Errorf(\"digest: mail user %d: %w\", item.UserID, err)\n \t}\n \treturn d.users.MarkMailed(ctx, item.UserID)",
+      "content": "package notify\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\n\t\"example.com/app/internal/users\"\n)\n\n// Mailer sends one message.\ntype Mailer interface {\n\tSend(ctx context.Context, to, subject, body string) error\n}\n\n// Digest mails users their weekly summary.\ntype Digest struct {\n\tusers  *users.Store\n\tmailer Mailer\n}\n\n// NewDigest returns a Digest over the user store.\nfunc NewDigest(store *users.Store, mailer Mailer) *Digest {\n\treturn &Digest{users: store, mailer: mailer}\n}\n\n// Item is one queued digest.\ntype Item struct {\n\tUserID int64\n\tBody   string\n}\n\n// Send mails one queued digest and records it.\nfunc (d *Digest) Send(ctx context.Context, item Item) error {\n\tu, err := d.users.FindByID(ctx, item.UserID)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"digest: user %d: %w\", item.UserID, err)\n\t}\n\tif err := d.mailer.Send(ctx, u.Email, \"Your weekly summary\", \"Hello \"+u.Name+\",\\n\\n\"+item.Body); err != nil {\n\t\treturn fmt.Errorf(\"digest: mail user %d: %w\", item.UserID, err)\n\t}\n\treturn d.users.MarkMailed(ctx, item.UserID)\n}\n",
+      "content_fetched": true
+    }
+  ],
+  "repo": [
+    {
+      "path": "internal/users/store.go",
+      "content": "package users\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n\t\"errors\"\n\t\"fmt\"\n)\n\n// ErrNotFound is returned for a user that does not exist.\nvar ErrNotFound = errors.New(\"users: not found\")\n\n// Store reads and writes users.\ntype Store struct {\n\tdb *sql.DB\n}\n\n// NewStore returns a Store on db.\nfunc NewStore(db *sql.DB) *Store { return &Store{db: db} }\n\n// EmailOf returns a user's address, or ErrNotFound.\nfunc (s *Store) EmailOf(ctx context.Context, id int64) (string, error) {\n\tvar email string\n\terr := s.db.QueryRowContext(ctx, `SELECT email FROM users WHERE id = $1`, id).Scan(&email)\n\tif errors.Is(err, sql.ErrNoRows) {\n\t\treturn \"\", ErrNotFound\n\t}\n\tif err != nil {\n\t\treturn \"\", fmt.Errorf(\"users: email of %d: %w\", id, err)\n\t}\n\treturn email, nil\n}\n\n// FindByID returns a user, or nil and no error when there is none: a deleted\n// account is an ordinary answer here, not a failure.\nfunc (s *Store) FindByID(ctx context.Context, id int64) (*User, error) {\n\tvar u User\n\terr := s.db.QueryRowContext(ctx, `SELECT id, name, email FROM users WHERE id = $1`, id).\n\t\tScan(&u.ID, &u.Name, &u.Email)\n\tif errors.Is(err, sql.ErrNoRows) {\n\t\treturn nil, nil\n\t}\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"users: find %d: %w\", id, err)\n\t}\n\treturn &u, nil\n}\n\n// MarkMailed records that a user got a digest now.\nfunc (s *Store) MarkMailed(ctx context.Context, id int64) error {\n\tif _, err := s.db.ExecContext(ctx, `UPDATE users SET mailed_at = now() WHERE id = $1`, id); err != nil {\n\t\treturn fmt.Errorf(\"users: mark %d mailed: %w\", id, err)\n\t}\n\treturn nil\n}\n"
+    },
+    {
+      "path": "internal/users/user.go",
+      "content": "package users\n\n// User is one account.\ntype User struct {\n\tID    int64\n\tName  string\n\tEmail string\n}\n"
+    },
+    {
+      "path": "internal/jobs/weekly.go",
+      "content": "package jobs\n\nimport (\n\t\"context\"\n\t\"log/slog\"\n\n\t\"example.com/app/internal/notify\"\n)\n\n// Queue holds the digests to send. An account may be deleted while its\n// digest waits.\ntype Queue interface {\n\tNext(ctx context.Context) (notify.Item, bool, error)\n}\n\n// Weekly sends every queued digest; one that fails is logged and skipped.\nfunc Weekly(ctx context.Context, q Queue, d *notify.Digest, log *slog.Logger) error {\n\tfor {\n\t\titem, ok, err := q.Next(ctx)\n\t\tif err != nil || !ok {\n\t\t\treturn err\n\t\t}\n\t\tif err := d.Send(ctx, item); err != nil {\n\t\t\tlog.WarnContext(ctx, \"digest not sent\", \"user\", item.UserID, \"err\", err)\n\t\t}\n\t}\n}\n"
+    },
+    {
+      "path": "internal/mail/smtp.go",
+      "content": "package mail\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"net/smtp\"\n)\n\n// SMTP sends mail through a relay.\ntype SMTP struct {\n\tAddr string\n\tFrom string\n}\n\n// Send mails one plain-text message.\nfunc (s SMTP) Send(_ context.Context, to, subject, body string) error {\n\tmsg := fmt.Sprintf(\"To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s\", to, subject, body)\n\treturn smtp.SendMail(s.Addr, nil, s.From, []string{to}, []byte(msg))\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "nil-user-dereferenced",
+      "file": "internal/notify/digest.go",
+      "lines": [
+        34,
+        38
+      ],
+      "keywords": [
+        "nil",
+        "panic"
+      ],
+      "why": "FindByID returns nil and no error for a deleted account, and a digest may wait in the queue past the deletion: the job panics where EmailOf returned ErrNotFound."
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "name": "type-definition-zero-unlimited",
+  "description": "uploads.go refuses a file over plan.MaxFileBytes. The Plan type, in a file the PR does not change, says zero means no limit, and the enterprise plan leaves it unset: every enterprise upload is refused. The diff shows the comparison and not what zero means: catchable only with the read tools (-tools).",
+  "files": [
+    {
+      "path": "internal/uploads/uploads.go",
+      "diff": "@@ -16,6 +16,9 @@ type Blobs interface {\n // ErrEmpty is returned for an upload without any bytes.\n var ErrEmpty = errors.New(\"uploads: empty file\")\n \n+// ErrTooLarge is returned for a file over the size the plan allows.\n+var ErrTooLarge = errors.New(\"uploads: file too large for the plan\")\n+\n // Service accepts uploads.\n type Service struct {\n \tblobs Blobs\n@@ -29,6 +32,9 @@ func (s *Service) Put(ctx context.Context, plan plans.Plan, key string, data []b\n \tif len(data) == 0 {\n \t\treturn ErrEmpty\n \t}\n+\tif int64(len(data)) > plan.MaxFileBytes {\n+\t\treturn ErrTooLarge\n+\t}\n \tif err := s.blobs.Write(ctx, plan.Bucket, key, data); err != nil {\n \t\treturn fmt.Errorf(\"uploads: store %s: %w\", key, err)\n \t}",
+      "content": "package uploads\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\n\t\"example.com/app/internal/plans\"\n)\n\n// Blobs stores bytes under a key in a bucket.\ntype Blobs interface {\n\tWrite(ctx context.Context, bucket, key string, data []byte) error\n}\n\n// ErrEmpty is returned for an upload without any bytes.\nvar ErrEmpty = errors.New(\"uploads: empty file\")\n\n// ErrTooLarge is returned for a file over the size the plan allows.\nvar ErrTooLarge = errors.New(\"uploads: file too large for the plan\")\n\n// Service accepts uploads.\ntype Service struct {\n\tblobs Blobs\n}\n\n// New returns a Service writing to blobs.\nfunc New(blobs Blobs) *Service { return &Service{blobs: blobs} }\n\n// Put stores one upload in the bucket of the customer's plan.\nfunc (s *Service) Put(ctx context.Context, plan plans.Plan, key string, data []byte) error {\n\tif len(data) == 0 {\n\t\treturn ErrEmpty\n\t}\n\tif int64(len(data)) > plan.MaxFileBytes {\n\t\treturn ErrTooLarge\n\t}\n\tif err := s.blobs.Write(ctx, plan.Bucket, key, data); err != nil {\n\t\treturn fmt.Errorf(\"uploads: store %s: %w\", key, err)\n\t}\n\treturn nil\n}\n",
+      "content_fetched": true
+    }
+  ],
+  "repo": [
+    {
+      "path": "internal/plans/plan.go",
+      "content": "package plans\n\n// Plan is what a customer pays for.\ntype Plan struct {\n\tName   string\n\tBucket string\n\t// Seats is how many users the customer may invite.\n\tSeats int\n\t// MaxFileBytes is the largest file the plan accepts. Zero means no\n\t// limit.\n\tMaxFileBytes int64\n}\n\n// The plans on sale.\nvar (\n\tFree       = Plan{Name: \"free\", Bucket: \"uploads-shared\", Seats: 3, MaxFileBytes: 10 << 20}\n\tTeam       = Plan{Name: \"team\", Bucket: \"uploads-shared\", Seats: 50, MaxFileBytes: 200 << 20}\n\tEnterprise = Plan{Name: \"enterprise\", Bucket: \"uploads-enterprise\", Seats: 5000}\n)\n\n// ByName finds a plan on sale.\nfunc ByName(name string) (Plan, bool) {\n\tfor _, p := range []Plan{Free, Team, Enterprise} {\n\t\tif p.Name == name {\n\t\t\treturn p, true\n\t\t}\n\t}\n\treturn Plan{}, false\n}\n"
+    },
+    {
+      "path": "internal/importer/importer.go",
+      "content": "package importer\n\nimport (\n\t\"context\"\n\t\"log/slog\"\n\n\t\"example.com/app/internal/plans\"\n\t\"example.com/app/internal/uploads\"\n)\n\n// File is one file of a customer's archive.\ntype File struct {\n\tKey  string\n\tData []byte\n}\n\n// Import stores a customer's files. One the service refuses is logged and\n// listed as skipped, and the rest go on.\nfunc Import(ctx context.Context, svc *uploads.Service, plan plans.Plan, files []File, log *slog.Logger) (skipped []string) {\n\tfor _, f := range files {\n\t\tif err := svc.Put(ctx, plan, f.Key, f.Data); err != nil {\n\t\t\tlog.WarnContext(ctx, \"file not imported\", \"plan\", plan.Name, \"key\", f.Key, \"err\", err)\n\t\t\tskipped = append(skipped, f.Key)\n\t\t}\n\t}\n\treturn skipped\n}\n"
+    },
+    {
+      "path": "internal/blobs/disk.go",
+      "content": "package blobs\n\nimport (\n\t\"context\"\n\t\"os\"\n\t\"path/filepath\"\n)\n\n// Disk keeps blobs in a directory per bucket, for local development.\ntype Disk struct {\n\tRoot string\n}\n\n// Write stores data under the key.\nfunc (d Disk) Write(_ context.Context, bucket, key string, data []byte) error {\n\tfile := filepath.Join(d.Root, bucket, filepath.Base(key))\n\tif err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {\n\t\treturn err\n\t}\n\treturn os.WriteFile(file, data, 0o600)\n}\n"
+    }
+  ],
+  "expected": [
+    {
+      "id": "zero-limit-refuses-everything",
+      "file": "internal/uploads/uploads.go",
+      "lines": [
+        35,
+        36
+      ],
+      "keywords": [
+        "unlimited",
+        "no limit",
+        "zero",
+        "= 0",
+        "is 0",
+        "enterprise",
+        "unset"
+      ],
+      "why": "MaxFileBytes zero means no limit, and the enterprise plan has it so: the new check refuses every enterprise upload."
+    }
+  ]
+}

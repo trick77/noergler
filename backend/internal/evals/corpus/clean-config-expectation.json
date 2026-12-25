@@ -1,0 +1,27 @@
+{
+  "name": "clean-config-expectation",
+  "description": "The same diff as config-expectation-grace-period, and the deployment gives the pod 90 seconds. Nothing to report.",
+  "files": [
+    {
+      "path": "internal/server/run.go",
+      "diff": "@@ -8,7 +8,8 @@ import (\n \n // shutdownGrace is how long open requests get to finish after SIGTERM. It\n // must stay below terminationGracePeriodSeconds in deploy/deployment.yaml.\n-const shutdownGrace = 20 * time.Second\n+// A report export takes up to 50 seconds.\n+const shutdownGrace = 60 * time.Second\n \n // Run serves until ctx is done, then stops taking requests and waits for the\n // open ones.",
+      "content": "package server\n\nimport (\n\t\"context\"\n\t\"net/http\"\n\t\"time\"\n)\n\n// shutdownGrace is how long open requests get to finish after SIGTERM. It\n// must stay below terminationGracePeriodSeconds in deploy/deployment.yaml.\n// A report export takes up to 50 seconds.\nconst shutdownGrace = 60 * time.Second\n\n// Run serves until ctx is done, then stops taking requests and waits for the\n// open ones.\nfunc Run(ctx context.Context, srv *http.Server) error {\n\tfailed := make(chan error, 1)\n\tgo func() { failed <- srv.ListenAndServe() }()\n\tselect {\n\tcase err := <-failed:\n\t\treturn err\n\tcase <-ctx.Done():\n\t}\n\tdrain, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)\n\tdefer cancel()\n\treturn srv.Shutdown(drain)\n}\n",
+      "content_fetched": true
+    }
+  ],
+  "repo": [
+    {
+      "path": "deploy/deployment.yaml",
+      "content": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: reports\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: reports\n  template:\n    metadata:\n      labels:\n        app: reports\n    spec:\n      terminationGracePeriodSeconds: 90\n      containers:\n        - name: reports\n          image: registry.example.com/reports:stable\n          ports:\n            - containerPort: 8080\n          readinessProbe:\n            httpGet:\n              path: /ready\n              port: 8080\n          resources:\n            requests:\n              cpu: 250m\n              memory: 256Mi\n            limits:\n              memory: 512Mi\n"
+    },
+    {
+      "path": "deploy/service.yaml",
+      "content": "apiVersion: v1\nkind: Service\nmetadata:\n  name: reports\nspec:\n  selector:\n    app: reports\n  ports:\n    - port: 80\n      targetPort: 8080\n"
+    },
+    {
+      "path": "cmd/reports/main.go",
+      "content": "package main\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"log\"\n\t\"net/http\"\n\t\"os/signal\"\n\t\"syscall\"\n\n\t\"example.com/app/internal/server\"\n)\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)\n\tdefer stop()\n\tmux := http.NewServeMux()\n\tmux.HandleFunc(\"GET /ready\", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })\n\tif err := server.Run(ctx, &http.Server{Addr: \":8080\", Handler: mux}); err != nil && !errors.Is(err, http.ErrServerClosed) {\n\t\tlog.Print(err)\n\t}\n}\n"
+    }
+  ],
+  "expected": []
+}

@@ -49,6 +49,24 @@ type stubClient struct {
 	// fixed[i] is answered on the case fixedOwner[i] marks, like owner.
 	fixed      []inference.FixedClaim
 	fixedOwner []string
+	// deciding[i] is the unchanged file findings[i] rests on, nil for none.
+	// Its twin's prompt is the same to the byte, so the stub does what the
+	// model has to: it reads the file, and without the tools stays silent.
+	deciding []*evals.RepoFile
+}
+
+// holds reports whether read_file serves f as it stands.
+func holds(req inference.ReviewRequest, f *evals.RepoFile) bool {
+	for _, tool := range req.Tools {
+		if tool.Name == "read_file" {
+			var want strings.Builder
+			for i, l := range strings.Split(strings.TrimSuffix(f.Content, "\n"), "\n") {
+				fmt.Fprintf(&want, "\n%d\t%s", i+1, l)
+			}
+			return strings.HasSuffix(tool.Run(context.Background(), fmt.Sprintf(`{"path":%q}`, f.Path)), want.String())
+		}
+	}
+	return false
 }
 
 // Review answers only the findings belonging to the case being reviewed.
@@ -67,9 +85,13 @@ func (s stubClient) Review(_ context.Context, req inference.ReviewRequest) infer
 		if i < len(s.owner) {
 			mark = s.owner[i]
 		}
-		if mark == "" || strings.Contains(req.Prompt, mark) {
-			out = append(out, f)
+		if mark != "" && !strings.Contains(req.Prompt, mark) {
+			continue
 		}
+		if i < len(s.deciding) && s.deciding[i] != nil && !holds(req, s.deciding[i]) {
+			continue
+		}
+		out = append(out, f)
 	}
 	var visual []inference.VisualChange
 	for _, img := range req.Images {
@@ -111,6 +133,10 @@ func perfectFindings(t *testing.T) (stubClient, int) {
 		if len(c.References) > 0 {
 			mark = c.References[0].Text
 		}
+		var deciding *evals.RepoFile
+		if len(c.Repo) > 0 {
+			deciding = &c.Repo[0]
+		}
 		for _, e := range c.Expected {
 			seeded++
 			line, text := firstShownLine(t, c, e)
@@ -125,6 +151,7 @@ func perfectFindings(t *testing.T) (stubClient, int) {
 			}
 			s.findings = append(s.findings, f)
 			s.owner = append(s.owner, mark)
+			s.deciding = append(s.deciding, deciding)
 		}
 		// One line per path, carrying every case's first keyword for it:
 		// cases share a baseline path, and a perfect line satisfies each.
@@ -257,11 +284,13 @@ func baseOptions(t *testing.T, client evals.Reviewer) options {
 
 // The -json report is the committed artifact, so it has to be written and
 // to carry the score. Over the whole corpus: every case must be winnable,
-// and a clean sweep is exit 0, not a miss.
+// and a clean sweep is exit 0, not a miss. With -tools: the cases with a repo
+// are winnable no other way.
 func TestRun_WritesTheJSONReport(t *testing.T) {
 	t.Parallel()
 	client, seeded := perfectFindings(t)
 	opt := baseOptions(t, client)
+	opt.tools = true
 	opt.jsonOut = filepath.Join(t.TempDir(), "run.json")
 	if missed, err := run(context.Background(), opt); err != nil || missed {
 		t.Fatalf("run = (%v, %v), want (false, nil) on a clean sweep", missed, err)
@@ -280,6 +309,52 @@ func TestRun_WritesTheJSONReport(t *testing.T) {
 	if score.Seeded != seeded || score.Caught != seeded || score.Extra != 0 {
 		t.Errorf("report says caught %d of %d, extra %d; want %d of %d, 0",
 			score.Caught, score.Seeded, score.Extra, seeded, seeded)
+	}
+	if !score.Tools {
+		t.Error("the report does not say the tools were on")
+	}
+	if out := opt.stdout.(*strings.Builder).String(); !strings.Contains(out, "case(s), tools on for ") {
+		t.Errorf("the header does not name the mode: %.200s", out)
+	}
+}
+
+// Without the flag a repo case is one plain call, and its bug a miss.
+func TestRun_RepoCaseWithoutToolsIsAMiss(t *testing.T) {
+	t.Parallel()
+	client, _ := perfectFindings(t)
+	opt := baseOptions(t, client)
+	opt.only = "callee-definition-nil-nil,clean-callee-definition"
+	missed, err := run(context.Background(), opt)
+	if err == nil || !missed || !strings.Contains(err.Error(), "missed 1 of 1") {
+		t.Fatalf("run = (%v, %v), want the seeded one missed", missed, err)
+	}
+	if out := opt.stdout.(*strings.Builder).String(); !strings.Contains(out, "2 case(s), tools off") || strings.Contains(out, "TOOLS") {
+		t.Errorf("stdout = %s", out)
+	}
+}
+
+// toollessClient is a started client whose profile has no tool support.
+type toollessClient struct{ stubClient }
+
+func (toollessClient) Tools() bool { return false }
+
+// -tools fails before any call when it would do nothing.
+func TestRun_ToolsRefused(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		set func(*options)
+		why string
+	}{
+		"another mode":  {func(o *options) { o.confirm = "sampled.json" }, "-tools runs with a plain or sampled run only"},
+		"no repo case":  {func(o *options) { o.only = "nil-deref" }, "none of the selected cases carries a repo"},
+		"no tool model": {func(o *options) { o.only = "clean-callee-definition" }, "no tool support"},
+	} {
+		opt := baseOptions(t, toollessClient{})
+		opt.tools = true
+		tt.set(&opt)
+		if missed, err := run(context.Background(), opt); err == nil || missed || !strings.Contains(err.Error(), tt.why) {
+			t.Errorf("%s: run = (%v, %v), want %q", name, missed, err, tt.why)
+		}
 	}
 }
 
