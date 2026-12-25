@@ -117,8 +117,8 @@ func TestToolLoopRefusePending(t *testing.T) {
 	if want := []string{"call_0=cfg", "call_1=no more reads"}; !slices.Equal(got, want) {
 		t.Errorf("tool results = %v, want %v", got, want)
 	}
-	if reads != 0 || !slices.Equal(l.ToolCalls, []string{"team_config"}) {
-		t.Errorf("reads = %d, tool calls = %v, want only what ran", reads, l.ToolCalls)
+	if ran := l.MentionResult().ToolCalls; reads != 0 || !slices.Equal(ran, []string{"team_config"}) {
+		t.Errorf("reads = %d, tool calls = %v, want only what ran", reads, ran)
 	}
 }
 

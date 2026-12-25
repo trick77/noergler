@@ -219,7 +219,7 @@ func (c *Client) Vision() bool { return c.vision }
 // spending anything: the whole PR is reviewed in one call, so an overflow is
 // a skip, not a partial review.
 func (c *Client) Review(ctx context.Context, req ReviewRequest) ReviewResult {
-	l, toolsOff := c.StartReview(req)
+	l, toolsOff := c.startReview(req)
 	if l != nil {
 		l.run(ctx)
 		return l.ReviewResult()
@@ -346,7 +346,7 @@ func (c *Client) Mention(ctx context.Context, req MentionRequest) MentionResult 
 }
 
 func (c *Client) mention(ctx context.Context, req MentionRequest) MentionResult {
-	l, toolsOff := c.StartMention(req)
+	l, toolsOff := c.startMention(req)
 	if l != nil {
 		return c.mentionWithTools(ctx, l)
 	}
