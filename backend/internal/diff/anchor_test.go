@@ -102,3 +102,23 @@ func TestHashLine(t *testing.T) {
 		t.Error("HashExact must drop trailing whitespace")
 	}
 }
+
+// Read lines join the copy as shown and unchanged, never the index findings
+// are posted by; the diff's own entry for a line wins.
+func TestWithReadLines(t *testing.T) {
+	idx := BuildAnchorIndex([]FileReviewData{{Path: "a.go", Diff: "@@ -1,1 +1,2 @@\n one\n+two\n"}})
+	got := idx.WithReadLines(map[string]map[int]string{
+		"a.go": {2: "two", 9: "nine"},
+		"b.go": {1: "package b"},
+	})
+
+	if s := got["a.go"].Shown; len(s) != 3 || !s[2].Added || s[9] != (ShownLine{Hash: HashLine("nine"), Exact: HashExact("nine")}) {
+		t.Errorf("a.go = %+v", s)
+	}
+	if s := got["b.go"].Shown; len(s) != 1 || s[1].Hash != HashLine("package b") || s[1].Added {
+		t.Errorf("b.go = %+v", s)
+	}
+	if _, ok := idx["b.go"]; ok || len(idx) != 1 || len(idx["a.go"].Shown) != 2 {
+		t.Errorf("the index itself changed: %+v", idx)
+	}
+}

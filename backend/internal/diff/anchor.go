@@ -2,6 +2,7 @@ package diff
 
 import (
 	"hash/fnv"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -190,6 +191,31 @@ func (idx AnchorIndex) AddContextLines(lines []string) {
 		return
 	}
 	idx.addContext(lines)
+}
+
+// WithReadLines is a copy of the index in which files, the lines a tool read
+// (path, line number, text), count as shown and unchanged. A line the diff
+// showed keeps its own entry, so an added one stays added.
+//
+// A copy on purpose: Shown lines are anchors, and nothing may be posted on a
+// line the diff did not show. The copy is for claims that are never posted
+// (pre-existing bugs), and idx itself stays as it was.
+func (idx AnchorIndex) WithReadLines(files map[string]map[int]string) AnchorIndex {
+	out := maps.Clone(idx)
+	if out == nil {
+		out = AnchorIndex{}
+	}
+	for path, lines := range files {
+		fa := out[path]
+		shown := make(map[int]ShownLine, len(fa.Shown)+len(lines))
+		for n, text := range lines {
+			shown[n] = ShownLine{Hash: HashLine(text), Exact: HashExact(text)}
+		}
+		maps.Copy(shown, fa.Shown)
+		fa.Shown = shown
+		out[path] = fa
+	}
+	return out
 }
 
 // addContext files the lines' hashes under contextKey, sorted and unique.

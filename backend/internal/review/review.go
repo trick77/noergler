@@ -397,7 +397,16 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		}
 	}
 
-	assembled := inference.AssembleReviewPrompt(inference.AssembleRequest{
+	// The tools that read the PR's repository: offered when the team and the
+	// profile have them and the prompt leaves room for their history.
+	toolsOff := ""
+	switch {
+	case !r.cfg.ContextTools:
+		toolsOff = "disabled (context_tools)"
+	case !r.llm.Tools():
+		toolsOff = "the model's profile has no tool support"
+	}
+	req := inference.AssembleRequest{
 		Template:              r.template,
 		Files:                 files,
 		RepoInstructions:      repoInstructions,
@@ -417,8 +426,21 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		PreviouslyPosted:      posted,
 		PreviousOverview:      previousOverview,
 		Language:              l,
-	}, r.tokens.Count)
-	r.logPromptComposition(ctx, prTag, assembled, incrementalFrom != "")
+		ContextTools:          toolsOff == "",
+	}
+	assembled := inference.AssembleReviewPrompt(req, r.tokens.Count)
+	// checkToolRoom takes the tools off a prompt (images included) that does
+	// not leave their history free under the fit ceiling.
+	checkToolRoom := func(visualTokens int) {
+		n := assembled.PromptTokens + visualTokens
+		if toolsOff != "" || !r.llm.Ready() || n+inference.ContextToolHeadroomTokens <= r.llm.FitCeiling() {
+			return
+		}
+		toolsOff = fmt.Sprintf("no room for the tool history (%d prompt tokens)", n)
+		req.ContextTools = false
+		assembled = inference.AssembleReviewPrompt(req, r.tokens.Count)
+	}
+	checkToolRoom(0)
 
 	// The whole PR's screenshots, read from its changes only when this diff
 	// or the whole PR's names one: a PR without any costs no call.
@@ -428,7 +450,27 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	// removed or reverted.
 	var visualPlan visualPlan
 	if diffHasShot || (incrementalFrom != "" && (cumulativePR.scope == nil || cumulativePR.hasScreenshot)) {
-		visualPlan = r.prepareVisual(ctx, key, prTag, sourceCommit, r.visualRoom(assembled.PromptTokens))
+		taken := assembled.PromptTokens
+		if toolsOff == "" {
+			taken += inference.ContextToolHeadroomTokens
+		}
+		visualPlan = r.prepareVisual(ctx, key, prTag, sourceCommit, r.visualRoom(taken))
+		// Again with the images: the window may have become known since, and
+		// then the tools go, not the screenshots.
+		checkToolRoom(visualPlan.tokens)
+	}
+	r.logPromptComposition(ctx, prTag, assembled, incrementalFrom != "")
+	var tools *contextTools
+	if toolsOff == "" {
+		shown := map[string]bool{}
+		for _, f := range files {
+			if f.ContentFetched {
+				shown[f.Path] = true
+			}
+		}
+		tools = r.newContextTools(prTag, project, repo, sourceCommit, shown)
+	} else {
+		r.logToolsOff(ctx, prTag, toolsOff)
 	}
 
 	detail := &store.Pipeline{
@@ -515,6 +557,8 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 		prompt:          assembled.Prompt,
 		promptTokens:    assembled.PromptTokens,
 		visual:          visualPlan,
+		tools:           tools,
+		toolsOff:        toolsOff,
 		anchors:         anchors,
 		prAdded:         prAdded,
 		history:         history,
@@ -545,20 +589,67 @@ func (r *Reviewer) prepare(ctx context.Context, payload *webhook.Payload, skipAu
 	}, ctx, true
 }
 
-// infer is the gateway call, and nothing else. It is the only stage that may
+// logToolsOff says why a review runs without the tools, once per review.
+func (r *Reviewer) logToolsOff(ctx context.Context, prTag, reason string) {
+	r.log.InfoContext(ctx, prTag+": context tools not offered: "+reason)
+}
+
+// infer is the single gateway call of a review without tools, and nothing
+// else. It and the loop's steps (toolrounds.go) are the only stages that may
 // run off the review worker.
 func (r *Reviewer) infer(ctx context.Context, plan *reviewPlan) inference.ReviewResult {
 	// Since prepare: the wait for a slot on the inference pool (near zero
 	// when the call runs inline).
 	plan.sw.lap(stageQueued)
 	defer plan.sw.lap(stageGateway)
-	return r.llm.Review(ctx, inference.ReviewRequest{
-		Prompt:         plan.prompt,
-		PromptTokens:   plan.promptTokens + plan.visual.tokens,
-		ResponseSchema: inference.ReviewResponseFormat(),
-		Images:         plan.visual.images,
-		VisualKnown:    plan.visual.known,
+	return r.llm.Review(ctx, plan.request())
+}
+
+// roundsOf is each gateway call's own cost, one per call row: a tool loop's
+// rounds, else the one call.
+func roundsOf(result inference.ReviewResult) []inference.CallCost {
+	if len(result.Rounds) > 0 {
+		return result.Rounds
+	}
+	return []inference.CallCost{result.Cost}
+}
+
+// logRounds writes one cost record per call the gateway reported on, and
+// the total of several.
+func (r *Reviewer) logRounds(ctx context.Context, prTag string, rounds []inference.CallCost, total inference.CallCost) {
+	for _, c := range rounds {
+		if c.Answered {
+			r.logCost(ctx, prTag, c)
+		}
+	}
+	if len(rounds) > 1 {
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: review took %d calls, total %s", prTag, len(rounds), costTotal(total)))
+	}
+}
+
+// recordUnclaimed writes the attempt of a review whose repo the team gave
+// up while the model worked: nothing is posted, but the calls were paid for.
+func (r *Reviewer) recordUnclaimed(ctx context.Context, plan *reviewPlan, rounds []inference.CallCost) {
+	r.recordAttempt(ctx, store.Attempt{
+		Key: plan.key, TeamSlug: r.TeamSlug, Kind: runKind(plan.mention),
+		Outcome: "skipped", Reason: string(SkipRepoNotClaimed),
+		CostNanoUSD: inference.SumCosts(rounds).NanoUSD,
+		Calls:       r.llmCalls(rounds...),
 	})
+}
+
+// quotableReads is what the model read through read_file, for pre-existing
+// claims. Not a file this diff changes and the prompt did not show (over the
+// budget, oversized, not reviewable): which of its lines the PR added is
+// then unknown, and the author's own bug must never pass as an old one.
+func quotableReads(plan *reviewPlan) map[string]map[int]string {
+	reads := plan.tools.ReadFiles()
+	for _, f := range plan.detail.Files {
+		if _, shown := plan.anchors[f.Path]; !shown {
+			delete(reads, f.Path)
+		}
+	}
+	return reads
 }
 
 // post is everything after the gateway answers: the outcome branches, the
@@ -579,8 +670,14 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// answer, or a stream cut after its usage, which was billed. The too-large
 	// branch decides before any request, and a call that never got that far
 	// would otherwise log an absent cost for a call nobody answered.
-	if result.Cost.Answered {
-		r.logCost(ctx, prTag, result.Cost)
+	r.logRounds(ctx, prTag, roundsOf(result), result.Cost)
+	if plan.tools != nil {
+		calls := "none"
+		if len(result.ToolCalls) > 0 {
+			calls = strings.Join(result.ToolCalls, ", ")
+		}
+		r.log.InfoContext(ctx, fmt.Sprintf("%s: review tools: %d rounds, calls %s, %d capped",
+			prTag, len(result.Rounds), calls, result.CappedCalls))
 	}
 
 	// Given up during inference: posting would comment on a repo the team
@@ -588,13 +685,16 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	// for, so the attempt carries its cost.
 	if r.owns != nil && !r.owns(project, repo) {
 		r.log.InfoContext(ctx, prTag+": repo no longer claimed by the team, not posting")
-		r.recordAttempt(ctx, store.Attempt{
-			Key: key, TeamSlug: r.TeamSlug, Kind: runKind(plan.mention),
-			Outcome: "skipped", Reason: string(SkipRepoNotClaimed),
-			CostNanoUSD: result.Cost.NanoUSD,
-			Calls:       r.llmCalls(result.Cost),
-		})
+		r.recordUnclaimed(ctx, plan, roundsOf(result))
 		return
+	}
+
+	// The PR fitted, its first round went through: "too large" would be
+	// untrue, so this fails like any other call.
+	if result.ToolOverflow && result.Outcome == inference.OutcomeTooLarge {
+		r.log.ErrorContext(ctx, fmt.Sprintf("%s: the tool history overflowed the model's context window after %d tool call(s), not reviewed",
+			prTag, len(result.ToolCalls)))
+		result.Outcome = inference.OutcomeError
 	}
 
 	// 17-19. Terminal branches. Each preserves the prior commit, posts a
@@ -615,6 +715,15 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	result.Review, stripped = inference.NewRuleIDStripper(plan.blockingRules).Review(result.Review)
 	if stripped > 0 {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d text(s) named a blocking rule by its id, the id taken out", prTag, stripped))
+	}
+
+	// What read_file returned is quotable as evidence, never an anchor; a
+	// search hit is neither (contextTools keeps it out). For a pre-existing
+	// claim, which is never posted, a file read counts as a file shown.
+	preAnchors := plan.anchors
+	if plan.tools != nil {
+		plan.anchors.AddContextLines(plan.tools.EvidenceLines())
+		preAnchors = plan.anchors.WithReadLines(quotableReads(plan))
 	}
 
 	// 20. Drop findings whose evidence or line the prompt's diffs do not
@@ -639,7 +748,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	}
 	// Bugs in code the PR did not change: validated like findings, minus
 	// the in-diff rule, and only ever shown on the run page.
-	pre, preDropped := inference.ValidatePreExisting(result.Review.PreExisting, plan.anchors, plan.prAdded)
+	pre, preDropped := inference.ValidatePreExisting(result.Review.PreExisting, preAnchors, plan.prAdded)
 	if plan.preUnknown && len(pre) > 0 {
 		r.log.InfoContext(ctx, fmt.Sprintf("%s: %d pre-existing bug(s) dropped: the PR's history could not be read", prTag, len(pre)))
 		pre = nil
@@ -765,7 +874,7 @@ func (r *Reviewer) post(ctx context.Context, plan *reviewPlan) {
 	attempt := store.Attempt{
 		Key: key, TeamSlug: r.TeamSlug, Kind: runKind(plan.mention),
 		Outcome: inference.OutcomeOK.String(),
-		Calls:   r.llmCalls(result.Cost),
+		Calls:   r.llmCalls(roundsOf(result)...),
 	}
 	ms := elapsed.Milliseconds()
 	attempt.ElapsedMS = &ms
@@ -1128,7 +1237,7 @@ func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inferenc
 			Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 			Outcome:     result.Outcome.String(),
 			CostNanoUSD: result.Cost.NanoUSD,
-			Calls:       r.llmCalls(result.Cost),
+			Calls:       r.llmCalls(roundsOf(result)...),
 		})
 	}
 
@@ -1157,7 +1266,7 @@ func (r *Reviewer) handleNonOK(ctx context.Context, l lang.Lang, result inferenc
 		Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 		Outcome:     result.Outcome.String(),
 		CostNanoUSD: result.Cost.NanoUSD,
-		Calls:       r.llmCalls(result.Cost),
+		Calls:       r.llmCalls(roundsOf(result)...),
 	})
 }
 
@@ -1182,7 +1291,7 @@ func (r *Reviewer) handleRateLimited(ctx context.Context, l lang.Lang, result in
 		Key: key, TeamSlug: r.TeamSlug, Kind: kind,
 		Outcome:     result.Outcome.String(),
 		CostNanoUSD: result.Cost.NanoUSD,
-		Calls:       r.llmCalls(result.Cost),
+		Calls:       r.llmCalls(roundsOf(result)...),
 	})
 	if promptTokens <= threshold {
 		return attemptID

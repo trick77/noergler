@@ -30,14 +30,18 @@ func (s *stopwatch) lap(name string) {
 	s.last = now
 }
 
-// The stage names, as the run page's catalog knows them.
+// The stage names, as the run page's catalog knows them. A review with tools
+// repeats queued, gateway and tools, once per round.
 const (
-	stageDiff      = "diff"
-	stageFiles     = "files"
-	stageContext   = "context"
-	stagePrompt    = "prompt"
-	stageQueued    = "queued"
-	stageGateway   = "gateway"
+	stageDiff    = "diff"
+	stageFiles   = "files"
+	stageContext = "context"
+	stagePrompt  = "prompt"
+	stageQueued  = "queued"
+	stageGateway = "gateway"
+	// stageTools is a tool round on the review worker, the wait for it
+	// included; StageSplit counts it as work.
+	stageTools     = "tools"
 	stageToPost    = "to_post"
 	stageValidate  = "validate"
 	stageComments  = "comments"
@@ -166,9 +170,28 @@ func (r *Reviewer) finishDetail(ctx context.Context, plan *reviewPlan, attemptID
 	plan.sw.lap(last)
 	d.Stages = plan.sw.stages
 	d.HTTP = httpCounts(plan.counter.Summarize())
+	d.ToolCalls, d.ToolsOff = toolCallsOf(plan.tools), plan.toolsOff
 	safeDBErr(ctx, r.log, "InsertRunDetail", func() error {
 		return r.store.InsertRunDetail(ctx, attemptID, *d)
 	})
+}
+
+// toolCallsOf is the review's tool calls for the page, never their results;
+// nil for a review without tools. A target is the model's own text, so one
+// with a secret-like token in it is withheld.
+func toolCallsOf(t *contextTools) []store.ToolCall {
+	if t == nil {
+		return nil
+	}
+	var out []store.ToolCall
+	for _, c := range t.Calls() {
+		target := c.Target
+		if inference.HasSecret(target) {
+			target = "(withheld)"
+		}
+		out = append(out, store.ToolCall{Tool: c.Tool, Target: target, Outcome: c.Outcome, Tokens: c.Tokens})
+	}
+	return out
 }
 
 // httpCounts is the counter's per-upstream totals, by name.

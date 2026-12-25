@@ -7,9 +7,6 @@ import (
 	"github.com/trick77/noergler/internal/store"
 )
 
-// stageTools is a tool round on the review worker, the wait for it included.
-const stageTools = "tools"
-
 // capRefusal is what the model gets for the reads it asked for at the cap.
 const capRefusal = "the PR's cost cap is reached; answer with what you have"
 

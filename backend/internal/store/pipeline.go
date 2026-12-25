@@ -42,6 +42,24 @@ type Pipeline struct {
 	// claim the model made on one, for "my rule does not block" questions;
 	// nil on runs from before it was recorded.
 	Blocking *BlockingFacts `json:"blocking,omitempty"`
+	// ToolCalls are the repository reads the model asked for, in order.
+	// Absent on runs from before the tools, on single-call reviews and when
+	// the model asked for none. Never a result's content.
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	// ToolsOff is why the review ran without the tools; empty when they were
+	// offered, and on runs from before them.
+	ToolsOff string `json:"tools_off,omitempty"`
+}
+
+// ToolCall is one tool call of the model. Target is the path (with its line
+// range) or the search query, "(withheld)" when it holds a secret-like
+// token. Outcome is ok, truncated, shown, not_found, refused or error;
+// Tokens the size of the result the model got.
+type ToolCall struct {
+	Tool    string `json:"tool"`
+	Target  string `json:"target"`
+	Outcome string `json:"outcome"`
+	Tokens  int    `json:"tokens"`
 }
 
 // BlockingFacts is where the review read its blocking rules, which it
