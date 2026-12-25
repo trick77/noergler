@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -42,11 +43,9 @@ func TestRunDetailBody(t *testing.T) {
 		Run: &store.RunFacts{ID: 3, Incremental: true, FromCommit: "9f8e7d6", ToCommit: "3c41a0b",
 			ModelLabel: "gpt-5.5-medium", PromptTokens: 41210, CachedTokens: 28416, CompletionTokens: 2830,
 			CostNanoUSD: n64(47_845_000), FindingsPosted: 1},
-		// Two rounds: the body's call is the last.
-		Calls: []store.LLMCall{{Profile: "gpt-5.5-medium", CostCacheReadNanoUSD: n64(1_000_000)},
-			{Profile: "gpt-5.5-medium", Model: "gpt-5.5-2026-08-06",
-				CacheReadTokens: n64(28416), CostNanoUSD: n64(47_845_000),
-				CostCacheReadNanoUSD: n64(3_552_000), KeySpendNanoUSD: n64(812_400_000_000)}},
+		Calls: []store.LLMCall{{Profile: "gpt-5.5-medium", Model: "gpt-5.5-2026-08-06",
+			CacheReadTokens: n64(28416), CostNanoUSD: n64(47_845_000),
+			CostCacheReadNanoUSD: n64(3_552_000), KeySpendNanoUSD: n64(812_400_000_000)}},
 		Findings: []store.RunFinding{{Severity: "issue", FilePath: "retry.go", Line: 88,
 			Headline: "Capture wird wiederholt", CommentText: "Die `Capture` in `RetryPolicy.run` ...",
 			Suggestion: strp("idempotency key"), DisputeText: strp("ist gewollt"), CommentID: n64(555)}},
@@ -82,6 +81,10 @@ func TestRunDetailBody(t *testing.T) {
 	if call["key_spend_usd"] != "812.400" {
 		t.Errorf("key spend = %v", call["key_spend_usd"])
 	}
+	// One round: the run's call is that round.
+	if calls := body["calls"].([]any); len(calls) != 1 || !reflect.DeepEqual(calls[0], body["call"]) {
+		t.Errorf("calls = %v, want the one call %v", calls, call)
+	}
 	if body["bitbucket_url"] != "https://bitbucket.example.com" {
 		t.Errorf("bitbucket_url = %v", body["bitbucket_url"])
 	}
@@ -106,6 +109,57 @@ func TestRunDetailBody(t *testing.T) {
 	// The record the store handed over is not altered for the next reader.
 	if h.st.run.Detail.PRScope == nil {
 		t.Error("the handler cleared the store's record")
+	}
+}
+
+// A review with tools made several gateway calls: "calls" lists them in
+// round order, "call" is their total, described by the last one.
+func TestRunDetailSumsTheRounds(t *testing.T) {
+	h := newDashHarness(t)
+	h.st.prToken, h.st.runN = tok, 2
+	h.st.run = store.RunDetail{ID: 1, Outcome: "ok", Run: &store.RunFacts{ID: 1}, Calls: []store.LLMCall{
+		{Profile: "p", Model: "m1", CallID: "c1", FinishReason: "tool_calls",
+			InputTokens: n64(1000), OutputTokens: n64(50), CostNanoUSD: n64(10_400_000),
+			CostInputNanoUSD: n64(400), HeadersMS: n64(10), TotalMS: n64(100),
+			KeySpendNanoUSD: n64(1_000_000_000), Warnings: []string{"w1"}},
+		{Profile: "p", Model: "m2", CallID: "c2", FinishReason: "stop",
+			InputTokens: n64(3000), CacheReadTokens: n64(900), OutputTokens: n64(200), CostNanoUSD: n64(20_400_000),
+			CostInputNanoUSD: n64(700), HeadersMS: n64(20), TotalMS: n64(300),
+			KeySpendNanoUSD: n64(2_000_000_000), Warnings: []string{"w1", "w2"}},
+	}}
+	get := func() (map[string]any, []any) {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(h.get(t, runPath).Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body["call"].(map[string]any), body["calls"].([]any)
+	}
+	call, calls := get()
+	for k, want := range map[string]any{
+		"input_tokens": 4000.0, "output_tokens": 250.0, "headers_ms": 30.0, "total_ms": 400.0,
+		// Summed in nano-USD, then rounded: 0.010 + 0.020 would lose the rest.
+		"cost_usd": "0.031", "cost_input_usd": "0.000001",
+		// A lane one round has is that round's; one none has stays absent.
+		"cache_read_tokens": 900.0, "cache_write_tokens": nil, "cost_output_usd": nil,
+		"model": "m2", "call_id": "c2", "finish_reason": "stop", "key_spend_usd": "2.000",
+	} {
+		if call[k] != want {
+			t.Errorf("call.%s = %v, want %v", k, call[k], want)
+		}
+	}
+	if w := call["warnings"]; !reflect.DeepEqual(w, []any{"w1", "w2"}) {
+		t.Errorf("warnings = %v, want each once", w)
+	}
+	if len(calls) != 2 || calls[0].(map[string]any)["call_id"] != "c1" || calls[1].(map[string]any)["call_id"] != "c2" ||
+		calls[0].(map[string]any)["cost_usd"] != "0.010" {
+		t.Errorf("calls = %v, want both rounds in order", calls)
+	}
+
+	// One unpriced round leaves the total unpriced, never a partial sum.
+	h.st.run.Calls[0].CostNanoUSD = nil
+	if call, _ = get(); call["cost_usd"] != nil || call["input_tokens"] != 4000.0 {
+		t.Errorf("cost = %v, input = %v, want null and 4000", call["cost_usd"], call["input_tokens"])
 	}
 }
 
@@ -167,6 +221,9 @@ func TestRunDetailBilledWithoutRun(t *testing.T) {
 	var body map[string]any
 	if err := json.Unmarshal(h.get(t, runPath).Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
+	}
+	if calls, ok := body["calls"].([]any); !ok || len(calls) != 0 {
+		t.Errorf("calls = %v, want an empty list", body["calls"])
 	}
 	if body["cost_usd"] != "0.400" || body["run"] != nil || body["call"] != nil {
 		t.Errorf("cost = %v, run = %v, call = %v", body["cost_usd"], body["run"], body["call"])

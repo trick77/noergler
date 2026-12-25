@@ -35,12 +35,20 @@ export function StageTimeline({ p }: { p: RunPipeline }) {
   const starts = p.stages.map((_, i) =>
     p.stages.slice(0, i).reduce((s, x) => s + x.ms, 0),
   );
+  // A review with tools repeats the gateway's stages, once per round: a
+  // stage that repeats is numbered.
+  const round = p.stages.map((s, i) =>
+    p.stages.some((x, j) => j !== i && x.name === s.name)
+      ? p.stages.slice(0, i + 1).filter((x) => x.name === s.name).length
+      : null,
+  );
   return (
     <>
       {p.stages.map((s, i) => {
         const left = (starts[i] / total) * 100;
         const width = Math.max(0.4, (s.ms / total) * 100);
-        const label = known("stage", s.name) ? t(`stage.${s.name}`) : s.name;
+        const name = known("stage", s.name) ? t(`stage.${s.name}`) : s.name;
+        const label = round[i] === null ? name : `${name} ${round[i]}`;
         const cls = WAITS.has(s.name)
           ? "texture-wait"
           : s.name === "gateway"
@@ -53,11 +61,13 @@ export function StageTimeline({ p }: { p: RunPipeline }) {
           >
             <span
               className={
-                "truncate " +
+                "flex min-w-0 gap-1 " +
                 (WAITS.has(s.name) ? "text-faint" : "text-ink-dim")
               }
             >
-              {label}
+              <span className="truncate">{name}</span>
+              {/* Beside the name, so a cut name keeps its number. */}
+              {round[i] !== null && <span>{round[i]}</span>}
             </span>
             <div className="relative h-3.5">
               <div className="absolute inset-x-0 top-1.5 h-px bg-border-soft" />
