@@ -12,11 +12,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"html"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -222,31 +224,26 @@ func main() {
 	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos/{repo}/raw/{path...}",
 		func(w http.ResponseWriter, r *http.Request) {
 			path := r.PathValue("path")
-			if path == "AGENTS.md" {
-				w.Header().Set("Content-Type", "text/plain")
-				_, _ = w.Write([]byte("# Rules\n\nBe terse.\n"))
+			body, ok := repoFiles(r.URL.Query().Get("at"))[path]
+			if !ok {
+				noSuchFile(w, r)
 				return
 			}
-			// A nested one above the screenshot: the review carries it after
-			// the root's, and the summary and run page name it.
-			if path == "e2e/AGENTS.md" {
-				w.Header().Set("Content-Type", "text/plain")
-				_, _ = w.Write([]byte("# E2E\n\n- [blocking] Snapshots are regenerated, never edited.\n"))
-				return
-			}
-			if body, ok := sampleFiles[path]; ok {
-				w.Header().Set("Content-Type", "text/plain")
-				_, _ = w.Write([]byte(body))
-				return
-			}
+			contentType := "text/plain"
 			if path == sampleScreenshot {
-				w.Header().Set("Content-Type", "image/png")
-				_, _ = w.Write(screenshotPNG(r.URL.Query().Get("at")))
-				return
+				contentType = "image/png"
 			}
-			w.WriteHeader(http.StatusNotFound)
-			writeJSON(w, r, map[string]any{"errors": []any{map[string]any{"message": "no such file"}}})
+			w.Header().Set("Content-Type", contentType)
+			_, _ = w.Write(body)
 		})
+
+	// Bitbucket: the same files by directory. A file path answers with its
+	// lines instead of children, as Bitbucket does.
+	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos/{repo}/browse", browse)
+	mux.HandleFunc("GET /rest/api/1.0/projects/{project}/repos/{repo}/browse/{path...}", browse)
+
+	// Bitbucket: code search, over the files' lines and names.
+	mux.HandleFunc("POST /rest/search/latest/search", codeSearch)
 
 	// Bitbucket: the comments the review posts. Both the inline comments and
 	// the summary land here, and a blocking finding's task on
@@ -736,6 +733,150 @@ def renamed():
 def trailing():
     return 3
 `,
+}
+
+// repoFiles is every file the fake repo holds at a commit, by path: what the
+// raw and browse routes serve and the search looks through.
+func repoFiles(commit string) map[string][]byte {
+	files := map[string][]byte{
+		"AGENTS.md": []byte("# Rules\n\nBe terse.\n"),
+		// A nested one above the screenshot: the review carries it after
+		// the root's, and the summary and run page name it.
+		"e2e/AGENTS.md":  []byte("# E2E\n\n- [blocking] Snapshots are regenerated, never edited.\n"),
+		sampleScreenshot: screenshotPNG(commit),
+	}
+	for path, body := range sampleFiles {
+		files[path] = []byte(body)
+	}
+	return files
+}
+
+func noSuchFile(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotFound)
+	writeJSON(w, r, map[string]any{"errors": []any{map[string]any{"message": "no such file"}}})
+}
+
+// fileLines are a text file's lines, without the empty one after the last
+// newline.
+func fileLines(body string) []string {
+	return strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+}
+
+// browse answers one directory's children, up to the request's limit, or a
+// file's lines.
+func browse(w http.ResponseWriter, r *http.Request) {
+	path := r.PathValue("path")
+	files := repoFiles(r.URL.Query().Get("at"))
+	if body, ok := files[path]; ok {
+		lines := []any{}
+		for _, l := range fileLines(string(body)) {
+			lines = append(lines, map[string]any{"text": l})
+		}
+		writeJSON(w, r, map[string]any{"lines": lines, "start": 0, "size": len(lines), "isLastPage": true})
+		return
+	}
+	prefix := ""
+	if path != "" {
+		prefix = path + "/"
+	}
+	children := map[string]map[string]any{}
+	for file, body := range files {
+		rest, ok := strings.CutPrefix(file, prefix)
+		if !ok {
+			continue
+		}
+		name, _, isDir := strings.Cut(rest, "/")
+		child := map[string]any{"path": map[string]any{"components": []string{name}, "name": name, "toString": name}}
+		if isDir {
+			child["type"] = "DIRECTORY"
+		} else {
+			child["type"], child["size"] = "FILE", len(body)
+		}
+		children[name] = child
+	}
+	if len(children) == 0 {
+		noSuchFile(w, r)
+		return
+	}
+	names := slices.Sorted(maps.Keys(children))
+	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	if err != nil || limit <= 0 {
+		limit = 500
+	}
+	last := len(names) <= limit
+	if !last {
+		names = names[:limit]
+	}
+	values := []any{}
+	for _, name := range names {
+		values = append(values, children[name])
+	}
+	components := []string{}
+	if path != "" {
+		components = strings.Split(path, "/")
+	}
+	writeJSON(w, r, map[string]any{
+		"path": map[string]any{"components": components, "name": path[strings.LastIndex(path, "/")+1:], "toString": path},
+		"children": map[string]any{"size": len(values), "limit": limit, "isLastPage": last,
+			"values": values, "start": 0},
+	})
+}
+
+// codeSearch answers a query's first bare word: the lines of sampleFiles
+// that hold it, and any file whose name does, without lines. The names
+// matter: the reviewer finds the nested AGENTS.md by a search for its name,
+// and an answer without it means there is none.
+//
+// The hits carry the project and repo the query names, since the reviewer
+// drops any other's.
+func codeSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query string `json:"query"`
+	}
+	_ = json.Unmarshal(readBody("search", r), &req)
+	word, project, repo := "", "PROJ", "my-repo"
+	for _, f := range strings.Fields(req.Query) {
+		f = strings.Trim(f, "()")
+		if v, ok := strings.CutPrefix(f, "project:"); ok {
+			project = v
+			continue
+		}
+		if v, ok := strings.CutPrefix(f, "repo:"); ok {
+			repo = v
+			continue
+		}
+		if f == "" || f == "OR" || f == "AND" || f == "NOT" || strings.HasPrefix(f, "ext:") {
+			continue
+		}
+		if word == "" {
+			word = strings.Trim(f, `"`)
+		}
+	}
+	values := []any{}
+	if word != "" {
+		for _, path := range slices.Sorted(maps.Keys(repoFiles(""))) {
+			hits := []any{}
+			// "" for a file that is not in sampleFiles: one empty line, no match.
+			for i, l := range fileLines(sampleFiles[path]) {
+				if strings.Contains(l, word) {
+					hits = append(hits, map[string]any{"line": i + 1, "text": html.EscapeString(l)})
+				}
+			}
+			contexts := []any{}
+			if len(hits) > 0 {
+				contexts = append(contexts, hits)
+			} else if !strings.Contains(path[strings.LastIndex(path, "/")+1:], word) {
+				continue
+			}
+			values = append(values, map[string]any{
+				"repository":  map[string]any{"slug": repo, "project": map[string]any{"key": project}},
+				"file":        path,
+				"hitContexts": contexts,
+			})
+		}
+	}
+	writeJSON(w, r, map[string]any{"code": map[string]any{"isLastPage": true, "count": len(values),
+		"start": 0, "values": values}})
 }
 
 // gatewayAlias is what LLMWIRE_LITELLM_MODELS maps the profile id onto in
