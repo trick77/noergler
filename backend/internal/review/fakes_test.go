@@ -135,8 +135,30 @@ type fakeBitbucket struct {
 	rulesErr      error
 	RulesSearches []string
 	// FileReads is every FetchFileContent, as "commit:path".
-	FileReads    []string
+	FileReads []string
+	// dirs answers ListDir by "commit:path", the root's path being ""; a
+	// path not in it is a 404. dirErr fails one, dirMore says it holds
+	// more. DirReads is every call, as "commit:path".
+	dirs         map[string][]bitbucket.DirEntry
+	dirErr       map[string]error
+	dirMore      bool
+	DirReads     []string
 	openTasksErr error
+}
+
+func (f *fakeBitbucket) ListDir(_ context.Context, _, _, commit, path string, _ int) ([]bitbucket.DirEntry, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := commit + ":" + path
+	f.DirReads = append(f.DirReads, key)
+	if err := f.dirErr[key]; err != nil {
+		return nil, false, err
+	}
+	entries, ok := f.dirs[key]
+	if !ok {
+		return nil, false, &bitbucket.StatusError{Method: "GET", Path: "/browse/" + path, Status: 404}
+	}
+	return entries, f.dirMore, nil
 }
 
 // FetchPRFileDiff answers the file's part of prDiff, the one diff the fake

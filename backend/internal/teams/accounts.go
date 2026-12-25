@@ -212,6 +212,9 @@ func (b *botSwitch) FetchCommitDiff(ctx context.Context, project, repo string, p
 func (b *botSwitch) FetchFileContent(ctx context.Context, project, repo, commit, path string) (string, error) {
 	return b.c().FetchFileContent(ctx, project, repo, commit, path)
 }
+func (b *botSwitch) ListDir(ctx context.Context, project, repo, commit, path string, limit int) ([]bitbucket.DirEntry, bool, error) {
+	return b.c().ListDir(ctx, project, repo, commit, path, limit)
+}
 func (b *botSwitch) FetchPRChangeSet(ctx context.Context, project, repo string, prID int) (bitbucket.ChangeSet, error) {
 	return b.c().FetchPRChangeSet(ctx, project, repo, prID)
 }
