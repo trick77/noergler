@@ -394,6 +394,33 @@ wrong answers rejected, none of 313 correct ones (rev1, draft, run2);
 1 of 39 author resolutions from a fresh mine refused (the version case).
 The run2 wrong (`42afcb954b`) passes it: no base line is kept.
 
+## Read tools (no run yet)
+
+Question: does a review that may read unchanged files (`read_file`,
+`list_dir`, `search_code`) catch bugs one call cannot, at what cost, and does
+it invent more on clean code?
+
+`-tools` (default off) offers the three tools on every case with a `repo`
+(rev19, `results/README.md`); all other cases run as before. The case answers
+them from its own files, with production's texts and limits; `search_code` is
+a plain whole-word line match, not Bitbucket's index. Lines `read_file`
+returned are evidence, as in production. Plain and `-samples` runs only.
+
+- Compare the same six cases on and off. Off, a seeded case and its control
+  are one prompt: a catch there is a guess, and the same guess on the control
+  is the invention to count.
+- Read the calls, not the score alone: `Tools` per case in the JSON (rounds,
+  each call with target and outcome), the `TOOLS` line in the report. A catch
+  without a read of the deciding file (the first in `repo`) is a guess too.
+- Cost is the sum over a review's rounds, per case and for the run, in both
+  arms; one unpriced round makes it unpriced.
+- The results row names the mode in its `Cases` column: `63 rev19, tools on`.
+  No mention = off.
+- A whole-corpus run without `-tools` exits 1 from rev19 on: three seeded
+  cases are out of its reach.
+- No case pins an unchanged test: `review.txt` leaves broken tests to CI, so
+  a correct review would score a miss. A deployment value takes that place.
+
 ## Known gaps
 
 - `visual-hidden-submit` `button-gone` keywords miss correct lines worded

@@ -50,6 +50,11 @@
 // merge the duplicates, drop nothing. The model may differ from the
 // one that wrote the reviews. A failure is exit 2.
 //
+// -tools offers production's read tools on the cases that carry a `repo`,
+// answered from the case's own files; the rest run as before. Those cases'
+// bugs show in an unchanged file only, so without the flag a run is expected
+// to miss them (EVALS.md).
+//
 // Exit codes: 0 every seeded bug caught and the clean controls stayed clean,
 // 1 the prompt got worse (a seeded bug was missed, or a finding was invented
 // on a case that seeds none), 2 the run could not happen (no credentials,
@@ -118,6 +123,8 @@ type options struct {
 	confirm         string
 	consolidatePath string
 	confirmGroups   int
+	// tools offers the read tools on the cases that carry a repo.
+	tools bool
 
 	// getenv and stdout are injected so a test does not have to mutate the
 	// process environment or capture os.Stdout.
@@ -165,6 +172,8 @@ func main() {
 		"score the merge-conflict prompt on internal/evals/conflicts; -samples answers per case, -parallel calls in flight")
 	flag.BoolVar(&opt.compliance, "compliance", false,
 		"score the ticket check on internal/evals/compliance; -samples reviews per case, -parallel calls in flight")
+	flag.BoolVar(&opt.tools, "tools", false,
+		"offer production's read tools (read_file, list_dir, search_code) on the cases that carry a repo; plain or sampled run")
 	flag.Parse()
 	opt.effortSet = wasSet(flag.CommandLine, "effort")
 	if *usage {
@@ -252,6 +261,9 @@ func run(ctx context.Context, opt options) (bool, error) {
 	if opt.questionsPath != "" && (opt.mix != "" || opt.rescore != "" || opt.confirm != "" || opt.conflicts || opt.compliance) {
 		return false, errors.New("-questions runs with a plain or sampled run only, not -mix, -rescore, -confirm, -conflicts or -compliance")
 	}
+	if opt.tools && (opt.mix != "" || opt.rescore != "" || opt.confirm != "" || opt.conflicts || opt.compliance) {
+		return false, errors.New("-tools runs with a plain or sampled run only, not -mix, -rescore, -confirm, -conflicts or -compliance")
+	}
 	if opt.conflicts {
 		return runConflicts(ctx, opt)
 	}
@@ -302,9 +314,21 @@ func run(ctx context.Context, opt options) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("tokenizer: %w", err)
 	}
+	mode := "tools off"
+	if opt.tools {
+		offered := 0
+		if cases, offered = evals.WithTools(cases, counter.Count); offered == 0 {
+			return false, errors.New("-tools: none of the selected cases carries a repo to read")
+		}
+		mode = fmt.Sprintf("tools on for %d", offered)
+	}
 	client, err := opt.newClient(settings, opt.effort)
 	if err != nil {
 		return false, err
+	}
+	// The client would withhold them and the run read as one with tools.
+	if c, ok := client.(interface{ Tools() bool }); ok && opt.tools && !c.Tools() {
+		return false, fmt.Errorf("-tools: %s has no tool support in its profile", settings.Model)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, opt.timeout)
@@ -312,15 +336,15 @@ func run(ctx context.Context, opt options) (bool, error) {
 
 	// Write errors are dropped: this is the progress line on stdout, and a
 	// report that cannot be printed changes nothing about the verdict.
-	_, _ = fmt.Fprintf(opt.stdout, "model %s via %s, %d case(s)\n\n",
-		header(client, settings.Model, opt.effort), settings.Route(), len(cases))
+	_, _ = fmt.Fprintf(opt.stdout, "model %s via %s, %d case(s), %s\n\n",
+		header(client, settings.Model, opt.effort), settings.Route(), len(cases), mode)
 	if opt.confirm != "" {
 		return false, confirm(ctx, opt, client, string(template), cases, counter.Count,
 			header(client, settings.Model, opt.effort))
 	}
 	if opt.samples > 1 {
 		sampled := evals.RunSampled(ctx, client, string(template), cases, counter.Count, opt.samples, opt.parallel, opt.stdout)
-		sampled.Model, sampled.Effort = settings.Model, opt.effort
+		sampled.Model, sampled.Effort, sampled.Tools = settings.Model, opt.effort, opt.tools
 		if sampled.Effort == "" {
 			sampled.Effort = "balanced"
 		}
@@ -340,7 +364,7 @@ func run(ctx context.Context, opt options) (bool, error) {
 		return false, nil
 	}
 	score := evals.Run(ctx, client, string(template), cases, counter.Count)
-	score.Route = settings.Route()
+	score.Route, score.Tools = settings.Route(), opt.tools
 	score.Report(opt.stdout)
 	if opt.questionsPath != "" {
 		_, _ = fmt.Fprintln(opt.stdout, evals.TallyQuestions(score.Results))
@@ -441,6 +465,11 @@ func confirm(ctx context.Context, opt options, client evals.Reviewer, template s
 	var sampled evals.Sampled
 	if err := readSampled(opt.confirm, &sampled); err != nil {
 		return err
+	}
+	// The consolidation call has no tools: a finding resting on a line a
+	// review read would be dropped as quoted from nowhere.
+	if sampled.Tools {
+		return fmt.Errorf("%s: a run with -tools cannot be consolidated", opt.confirm)
 	}
 	suffix, err := os.ReadFile(opt.consolidatePath) //nolint:gosec // G304: an operator-supplied flag in a dev tool
 	if err != nil {

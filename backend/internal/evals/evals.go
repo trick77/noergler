@@ -148,6 +148,10 @@ type CorpusFile struct {
 	// References are lines of files the PR does not change, as the code
 	// search would return them: rendered and indexed as production does.
 	References []diff.UnchangedRef `json:"references"`
+	// Repo are files the PR does not change, as they stand at the head: what
+	// the read tools serve on a -tools run (WithTools), never in the prompt.
+	// The first one decides the case; a twin differs in it alone.
+	Repo []RepoFile `json:"repo"`
 }
 
 // corpusIncremental is what production adds to the prompt on a push after
@@ -206,6 +210,11 @@ type Case struct {
 	Repeats          []Expected
 	// References are the unchanged files' lines the search would find.
 	References []diff.UnchangedRef
+	// Repo are the unchanged files the read tools serve.
+	Repo []RepoFile
+	// toolCount is set by WithTools on a case with a Repo: its reviews get
+	// the read tools, whose results it counts. Nil: one plain call.
+	toolCount inference.CountFunc
 }
 
 // asPosted is one earlier finding as production shows it (review.asPosted):
@@ -270,7 +279,7 @@ func loadCorpusCase(name string, raw []byte) (Case, error) {
 		return Case{}, fmt.Errorf("name %q, want %q (the file's)", cf.Name, want)
 	}
 	c := Case{Name: cf.Name, Description: cf.Description, Expected: cf.Expected, ExpectedVisual: cf.ExpectedVisual,
-		AgentsMD: cf.AgentsMD, ExpectedFixed: cf.ExpectedFixed, Repeats: cf.Repeats, References: cf.References}
+		AgentsMD: cf.AgentsMD, ExpectedFixed: cf.ExpectedFixed, Repeats: cf.Repeats, References: cf.References, Repo: cf.Repo}
 	if inc := cf.Incremental; inc != nil {
 		c.Incremental, c.CumulativeDiff, c.PreviousOverview = true, inc.CumulativeDiff, inc.PreviousOverview
 		for _, p := range inc.PreviousFindings {
@@ -322,7 +331,33 @@ func loadCorpusCase(name string, raw []byte) (Case, error) {
 			ContentFetched: f.ContentFetched,
 		})
 	}
-	return c, nil
+	return c, checkRepo(c)
+}
+
+// checkRepo refuses a `repo` the read tools could not serve truthfully: a
+// path they would never match, one listed twice or changed by the PR, and a
+// changed file the prompt does not show in full.
+func checkRepo(c Case) error {
+	if len(c.Repo) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, f := range c.Files {
+		if !f.ContentFetched {
+			return fmt.Errorf("a case with a repo needs %s shown in full (content_fetched)", f.Path)
+		}
+		seen[f.Path] = true
+	}
+	for _, f := range c.Repo {
+		if clean, ok := cleanToolPath(f.Path); !ok || clean == "" || clean != f.Path {
+			return fmt.Errorf("repo: %q is not a path from the repository's root", f.Path)
+		}
+		if seen[f.Path] {
+			return fmt.Errorf("repo: %s is changed by the case or listed twice", f.Path)
+		}
+		seen[f.Path] = true
+	}
+	return nil
 }
 
 // Match records whether one seeded bug was found, and by which finding.
@@ -388,11 +423,64 @@ type Result struct {
 	QuestionsOverCap   int              `json:",omitempty"`
 	QuestionsOutOfBand int              `json:",omitempty"`
 	QuestionsUnparsed  int              `json:",omitempty"`
+	// Tools is what the review did with the read tools, nil when it had none.
+	Tools *ToolUse `json:",omitempty"`
+	// CostNanoUSD is the review's cost, all its rounds together; nil when any
+	// of them went unpriced. Set by Run: a Sample carries its own Cost.
+	CostNanoUSD *int64 `json:",omitempty"`
 	// Err is excluded from JSON: encoding/json renders an error as {}, so a
 	// committed report would record THAT a case failed but not why, making a
 	// 401 and a timeout look identical in history. ErrMsg carries the text.
 	Err    error  `json:"-"`
 	ErrMsg string `json:"ErrMsg,omitempty"`
+}
+
+// ToolUse is one review's tool loop.
+type ToolUse struct {
+	// Rounds is how many gateway calls the review took, 1 when no tool was
+	// asked for.
+	Rounds int
+	Calls  []ToolCall `json:",omitempty"`
+	// Capped counts the calls past the loop's own limit per turn, never run.
+	Capped int `json:",omitempty"`
+	// Off is why the client withheld the tools: the prompt then promised
+	// tools the model did not have, and the case says nothing.
+	Off string `json:",omitempty"`
+}
+
+func (u ToolUse) String() string {
+	calls := "no tool call"
+	if len(u.Calls) > 0 {
+		names := make([]string, len(u.Calls))
+		for i, c := range u.Calls {
+			names[i] = c.String()
+		}
+		calls = strings.Join(names, ", ")
+	}
+	out := fmt.Sprintf("%d round(s): %s", u.Rounds, calls)
+	if u.Capped > 0 {
+		out += fmt.Sprintf(", %d capped", u.Capped)
+	}
+	if u.Off != "" {
+		out += ", WITHHELD: " + u.Off
+	}
+	return out
+}
+
+// toolsWord is a run's mode as its reports name it.
+func toolsWord(on bool) string {
+	if on {
+		return "tools on"
+	}
+	return "tools off"
+}
+
+// usd is a cost for a terminal; an unpriced one never reads as zero.
+func usd(nano *int64) string {
+	if nano == nil {
+		return "unpriced"
+	}
+	return fmt.Sprintf("$%.4f", float64(*nano)/1e9)
 }
 
 // Found reports how many seeded bugs this case's review caught, expected
@@ -441,6 +529,11 @@ type Score struct {
 	FalseFixed int `json:",omitempty"`
 	// Repeated is summed across cases: earlier findings raised again.
 	Repeated int `json:",omitempty"`
+	// Tools: the run offered the read tools on the cases with a repo (-tools),
+	// recorded by the caller. Rows with and without are not one series.
+	Tools bool `json:",omitempty"`
+	// CostNanoUSD is summed across cases, nil when any went unpriced.
+	CostNanoUSD *int64 `json:",omitempty"`
 }
 
 // Reviewer is the inference call an eval run makes. The real
@@ -456,8 +549,11 @@ type Reviewer interface {
 // would measure a prompt the product never sends.
 func Run(ctx context.Context, client Reviewer, template string, cases []Case, count inference.CountFunc) Score {
 	var score Score
+	costs := make([]inference.CallCost, 0, len(cases))
 	for _, c := range cases {
-		res, _ := drawCase(ctx, client, c, assemble(template, c, count))
+		res, cost := drawCase(ctx, client, c, assemble(template, c, count))
+		res.CostNanoUSD = cost.NanoUSD
+		costs = append(costs, cost)
 		score.Seeded += len(c.Expected) + len(c.ExpectedVisual) + len(c.ExpectedFixed)
 		score.Caught += res.Found()
 		score.Extra += res.Extra
@@ -466,6 +562,7 @@ func Run(ctx context.Context, client Reviewer, template string, cases []Case, co
 		score.Repeated += len(res.Repeated)
 		score.Results = append(score.Results, res)
 	}
+	score.CostNanoUSD = inference.SumCosts(costs).NanoUSD
 	return score
 }
 
@@ -484,7 +581,8 @@ func assemble(template string, c Case, count inference.CountFunc) inference.Asse
 		PreviouslyPosted:    c.PreviouslyPosted,
 		PreviousOverview:    c.PreviousOverview,
 		// The scoring matches English corpus keywords.
-		Language: lang.EN,
+		Language:     lang.EN,
+		ContextTools: c.toolCount != nil,
 	}, count)
 	a.PromptTokens += c.shots.pixels + inference.VisualTextTokens(c.shots.images, count)
 	// After assembly: the brief is never read for placeholders.
@@ -503,12 +601,18 @@ func reviewCase(ctx context.Context, client Reviewer, c Case, assembled inferenc
 	if c.questions != "" {
 		schema = questionsResponseFormat()
 	}
-	out := client.Review(ctx, inference.ReviewRequest{
+	req := inference.ReviewRequest{
 		Prompt:         assembled.Prompt,
 		PromptTokens:   assembled.PromptTokens,
 		ResponseSchema: schema,
 		Images:         c.shots.images,
-	})
+	}
+	var tools *repoTools
+	if c.toolCount != nil {
+		tools = newRepoTools(c)
+		req.Tools, req.ToolHeadroom = tools.Tools(), inference.ContextToolHeadroomTokens
+	}
+	out := client.Review(ctx, req)
 	res.VisualMatches, res.Visual = matchVisual(c.ExpectedVisual, c.shots.ids, out.Review.Visual)
 	res.Outcome = out.Outcome.String()
 	// As production builds it (review.prepare): on an incremental case the
@@ -516,6 +620,11 @@ func reviewCase(ctx context.Context, client Reviewer, c Case, assembled inferenc
 	idx := diff.BuildAnchorIndex(c.Files)
 	idx.AddContextDiff(c.CumulativeDiff)
 	idx.AddContextLines(diff.ReferenceLines(c.References))
+	preIdx := idx
+	if tools != nil {
+		preIdx = tools.applyReads(idx)
+		res.Tools = &ToolUse{Rounds: len(out.Rounds), Calls: tools.calls, Capped: out.CappedCalls, Off: out.ToolsOff}
+	}
 	v := inference.ValidateFindings(out.Review.Findings, idx)
 	res.Findings, res.Dropped, res.Moved = v.Kept, v.Dropped, v.Reanchored
 	// A full case is one diff: its own added lines are the PR's. An
@@ -524,7 +633,7 @@ func reviewCase(ctx context.Context, client Reviewer, c Case, assembled inferenc
 	if c.Incremental {
 		prAdded = diff.AddedLines(c.CumulativeDiff)
 	}
-	res.PreExisting, res.PreExistingDropped = inference.ValidatePreExisting(out.Review.PreExisting, idx, prAdded)
+	res.PreExisting, res.PreExistingDropped = inference.ValidatePreExisting(out.Review.PreExisting, preIdx, prAdded)
 	res.FixedMatches, res.Fixed, res.FixedDropped, res.FalseFixed = scoreFixed(c, out.Review.Fixed, idx)
 	for i, d := range res.PreExistingDropped {
 		// Results are committed: prose carrying a secret-like token
@@ -932,6 +1041,7 @@ func (s Score) ErrRepeated() error {
 // ErrIncomplete and ErrMissed.
 func (s Score) Report(w io.Writer) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
+	offered, toolCalls := 0, 0
 	for _, r := range s.Results {
 		status := "ok"
 		if r.ErrMsg != "" {
@@ -944,8 +1054,16 @@ func (s Score) Report(w io.Writer) {
 		if r.Redraws > 0 {
 			dup += fmt.Sprintf(", %d redraw(s)", r.Redraws)
 		}
+		if r.CostNanoUSD != nil {
+			dup += ", " + usd(r.CostNanoUSD)
+		}
 		p("%-18s %-10s %d finding(s), %d seeded, %d caught, %d extra%s  %s\n",
 			r.Case, r.Outcome, len(r.Findings), len(r.Matches)+len(r.VisualMatches)+len(r.FixedMatches), r.Found(), r.Extra, dup, status)
+		if r.Tools != nil {
+			offered++
+			toolCalls += len(r.Tools.Calls)
+			p("    TOOLS  %s\n", r.Tools)
+		}
 		for _, m := range r.Matches {
 			if m.Found {
 				f := r.Findings[m.Finding]
@@ -990,6 +1108,11 @@ func (s Score) Report(w io.Writer) {
 	}
 	p("\nseeded %d, caught %d, missed %d, extra findings %d, false tasks %d, false fixed %d, repeated %d\n",
 		s.Seeded, s.Caught, s.Seeded-s.Caught, s.Extra, s.FalseTasks, s.FalseFixed, s.Repeated)
+	mode := toolsWord(s.Tools)
+	if s.Tools {
+		mode += fmt.Sprintf(" for %d of %d case(s), %d tool call(s)", offered, len(s.Results), toolCalls)
+	}
+	p("%s, cost %s\n", mode, usd(s.CostNanoUSD))
 }
 
 // match pairs seeded bugs with findings. One finding can satisfy at most one

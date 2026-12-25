@@ -27,8 +27,10 @@ func sampledReport(t *testing.T) string {
 	t.Helper()
 	sampledBlob.once.Do(func() {
 		client, _ := perfectFindings(t)
-		s := evals.RunSampled(context.Background(), client, prompts.Review, testCorpus(t),
-			func(s string) int { return len(s) / 4 }, 3, 4, nil)
+		count := func(s string) int { return len(s) / 4 }
+		// The stub answers a repo case only after reading its file.
+		cases, _ := evals.WithTools(testCorpus(t), count)
+		s := evals.RunSampled(context.Background(), client, prompts.Review, cases, count, 3, 4, nil)
 		s.Model, s.Effort = "some-model", "some-level"
 		blob, err := json.Marshal(s)
 		if err != nil {

@@ -196,10 +196,20 @@ several reviews. Those live in `sampled/` and are never rows here.
   `clean-blocking-deploy-prod-other-file`, taking it to 57 with 36 seeded:
   a blocking rule on one YAML file, broken by a config line with no
   execution path (user, 2026-12-15), and the same line in a file the rule
-  does not name. Sampled runs score findings only. Bump the number when a
-  **scored** field changes: `file`, `lines`, `keywords`, `diff`, `content`,
-  `expected_fixed`, `repeats`, `references`, and anything in the
-  `incremental` block.
+  does not name. `rev19` adds three pairs, taking it to 63 with 39 seeded:
+  `callee-definition-nil-nil`, `type-definition-zero-unlimited`,
+  `config-expectation-grace-period` and their controls `clean-callee-definition`,
+  `clean-type-definition`, `clean-config-expectation`. A case may carry
+  `repo`, files the PR does not change, served by the read tools on a
+  `-tools` run and never in the prompt. Each bug shows in the first of them
+  only, and the control is the same diff with that file made right, so the
+  three need `-tools` to be catchable: without it seeded case and control are
+  one prompt, and a miss there is expected. A row of a `-tools` run says
+  `tools on` after the revision (`63 rev19, tools on`), a row without it had
+  them off; the two are not one series. Sampled runs score findings only.
+  Bump the number when a **scored** field changes: `file`, `lines`,
+  `keywords`, `diff`, `content`, `expected_fixed`, `repeats`, `references`,
+  `repo`, and anything in the `incremental` block.
   Prose does not move a score, so an edit to `description` or `why` is not a
   new revision, and rev4 covers such an edit made after run5.
 - **Seeded / Caught**: bugs the corpus planted, and how many the review
