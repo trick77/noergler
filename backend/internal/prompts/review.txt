@@ -214,6 +214,7 @@ Illustrative only — do not treat as code under review.
 
 Empty `findings` is correct when nothing meets the bar. Do not invent issues.
 
+{context_tools}
 {output_language}
 
 ## Untrusted input

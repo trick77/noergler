@@ -63,6 +63,14 @@ type ReviewResult struct {
 	// Err carries the underlying failure for OutcomeError, OutcomeTimedOut and
 	// OutcomeTooLarge. Nil on success.
 	Err error
+	// Rounds is each billed call's own cost, one without tools; Cost is their
+	// SumCosts.
+	Rounds []CallCost
+	// ToolCalls, CappedCalls, ToolOverflow and ToolsOff are MentionResult's.
+	ToolCalls    []string
+	CappedCalls  int
+	ToolOverflow bool
+	ToolsOff     string
 }
 
 // contextOverflowMarkers identify a 400 that is really an overflow. The
@@ -93,6 +101,13 @@ type ReviewRequest struct {
 	// The caller counts VisualKnownText into PromptTokens; the evals send
 	// one call per case and none.
 	VisualKnown []string
+	// Tools the model may call before it answers. None, or a model whose
+	// profile has no tool support, or a prompt without the headroom: one
+	// plain call.
+	Tools []MentionTool
+	// ToolHeadroom is the tokens the tool history may add; 0 =
+	// ToolHeadroomTokens.
+	ToolHeadroom int
 }
 
 // VisualImage is one changed screenshot, cut to what changed.
@@ -197,54 +212,74 @@ func VisualLabel(img VisualImage) string {
 // startup. Asked of the profile, never probed.
 func (c *Client) Vision() bool { return c.vision }
 
-// Review runs one review call.
+// Review runs one review: one call, or a tool loop when the request has tools
+// and they can be offered, every tool run in place.
 //
 // The pre-flight check (tooLarge) refuses a prompt that cannot fit before
 // spending anything: the whole PR is reviewed in one call, so an overflow is
 // a skip, not a partial review.
 func (c *Client) Review(ctx context.Context, req ReviewRequest) ReviewResult {
+	l, toolsOff := c.StartReview(req)
+	if l != nil {
+		l.run(ctx)
+		return l.ReviewResult()
+	}
 	if err := c.tooLarge(req.PromptTokens); err != nil {
-		return ReviewResult{Outcome: OutcomeTooLarge, Review: ParsedReview{Summary: NewReviewSummary()}, Err: err}
+		return ReviewResult{Outcome: OutcomeTooLarge, Review: ParsedReview{Summary: NewReviewSummary()}, ToolsOff: toolsOff, Err: err}
 	}
 
 	chat := llmwire.ChatRequest{
 		Model:     c.model,
 		Reasoning: c.reasoning(),
-		Messages: []llmwire.Message{
-			llmwire.System(ReviewSystemMessage),
-			llmwire.User(req.Prompt),
-		},
+		Messages:  c.reviewMessages(req),
 	}
 	if req.ResponseSchema != nil {
 		chat.ResponseFormat = *req.ResponseSchema
 	}
-	// Never to a model without vision: llmwire refuses the whole request,
-	// and the caller has already said "not compared" for these.
-	if len(req.Images) > 0 && c.vision {
-		chat.Messages = append(chat.Messages, visualMessage(req.Images, req.VisualKnown))
-	}
 
 	resp, warnings, err := c.chat(ctx, chat)
 	if err != nil {
-		return ReviewResult{
-			Outcome: classifyCallError(ctx, err),
-			Review:  ParsedReview{Summary: NewReviewSummary()},
-			Cost:    paid(resp, warnings),
-			Err:     err,
+		out := ReviewResult{
+			Outcome:  classifyCallError(ctx, err),
+			Review:   ParsedReview{Summary: NewReviewSummary()},
+			Cost:     paid(resp, warnings),
+			ToolsOff: toolsOff,
+			Err:      err,
 		}
+		if out.Cost.Answered {
+			out.Rounds = []CallCost{out.Cost}
+		}
+		return out
 	}
 
-	out := ReviewResult{Review: ParseReview(resp.Content), Cost: costOf(resp, warnings), Raw: resp.Content}
-	// The parser is pure, so its operator-facing lines surface here, where the
-	// caller's context carries team and pr_tag. Emitting them inside the
-	// parser would leave them unbound.
-	for _, d := range out.Review.Diagnostics {
-		c.log.Log(ctx, d.Level, d.Message)
-	}
+	cost := costOf(resp, warnings)
+	out := ReviewResult{Review: c.parseReview(ctx, resp.Content), Cost: cost, Rounds: []CallCost{cost}, Raw: resp.Content, ToolsOff: toolsOff}
 	if out.Review.ParseFailed {
 		out.Outcome = OutcomeUnparseable
 	}
 	return out
+}
+
+// reviewMessages opens a review's conversation.
+func (c *Client) reviewMessages(req ReviewRequest) []llmwire.Message {
+	messages := []llmwire.Message{llmwire.System(ReviewSystemMessage), llmwire.User(req.Prompt)}
+	// Never to a model without vision: llmwire refuses the whole request,
+	// and the caller has already said "not compared" for these.
+	if len(req.Images) > 0 && c.vision {
+		messages = append(messages, visualMessage(req.Images, req.VisualKnown))
+	}
+	return messages
+}
+
+// parseReview parses a review answer. The parser is pure, so its
+// operator-facing lines surface here, where the caller's context carries team
+// and pr_tag. Emitting them inside the parser would leave them unbound.
+func (c *Client) parseReview(ctx context.Context, content string) ParsedReview {
+	parsed := ParseReview(content)
+	for _, d := range parsed.Diagnostics {
+		c.log.Log(ctx, d.Level, d.Message)
+	}
+	return parsed
 }
 
 // MentionRequest is one mention call's inputs.
@@ -254,6 +289,9 @@ type MentionRequest struct {
 	// Tools the model may call. Ignored on a model whose profile has no
 	// tool support: the answer is then one plain call, as before.
 	Tools []MentionTool
+	// ToolHeadroom is the tokens the tool history may add; 0 =
+	// ToolHeadroomTokens.
+	ToolHeadroom int
 	// Fix is the fix call, made only when the answer says `apply` (the PR
 	// author asked noergler to apply its own earlier answer); nil when
 	// noergler may not, or cannot, apply it here.
@@ -308,16 +346,9 @@ func (c *Client) Mention(ctx context.Context, req MentionRequest) MentionResult 
 }
 
 func (c *Client) mention(ctx context.Context, req MentionRequest) MentionResult {
-	toolsOff := ""
-	switch {
-	case len(req.Tools) == 0:
-	case !c.tools:
-		toolsOff = "the model's profile has no tool support"
-	case c.Ready() && req.PromptTokens+ToolHeadroomTokens > c.FitCeiling():
-		toolsOff = "no room: " + strconv.Itoa(req.PromptTokens) + "+" + strconv.Itoa(ToolHeadroomTokens) +
-			" tokens exceed the fit ceiling of " + strconv.Itoa(c.FitCeiling())
-	default:
-		return c.mentionWithTools(ctx, req)
+	l, toolsOff := c.StartMention(req)
+	if l != nil {
+		return c.mentionWithTools(ctx, l)
 	}
 	resp, cost, outcome, err := c.answerAs(ctx, MentionQASystemMessage, req.Prompt, req.PromptTokens, nil)
 	if outcome != OutcomeOK {

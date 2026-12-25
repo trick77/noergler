@@ -10,6 +10,8 @@ import (
 func TestPromptsAreEmbedded(t *testing.T) {
 	for name, c := range map[string]struct{ text, placeholder string }{
 		"review":         {Review, "{files}"},
+		"review tools":   {Review, "{context_tools}"},
+		"mention tools":  {Mention, "{context_tools}"},
 		"mention":        {Mention, "{question}"},
 		"mention parent": {Mention, "{parent_comment}"},
 		"mention apply":  {Mention, "{apply_offer}"},
@@ -109,10 +111,10 @@ func TestHelpToolsOnlyInTheMention(t *testing.T) {
 	}
 }
 
-// The mention prompt's tail: stable per PR first, per question last
-// (prefix cache), all below the untrusted marker.
+// The mention prompt's tail: our own blocks above the untrusted marker, then
+// stable per PR first, per question last (prefix cache).
 func TestMentionPlaceholderOrder(t *testing.T) {
-	order := []string{"## Untrusted input", "{repo_instructions}", "{ticket_context}", "{pr_description}", "{diff}",
+	order := []string{"{context_tools}", "{output_language}", "## Untrusted input", "{repo_instructions}", "{ticket_context}", "{pr_description}", "{diff}",
 		"{parent_comment}", "{question_location}", "{apply_offer}", "{asker_first_name}", "{question}"}
 	last := -1
 	for _, ph := range order {
@@ -122,15 +124,13 @@ func TestMentionPlaceholderOrder(t *testing.T) {
 		}
 		last = i
 	}
-	if i := strings.Index(Mention, "{output_language}"); i < 0 || i > strings.Index(Mention, "## Untrusted input") {
-		t.Errorf("{output_language} at %d, want above the untrusted marker", i)
-	}
 }
 
 // The review prompt's tail goes from stable to per-push, for the prefix
-// cache: the previous overview changes on every push, so it comes last.
+// cache: the previous overview changes on every push, so it comes last. Our
+// own blocks sit above the untrusted marker.
 func TestReviewPlaceholderOrder(t *testing.T) {
-	order := []string{"{files}", "{cumulative_pr_diff}", "{previously_posted_findings}", "{previous_overview}"}
+	order := []string{"{context_tools}", "{output_language}", "## Untrusted input", "{files}", "{cumulative_pr_diff}", "{previously_posted_findings}", "{previous_overview}"}
 	last := -1
 	for _, ph := range order {
 		i := strings.Index(Review, ph)

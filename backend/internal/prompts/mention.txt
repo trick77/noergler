@@ -33,6 +33,7 @@ Respond with a single JSON object and nothing else — no preamble, no markdown 
 
 If you cannot answer, still return the envelope — put the refusal or "insufficient context" message in "answer", leave "refs" empty.
 
+{context_tools}
 {output_language}
 
 ## Untrusted input

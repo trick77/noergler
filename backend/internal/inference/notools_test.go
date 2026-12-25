@@ -18,17 +18,17 @@ func toolsSent(t *testing.T, body []byte) bool {
 	return len(req.Tools) > 0
 }
 
-// The tools, and with them the handbook, the API reference and the team's
-// cost, reach a model through the mention Q&A only: a review and a
-// finding reply on a tool-capable model send none.
-func TestOnlyTheMentionOffersTools(t *testing.T) {
+// Tools reach a model only where the caller put them on the request: a review
+// request without Tools offers none on a tool-capable model, and a finding
+// reply has no way to.
+func TestToolsOnlyWhereTheRequestHasThem(t *testing.T) {
 	review := &fakeGateway{chatBody: chatBody(`{"findings": []}`)}
 	toolClient(t, review).Review(context.Background(), ReviewRequest{Prompt: "p"})
 	if review.gotChat != 1 {
 		t.Fatalf("review calls = %d, want 1", review.gotChat)
 	}
 	if toolsSent(t, review.lastChatBody) {
-		t.Error("a review request offers tools")
+		t.Error("a review request without Tools offers some")
 	}
 
 	reply := &fakeGateway{chatBody: chatBody(`{"intent": "question", "answer": "a"}`)}

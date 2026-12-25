@@ -35,6 +35,10 @@ type Client struct {
 	// tools is the profile's tool support, read at startup. A model without
 	// it answers a mention in one plain call; it is never a startup fault.
 	tools bool
+	// noChoiceNone: the profile does not take tool_choice "none", which
+	// llmwire refuses there, read at startup. A tool loop's final round then
+	// goes out with "auto".
+	noChoiceNone bool
 	// vision is the profile's image input support, read at startup. A model
 	// without it is sent no screenshots; never a startup fault.
 	vision bool
