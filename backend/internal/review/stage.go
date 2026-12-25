@@ -30,8 +30,10 @@ type Scheduler = queue.Scheduler
 // reviewPlan is what the inference and posting stages need from prepare.
 //
 // It carries no file bodies, no raw diff and nothing but the one prompt
-// string and, when screenshots changed, their cropped images (at most
-// MaxVisualImages pairs, downscaled), which are part of the same call: the
+// string, with two exceptions, both part of the same conversation: when
+// screenshots changed, their cropped images (at most MaxVisualImages pairs,
+// downscaled), and with tools on, the tool history (the loop's messages and
+// the lines read, bounded by inference.ContextToolHeadroomTokens). The
 // summary needs only counts and names, so the heavy locals die with the
 // prepare frame and a review waiting for a pool slot keeps roughly one
 // prompt resident rather than a whole PR's content.
@@ -74,6 +76,10 @@ type reviewPlan struct {
 	promptTokens int
 	// visual is the screenshots: the summary's lines and the images sent.
 	visual visualPlan
+	// tools are the repository reads offered to the model; nil without them,
+	// and toolsOff then says why.
+	tools    *contextTools
+	toolsOff string
 	// anchors is what the prompt's diffs showed, as line hashes, so post can
 	// check each finding's evidence and line. Hashes, not text: the rule
 	// above still holds.
@@ -138,6 +144,21 @@ type reviewPlan struct {
 	detail *store.Pipeline
 }
 
+// request is the review's gateway request, its tools on it when offered.
+func (p *reviewPlan) request() inference.ReviewRequest {
+	req := inference.ReviewRequest{
+		Prompt:         p.prompt,
+		PromptTokens:   p.promptTokens + p.visual.tokens,
+		ResponseSchema: inference.ReviewResponseFormat(),
+		Images:         p.visual.images,
+		VisualKnown:    p.visual.known,
+	}
+	if p.tools != nil {
+		req.Tools, req.ToolHeadroom = p.tools.Tools(), inference.ContextToolHeadroomTokens
+	}
+	return req
+}
+
 // abort logs a prepare exit's HTTP totals and reports "not ok", so each of
 // prepare's early returns is one line.
 //
@@ -177,6 +198,33 @@ func (r *Reviewer) ReviewPullRequestStaged(ctx context.Context, payload *webhook
 	plan, ctx, ok := r.prepare(ctx, payload, skipAuthorCheck)
 	if !ok {
 		return false
+	}
+
+	if plan.tools != nil {
+		loop, off := r.llm.StartReview(plan.request())
+		if loop != nil {
+			r.stageToolRounds(ctx, sched, toolRounds{
+				key: plan.key, team: team, prTag: plan.prTag, loop: loop, lap: plan.sw.lap,
+				finish: func(context.Context) { plan.result = loop.ReviewResult() },
+				post: func(postCtx context.Context, sched Scheduler) bool {
+					r.post(postCtx, plan)
+					r.spawnAlmanachNote(postCtx, plan, team, sched)
+					return false
+				},
+				abandoned: func(postCtx context.Context, _ Scheduler) bool {
+					rounds := loop.RoundCosts()
+					r.logRounds(postCtx, plan.prTag, rounds, inference.SumCosts(rounds))
+					r.recordUnclaimed(postCtx, plan, rounds)
+					r.logHTTPTotals(postCtx, plan.prTag, plan.counter)
+					return false
+				},
+			})
+			return true
+		}
+		// The client checks the room itself, and may have learned the window
+		// since prepare did.
+		plan.tools, plan.toolsOff = nil, off
+		r.logToolsOff(ctx, plan.prTag, off)
 	}
 
 	sched.Stage(ctx, plan.key, team,
