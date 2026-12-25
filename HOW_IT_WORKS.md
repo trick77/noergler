@@ -13,11 +13,13 @@ webhook  ->  route and authenticate  ->  queue  ->  review pipeline  ->  post
    this repository.
 2. **Queue.** A single worker, FIFO. It runs every Bitbucket call one at a
    time; only the model call leaves it, onto a bounded pool, so a slow review
-   does not hold the next PR's turn. A new push for a PR already queued
+   does not hold the next PR's turn. A file the model asks to read (§9b) is
+   fetched back on the worker. A new push for a PR already queued
    supersedes the older job, and a push for a PR still being reviewed waits
    for it.
 3. **Review pipeline.** Guards, diff, file content, context expansion or
-   compression, cross-file context, Jira, the model call, dedup, posting.
+   compression, cross-file context, Jira, the model call (up to four when the
+   model reads more code), dedup, posting.
 4. **Post.** Inline comments on the changed lines, one summary comment per PR,
    updated in place on later runs.
 
@@ -290,13 +292,13 @@ a diff line is labelled as such, so the model can tell a call site it can see
 from one it cannot.
 
 **Callers in unchanged files.** A changed signature breaks callers the PR
-does not touch, which the review otherwise never sees. One Bitbucket code
-search per review looks for the names the diff's lines define (functions,
-methods, classes), read off the diff as fetched, before compression drops
-deleted files and removal-only hunks. Only names whose callers can break:
-a definition the diff removes and adds (changed signature) first, then one
-it only removes (renamed or deleted: the old name is what callers still
-use). A name the diff only adds is never searched: the default branch has
+does not touch, which the prompt otherwise does not show. Before the model is
+asked, one Bitbucket code search looks for the names the diff's lines define
+(functions, methods, classes), read off the diff as fetched, before
+compression drops deleted files and removal-only hunks. Only names whose
+callers can break: a definition the diff removes and adds (changed signature)
+first, then one it only removes (renamed or deleted: the old name is what
+callers still use). A name the diff only adds is never searched: the default branch has
 no caller of it, only other symbols of the same name. At least 4
 characters, not a name every type defines (`String`, `main`, `toString`,
 `__init__`, ...), at most 6 names, one query of the form
@@ -329,9 +331,10 @@ There is **no 413 bisection.** A PR that cannot fit gets a summary saying so.
 
 ## 9. What is sent to the model
 
-One call per review, streamed: the gateway cuts a connection that carries no
-byte for 300 s, and only a stream sends anything before the answer is done.
-The cost comes on the stream's usage (LiteLLM's
+One prompt per review, answered in one call, or in up to four when the model
+reads more code first (§9b). Every call is streamed: the gateway cuts a
+connection that carries no byte for 300 s, and only a stream sends anything
+before the answer is done. The cost comes on the stream's usage (LiteLLM's
 `include_cost_in_streaming_usage`), never from a header.
 
 The prompt is assembled in a fixed order so the gateway's prefix cache can work:
@@ -359,11 +362,67 @@ It is stored on the row (`findings.category`). The summary's 🔒 count reads
 it (`security` and `secret`); a finding without one, a row from before the
 column or an unknown value, falls back to the comment's security keywords.
 
+## 9b. Reading more code
+
+Whether a changed line is wrong often depends on code the PR does not change:
+the definition of what it calls, a type, a caller, a test. The model may read
+it, in a review and in a Q&A (§12), through three read-only tools:
+
+- `read_file(path, start_line, end_line)`: a file at the PR's head commit,
+  with line numbers. At most 400 lines and 2,500 tokens a result, cut at a
+  whole line, and the result says where it was cut. A file the prompt shows
+  in full is not fetched: the model is pointed to the prompt. A binary file,
+  or one over `BITBUCKET_MAX_FILE_BYTES`, is refused. A file read is
+  remembered per commit, in memory.
+- `list_dir(path)`: one directory at the same commit, at most 200 entries.
+- `search_code(query)`: one Bitbucket code search in the PR's repository, at
+  most 20 lines. The search reads the default branch only, so its hits say
+  where to look and are never evidence.
+
+Project, repository and commit are the webhook's, never the model's to name;
+a scope it writes into a search query is taken out.
+
+**Limits.** At most three tool rounds, then a final round that asks for no
+tools: four gateway calls. At most 4 tool calls a round and 12 in all, 2 of
+them searches. Those two come on top of the searches code makes itself
+(unchanged callers §7, nested rules files §2). The same limits hold for a
+Q&A. A call past a limit is answered with a refusal, never run.
+
+**Where it runs.** A tool call is one Bitbucket request at most, so it goes
+through the single worker; every gateway call runs on the pool. A round that
+asks for tools ends its pool slot, the worker runs the reads one after the
+other, and the next round is staged. The PR is held until the last stage has
+posted. At worst that is 12 Bitbucket requests and 3 worker passes more per
+review. Before the worker runs the tools it asks again whether the team still
+claims the repository: if not, nothing is read or posted, and the rounds paid
+for are recorded on a skipped attempt (a Q&A's as its call rows).
+
+**When a review stays one call.** The switch is off (`REVIEW_CONTEXT_TOOLS`,
+default `true`; a team's `context_tools` in `teams.yaml`), the model's profile
+has no tool support (it is never required), or the prompt leaves no room for
+34,000 tokens of tool history under the fit ceiling. The prompt then does not
+mention the tools, and one log line says why. With the tools on, a model that
+suspects nothing answers in its first call. On a profile that does not take
+`tool_choice: none` the final round keeps `auto`, and a tool call made there
+anyway is not run.
+
+**What shows.** Each tool call is one log line: tool, target, outcome, size.
+The run's detail holds the same (`tool_calls`: tool, target cut to 200
+characters, outcome, tokens), never the content, a target with a secret-like
+token withheld, or why the tools were off (`tools_off`). The run page lists
+the calls and the gateway rounds. A gateway call that fails in a later round
+fails the review like a single call would; a tool history that overflows the
+model's window is an error, not "the PR is too large".
+
 ## 10. Dedup, ordering and posting
 
 Findings already posted by earlier runs are filtered out by reading the
 **database**, not by fetching and parsing Bitbucket comments. What is left is
 sorted by severity and capped at `REVIEW_MAX_COMMENTS`.
+
+A finding may quote a line `read_file` returned (§9b) as evidence. It is still
+posted on a line of the diff, and must quote one diff line of its own file; a
+line read is never where a comment goes.
 
 **Blocking rules.** A line of the target branch's root AGENTS.md (never the
 PR's own, so a PR cannot drop the rule it breaks), or of a nested one at
@@ -505,12 +564,12 @@ Then one summary comment per PR, edited in place on later runs. It opens with
 8. Visual changes, only when the PR changed test screenshots (section 11c)
 9. Ticket, or the requirements shown implemented. Only a requirement the
    model proves with a line of the shown code (an added, unchanged or
-   full-file line of the file it names; never a removed one) is listed,
-   with ✅. Nothing is ever marked unmet and the ticket gets no verdict: a
-   PR is a delta, and a requirement can be met outside it. What was left
-   out, and why, is on the run page. A requirement's criterion label from
-   the ticket (`AK-1`) leads its line in a code span: bare, Bitbucket's Jira
-   integration links it as an issue key, to an issue that does not exist.
+   full-file line of the file it names; never a removed one, nor one only
+   read through a tool) is listed, with ✅. Nothing is ever marked unmet and
+   the ticket gets no verdict: a PR is a delta, and a requirement can be met
+   outside it. What was left out, and why, is on the run page. A
+   requirement's criterion label from the ticket (`AK-1`) leads its line
+   in a code span: bare, Bitbucket's Jira integration links it as an issue key, to an issue that does not exist.
    The model's prose elsewhere in the summary and in inline comments spans
    the same labels in place
 10. A footer: a bullet for each thing the author can act on (no AGENTS.md,
@@ -526,7 +585,8 @@ Then one summary comment per PR, edited in place on later runs. It opens with
    it and the one that fixed it), the files the reviews saw, the PR's cost
    against its cap, and its replies and answers. Each run has its own page
    under it, in the same shell, with the findings that were not posted,
-   their text and quoted lines, the step timeline and the gateway call
+   their text and quoted lines, the step timeline, the gateway calls and
+   the files the model read
 
 What the reader acts on comes first, the summary often going unread past its
 top; a section with only its sentinel is left out. The overview, the issue
@@ -551,6 +611,16 @@ them stop, mentions included. The PR gets one notice, the cost banner on its
 summary; the comment that was not answered gets no reply of its own. Raising
 the limit is the only way on.
 
+A review that reads more code (§9b) costs the sum of its calls, unpriced if
+one of them is. Each call is its own `llm_calls` row, numbered by `round`.
+Every round sends the whole history again, so at worst a review pays four
+times the input of a single call; on the Sol models a continued call can read
+it from the cache, on others it may not. Before the worker runs a round's
+reads, the cap is checked with the rounds so far on top of the PR's cost. At
+the cap nothing more is read and the next call is the final one: the money
+already spent still yields a review, at the price of one last call above the
+cap. A Q&A checks the same whenever a round asks for a read.
+
 Costs are stored as nano-USD integers and rendered as USD at the edges. The
 gateway key's total spend is shown as a gauge where available, never summed.
 
@@ -560,9 +630,11 @@ The model may also list up to five real bugs it saw in code the PR did not
 change (`pre_existing`). They are not the author's, so they are never posted
 and never touch the verdict. Validation keeps one whose evidence is in the
 shown file and on no line the PR added or removed; the line moves to the
-evidence when that is a shown line. The run page lists them with the model's
-explanation, the quoted lines and a link to the line at the reviewed commit,
-so someone can pick them up.
+evidence when that is a shown line. The lines `read_file` returned (§9b)
+count as shown here, except those of a file this diff changes and the prompt
+did not show: which of them the PR added is not known. The run page lists the
+bugs with the model's explanation, the quoted lines and a link to the line at
+the reviewed commit, so someone can pick them up.
 
 ## 11c. Test screenshots
 
@@ -609,10 +681,11 @@ listed, and stored so the pair is never read again.
 
 At most ten pairs go out per call; the rest wait for a later run, which
 finds these in the store. The images and their labels are counted into the
-fit check (w·h/750 tokens an image); one that does not fit is left out,
-never a file. A diff that changes baselines and nothing else is reviewed
-anyway on a vision model: that is the drift case, and a push that only
-deletes or reverts one still refreshes the section.
+fit check (w·h/750 tokens an image), beside the room the read tools need
+(§9b) when they are on; one that does not fit is left out, never a file.
+A diff that changes baselines and nothing else is reviewed anyway on a vision
+model: that is the drift case, and a push that only deletes or reverts one
+still refreshes the section.
 
 Known limit: a stored line keeps the verdict it was written with. A
 baseline described as unexplained drift stays so after a later push adds
@@ -656,10 +729,16 @@ deleted since reads open; and the recommendation the stored open ones
 support, which can differ from the posted one; read from the rows, never
 the posted summary, never a dispute or evidence)
 and `set_my_language` (the asker's language, only when their own comment names
-it). Up to three tool rounds, four calls each, then a final round without
-tools. Each answer logs whether the tools were offered, called or withheld and
-why, and team startup logs `tools=yes|no`: a model without them answers a
-settings, handbook, API or cost question with "cannot see". The gateway calls are staged off the worker like a review; the reply is
+it), and read the repository with `read_file`, `list_dir` and `search_code`
+(§9b) when the question depends on code the diff does not show. Up to three
+tool rounds, four calls each, then a final round without tools. The three
+read tools run on the worker; the others never call Bitbucket and run with
+the gateway call. On a PR that leaves no room
+for the read tools' history (34,000 tokens) those are dropped, with a log
+line, and the others stay as long as 4,000 are free. Each
+answer logs whether the tools were offered, called or withheld and why, and
+team startup logs `tools=yes|no`: a model without them answers a settings,
+handbook, API or cost question with "cannot see". The gateway calls are staged off the worker like a review; the reply is
 posted back on it. Every call is recorded and counts toward the PR's cost; at
 the cap a question is not answered. A mention writes the PR's row first (its
 review pointer untouched), so a PR only ever asked about is capped too.
@@ -1100,7 +1179,9 @@ the team's identity at Almanach; the startup ping behaves like riptide's (a
 **Per review round.** After a successful review has posted, one more call
 continues the review conversation on the inference pool: the same system
 message and prompt, the model's review answer verbatim as the assistant
-turn, then the note instruction (`almanach_note.txt`). The replayed turns are
+turn, then the note instruction (`almanach_note.txt`). Of a review that read
+more code (§9b) only the final answer is replayed, never the tool rounds.
+The replayed turns are
 what the gateway's prefix cache can serve; whether it does under the note's
 own response schema is read off `almanach_calls.cache_read_tokens` on the
 first live calls, never assumed. The call runs without the PR's queue hold

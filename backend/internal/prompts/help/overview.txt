@@ -4,6 +4,7 @@ What it does:
 - Reviews every PR when it is opened and on every push, drafts included. A push is reviewed from the last reviewed commit, a force-push in full. The summary comment always covers the whole PR.
 - Posts findings as inline comments, each checked by rules (quoted evidence, a line to anchor on) first; a fix gets Bitbucket's "Apply suggestion" button where it can.
 - Replies "Fixed in <sha>" and resolves the thread when a later push fixes a finding.
+- May read other files of the repository when a finding or an answer depends on unchanged code.
 - Checks the code against the team's {agents_md_name} (project rules) and the linked Jira ticket's acceptance criteria.
 - A rule marked [blocking] in {agents_md_name} turns its violation into a Bitbucket task that can hold the merge.
 - Answers questions when mentioned on a PR, runs a review on request, stops or resumes reviews on a PR by comment.
@@ -25,4 +26,4 @@ Topics of noergler_help:
 - faq_agents_md: questions about {agents_md_name}.
 - faq_usage: asking noergler, stopping it, which files are reviewed.
 
-Details of each API operation come from the api_reference tool; the team's cost over the last 7, 30 or 90 days from the team_cost tool.
+Details of each API operation: the api_reference tool. The team's cost: the team_cost tool.

@@ -3,13 +3,14 @@ Cost
 Every model call noergler makes on a PR costs money and is added to that PR's running total. Each PR has a cost cap of {max_pr_cost}.
 
 What counts toward the cap:
-- every review, automatic or requested;
+- every review, automatic or requested: one model call, up to four when it reads files the PR does not change, all of them counted;
 - every answer to a mention or to a reply, including the extra lookup rounds an answer may need (a question about noergler itself usually takes two calls);
 - every answer on a finding's thread;
 - every fix and every merge-conflict resolution that asks the model.
 Only the cost the AI gateway reports counts. A call it reports no price for counts as nothing, and the work still goes ahead.
+Reading such files can be switched off per team (setting context_tools, done by the noergler admin); a review is then one call.
 
-At the cap:
+At the cap (a review or an answer that reaches it while reading files reads no more and finishes with one last call):
 - nothing more runs on the PR: no reviews, no answers, no finding replies, no fix that needs the model;
 - the PR gets one notice, a cost banner on its summary comment; the comment that went unanswered gets no reply of its own;
 - a mention does not lift the cap. Raising the limit (done by the noergler admin) is the only way on;

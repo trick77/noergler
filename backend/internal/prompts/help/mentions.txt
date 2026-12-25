@@ -2,7 +2,7 @@ Mentions
 
 Mention noergler by its Bitbucket username (the account it posts as on this PR) in any PR comment.
 
-- Question: "@noergler why was this endpoint changed?" is answered in the comment's thread, from the PR diff, the ticket and the team's settings. Questions about noergler itself (settings, why a PR was not reviewed, its findings, this handbook) work too.
+- Question: "@noergler why was this endpoint changed?" is answered in the comment's thread, from the PR diff, the ticket, the team's settings and files of the repository. Questions about noergler itself (settings, why a PR was not reviewed, its findings, this handbook) work too.
 - Review: "@noergler review", "re-review", "rereview" or a mention with no text runs a full review, as if the PR had just been opened. It also works on a PR that would never be reviewed on its own.
 - Replying to someone: a mention posted as a reply also sees the comment it replies to, so "@noergler can you answer Peter's question?" works.
 - No mention needed for a reply directly under noergler's summary or under one of its answers.

@@ -42,13 +42,21 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - Billed call with no run row: cost on the attempt. Reply and Q&A calls: an
   `llm_calls` row, no attempt. `prCostSQL` and `spendCTE` both sum runs +
   those attempts + `attempt_id IS NULL` calls: one figure everywhere. A
-  review's call row is detail; never sum it.
+  review's call rows (one per round) are detail; never sum them: the run
+  or attempt holds their total.
 - Read the PR total only when this run is priced.
 - `null` = unpriced, never rendered `$0.000`. Only
   `Usage.Cost.Provenance == Reported` is priced. Reply, Q&A and fix cost is recorded and counted (decided).
   A tool loop logs and records each call, logs one total (`SumCosts`):
-  unpriced if any call is, the key spend its last reading. The total is
-  never stored; the rows sum to it.
+  unpriced if any call is, the key spend its last reading. A Q&A's total is
+  never stored, the rows sum to it; a review's is its run's cost.
+- A review may take up to four gateway calls (user, 2026-12-25: best
+  possible findings at manageable cost). Cap between rounds (approved
+  2026-12-25): PR cost + this loop's rounds re-checked before the worker
+  runs a round's reads. At the cap the reads are refused and the next call
+  is the final one, never an abort: one last call above the cap. An
+  unpriced round counts as nothing there. A Q&A round of non-worker tools
+  alone never leaves the pool and is not re-checked.
 - The Almanach note call lives in `almanach_calls` only (decided): never
   `llm_calls`, never summed into a PR, a team or the rollup, never
   cap-checked.
@@ -116,7 +124,21 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   verdict, never scored. `ValidatePreExisting`: evidence in the shown file,
   none on a line the PR (all pushes, on an incremental review) added or
   removed, no in-diff rule; prose with a secret-like token dropped (code is
-  fine); at most 5. Run page only.
+  fine); at most 5. Run page only. A file read through `read_file` counts
+  as shown (`WithReadLines`, a copy of the anchors: never the ones findings
+  are checked against), but not a file this diff changes and the prompt did
+  not show (`quotableReads`): which lines the PR added is unknown there,
+  and the author's own bug must never pass as an old one.
+- Read tools (`contexttools.go`; user, 2026-12-25), in a review and a Q&A:
+  project, repo and commit are the webhook's, never a model argument (a
+  scope in the search query is stripped, a hit from another repo dropped);
+  read-only. A line `read_file` returned is evidence, never an anchor. A
+  search hit is never evidence: the search reads the default branch, not
+  the PR's head. A line read proves no ticket requirement. Tool results are
+  untrusted input like the diff. The prompt names the tools only when they
+  are offered (`{context_tools}`, above "## Untrusted input").
+- No judge or verification call, CI status or image tool beside them
+  (decided, 2026-12-25).
 - Ticket check shows proven ✅ only, never ❌, never a verdict label over the
   ticket (user, 2026-11-18). `ConfirmCompliance` keeps a requirement only
   when `met` and its `quote` matches an added, unchanged or full-file line
@@ -143,10 +165,10 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   or none; a partial block never says "entire PR".
 - Diff lines carry new-file numbers; the model never counts lines.
 - `ValidateFindings`, same call in `post` and evals: removed, full-file,
-  other-file and cumulative-diff lines are evidence, never anchors, but one
-  diff line of the finding's own file is required. A comment line may be
-  quoted without its marker; every marker but `//` keeps its space. A quote
-  wrapped in `"…"` is unwrapped as the last fallback, never with a marker put
+  other-file, cumulative-diff and `read_file` lines are evidence, never
+  anchors, but one diff line of the finding's own file is required. A
+  comment line may be quoted without its marker; every marker but `//`
+  keeps its space. A quote wrapped in `"…"` is unwrapped as the last fallback, never with a marker put
   back on. One matcher for findings, fixed and pre-existing claims. Drops
   lower the verdict, never raise it.
 - Multi-line anchors (Bitbucket DC 10.2, measured 2026-12-05): the POST
@@ -625,17 +647,34 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - `Options.Owns` re-asked at the start of `prepare` and `post`.
 - A keyword mention is a staged review; a Q&A mention stages its gateway
   call (a tool loop) and posts back on the worker. Neither writes a run.
+- Tool loop with read tools (`toolrounds.go`), review and Q&A: each gateway
+  step on the pool, the reads on the worker between two steps, one
+  Bitbucket request at most per tool call, never retried, never paged. Every
+  stage reports `handedOff`, so the PR's hold lasts until the last one has
+  posted. `Owns` re-asked before the reads: given up = nothing read or
+  posted, the paid rounds recorded (review: a skipped attempt; Q&A: its
+  call rows). At most 12 calls and 2 searches a loop (constants, never
+  settings). The read tools go out only with `ContextToolHeadroomTokens`
+  (34 000) free under the fit ceiling: no file is dropped to make that room,
+  screenshots are fitted beside it. A review with the switch off, no tool
+  support or no room = one plain call and one log line why. On by
+  default (`REVIEW_CONTEXT_TOOLS`, team `context_tools`; approved
+  2026-12-25). `ToolOverflow` is an error, never
+  the "too large" notice: the PR fitted.
 - Mention tools: the PR, team and user come from the webhook, never a model
   argument; output is an explicit allowlist struct (author lists by name,
   decided; never env names, keys, tokens, hosts, riptide URL, disable
   reasons); claims and the exclude lists from the live snapshot, never the
-  Reviewer's `cfg` copy; `Run` never calls Bitbucket.
+  Reviewer's `cfg` copy. `Run` never calls Bitbucket, except the three read
+  tools: marked `Worker`, the loop hands them back and they run on the
+  worker.
   `set_my_language` accepts only when the commenter's own text names the
   language and asks (a switch word, or a comment of four words or fewer);
   the posting stage stores it, with the confirmation, only when an answer
   posts. At most `MaxToolRounds` rounds of `MaxToolCallsPerTurn` calls, then
   one round with `tool_choice: none`, tools still defined; every call id
-  gets a result. Tool support
+  gets a result. A profile without `none` (llmwire refuses it there) gets
+  `auto` again, and a call made in the final round is not run. Tool support
   is read off the profile at startup, never required: without it a Q&A is
   one plain call.
 - Self-help tools (`noergler_help`, `api_reference`, `team_cost`): offered
@@ -657,8 +696,8 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   Almanach and key spend out). Any commenter on one of the team's PRs may
   read that team's cost, never another team's (decided, 2026-12-18).
 - Each result of the three is capped at 1500 tokens (tests), never cut
-  silently; `ToolHeadroomTokens` stays 4000 so the older tools do not drop
-  earlier on large PRs.
+  silently; `ToolHeadroomTokens` stays 4000 so the tools that read no code
+  do not drop earlier on large PRs: there the read tools (34 000) go first.
 - A Q&A on a PR with no reviewable files or a diff over the size limit goes
   to the model, a note with the reason in place of the diff, tools offered;
   no answer -> the fixed sentence with the reason. Any other diff fetch
@@ -670,9 +709,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   the top); nothing open writes nothing but the removal of an old banner.
 - HTTP totals logged once at the end of `post`, never deferred in the entry.
   `post` runs on the review's ctx, never the job's.
-- The plan across stages carries no file bodies and no raw diff. One
-  exception, part of the call like the prompt: the cropped screenshot images
-  (at most `MaxVisualImages` pairs, downscaled). A merge-conflict request
+- The plan across stages carries no file bodies and no raw diff. Two
+  exceptions, part of the conversation like the prompt: the cropped
+  screenshot images (at most `MaxVisualImages` pairs, downscaled), and the
+  tool history (messages and lines read, bounded by
+  `ContextToolHeadroomTokens`). A merge-conflict request
   carries its merged files and the tree's entries, never the fetch: the
   repo is detached (`gitrepo.Repo.Detach`) before `Stage`.
 - Git fetch and push are Bitbucket calls: on the worker, each worker stage
@@ -754,10 +795,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   total is the ceiling (user, 2026-10-28: "it's a live wiki", no sentence
   or paragraph quota). Over a cap the whole note drops, never truncated.
 - The note call is a continuation of the review conversation (system,
-  prompt, the answer verbatim, the note turn), one call, strict schema, no
-  retry, after the review posted. Whether the prefix cache serves it is
-  measured on `almanach_calls.cache_read_tokens`, not assumed (user,
-  2026-10-28: welcome, not a dealbreaker).
+  prompt, the final answer verbatim, the note turn), one call, strict
+  schema, no retry, after the review posted; never the review's tool rounds.
+  Whether the prefix cache serves it is measured on
+  `almanach_calls.cache_read_tokens`, not assumed (user, 2026-10-28:
+  welcome, not a dealbreaker).
 - Every call leaves an `almanach_calls` row with a `note_status`, whatever
   became of the note. That ledger counts toward nothing else (Money).
 - Merge stamps and sends; no model call. Emitted is marked after a 2xx, per
@@ -792,9 +834,14 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   failed engagement handled again takes the later outcome.
 - `llm_calls` = what the AI Gateway reported per call, written after its
   attempt and apart from it (a refused call row never loses the attempt's
-  billed cost). Its cost is detail, never summed beside runs/attempts. A lane
+  billed cost). A review has one row per round, unique on attempt + `round`
+  (1-based); a row the database refuses leaves a gap in the numbers, the
+  later ones are still written.
+  Its cost is detail, never summed beside runs/attempts. A lane
   the gateway did not send is NULL, never 0. No discount/margin column
   (decided).
+- Run detail `tool_calls`: tool, target, outcome, size; never a result's
+  content; a secret-like target is withheld (it is the model's own text).
 - `ClaimRollup` stamps `riptide_emitted_at` in the statement that reads the
   snapshot. Never hang the decline-stamp clear on the reopen's review.
 - `almanach_notes`: one row per PR, replaced by run id (the round ran
@@ -821,14 +868,17 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - The two header counting rules disagree on `\ No newline`: both required,
   never unify.
 - Line splitting differs per call site on purpose (`\n` vs `splitlines()`).
-- Unchanged-caller search (user, 2026-11-20: never a burst of searches from
-  one review): at most one code search per review for callers, plus the
-  one for nested rules files (user, 2026-12-14; memoized per commit), on
-  the worker, never retried, never paged; only for a PR into the default branch (the search
-  indexes that branch alone); the PR's own files are left out, old paths
-  of moved files included (the default branch holds their old version);
+- Search budget per review (user, 2026-12-25): four code searches, two by
+  code (unchanged callers; nested rules files, user 2026-12-14, memoized per
+  commit) and at most two by the model (`search_code`). All on the worker,
+  never retried, never paged. A Q&A: one by code (rules files), two by the
+  model.
+- Unchanged-caller search: at most one per review, only for a PR into the
+  default branch (the search indexes that branch alone); the PR's own files are
+  left out, old paths of moved files included (the default branch holds
+  their old version);
   unknown PR files (incremental, whole-PR diff unread) = no search, never
   the push's files in their place: an earlier push's file would read as
-  unchanged. Code picks the names and the lines,
+  unchanged. Code picks these names and lines,
   never the model; the lines are evidence, never an anchor. Fault or no
   search on the instance = no block, the review goes on.
