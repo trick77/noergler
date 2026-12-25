@@ -108,6 +108,16 @@ type InferenceClient interface {
 	TimeoutOf(err error) time.Duration
 	Review(ctx context.Context, req inference.ReviewRequest) inference.ReviewResult
 	Mention(ctx context.Context, req inference.MentionRequest) inference.MentionResult
+	// Tools is the profile's tool support.
+	Tools() bool
+	// StartReview and StartMention are Review and Mention as a loop the
+	// caller steps (stageToolRounds). Nil when no tools are offered, with
+	// the reason when the request had some: make the plain call then.
+	StartReview(req inference.ReviewRequest) (inference.Loop, string)
+	StartMention(req inference.MentionRequest) (inference.Loop, string)
+	// FindingFix is the fix call on its own, for a stepped mention whose
+	// answer says apply; Mention and FindingReply make it themselves.
+	FindingFix(ctx context.Context, req inference.FindingFixRequest) inference.FindingFixResult
 	FindingReply(ctx context.Context, req inference.FindingReplyRequest) inference.FindingReplyResult
 	ResolveConflict(ctx context.Context, req inference.ConflictRequest) inference.ConflictResult
 	AlmanachNote(ctx context.Context, req inference.AlmanachNoteRequest) inference.AlmanachNoteResult

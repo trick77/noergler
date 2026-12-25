@@ -1422,6 +1422,134 @@ type fakeLLM struct {
 	// conflict answers ResolveConflict; Conflicts is every request.
 	conflict  inference.ConflictResult
 	Conflicts []inference.ConflictRequest
+
+	// tools is Tools; toolsOff the reason Start* gives for no loop.
+	tools    bool
+	toolsOff string
+	// toolRounds scripts the loop Start* returns for a request with tools:
+	// one entry per round, then the final answer. Nil: no loop.
+	toolRounds [][]fakeToolCall
+	// roundCost is what each gateway round of a loop costs.
+	roundCost inference.CallCost
+	// Steps counts the loops' Step calls; ToolResults is every tool's
+	// result in the order they ran, Refusals every RefusePending text.
+	Steps       int
+	ToolResults []string
+	Refusals    []string
+}
+
+// fakeToolCall is one scripted call of the model.
+type fakeToolCall struct{ Name, Args string }
+
+// fakeLoop plays fakeLLM.toolRounds, stopping where the real loop does.
+type fakeLoop struct {
+	f       *fakeLLM
+	tools   []inference.MentionTool
+	during  func() // runs in the final gateway round
+	round   int
+	noMore  bool
+	done    bool
+	pending []fakeToolCall
+	costs   []inference.CallCost
+}
+
+var _ inference.Loop = (*fakeLoop)(nil)
+
+func (l *fakeLoop) tool(name string) (inference.MentionTool, bool) {
+	i := slices.IndexFunc(l.tools, func(t inference.MentionTool) bool { return t.Name == name })
+	if i < 0 {
+		return inference.MentionTool{}, false
+	}
+	return l.tools[i], true
+}
+
+func (l *fakeLoop) Step(ctx context.Context) bool {
+	l.f.Steps++
+	for !l.done && len(l.pending) == 0 {
+		cost := l.f.roundCost
+		cost.Answered = true
+		l.costs = append(l.costs, cost)
+		if l.noMore || l.round >= len(l.f.toolRounds) {
+			l.done = true
+			if l.during != nil {
+				l.during()
+			}
+			break
+		}
+		calls := l.f.toolRounds[l.round]
+		l.round++
+		for _, call := range calls {
+			switch tool, known := l.tool(call.Name); {
+			case !known:
+				l.f.ToolResults = append(l.f.ToolResults, `{"error": "unknown tool"}`)
+			case tool.Worker:
+				l.pending = append(l.pending, call)
+			default:
+				l.f.ToolResults = append(l.f.ToolResults, tool.Run(ctx, call.Args))
+			}
+		}
+	}
+	return l.done
+}
+
+func (l *fakeLoop) Pending() []inference.PendingCall {
+	out := make([]inference.PendingCall, len(l.pending))
+	for i, call := range l.pending {
+		out[i] = inference.PendingCall{Name: call.Name, Arguments: call.Args}
+	}
+	return out
+}
+
+func (l *fakeLoop) RunPending(ctx context.Context) {
+	for _, call := range l.pending {
+		tool, _ := l.tool(call.Name)
+		l.f.ToolResults = append(l.f.ToolResults, tool.Run(ctx, call.Args))
+	}
+	l.pending = nil
+}
+
+func (l *fakeLoop) RefusePending(result string) {
+	l.f.Refusals = append(l.f.Refusals, result)
+	l.pending = nil
+}
+
+func (l *fakeLoop) NoMoreTools()                     { l.noMore = true }
+func (l *fakeLoop) RoundCosts() []inference.CallCost { return l.costs }
+
+func (l *fakeLoop) ReviewResult() inference.ReviewResult {
+	out := l.f.review
+	out.Rounds, out.Cost = l.costs, inference.SumCosts(l.costs)
+	return out
+}
+
+func (l *fakeLoop) MentionResult() inference.MentionResult {
+	out := l.f.mention
+	out.Rounds, out.Cost = l.costs, inference.SumCosts(l.costs)
+	return out
+}
+
+func (f *fakeLLM) Tools() bool { return f.tools }
+
+// StartReview and StartMention record the request only with a loop: without
+// one the caller goes on to Review or Mention, which records it.
+func (f *fakeLLM) StartReview(req inference.ReviewRequest) (inference.Loop, string) {
+	if len(req.Tools) == 0 || f.toolRounds == nil {
+		return nil, f.toolsOff
+	}
+	f.Reviews = append(f.Reviews, req)
+	return &fakeLoop{f: f, tools: req.Tools, during: f.onReview}, ""
+}
+
+func (f *fakeLLM) StartMention(req inference.MentionRequest) (inference.Loop, string) {
+	if len(req.Tools) == 0 || f.toolRounds == nil {
+		return nil, f.toolsOff
+	}
+	f.Mentions = append(f.Mentions, req)
+	return &fakeLoop{f: f, tools: req.Tools}, ""
+}
+
+func (f *fakeLLM) FindingFix(context.Context, inference.FindingFixRequest) inference.FindingFixResult {
+	return f.fix
 }
 
 func newFakeLLM() *fakeLLM {

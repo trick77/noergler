@@ -71,20 +71,61 @@ type toolAnswer struct {
 	pending int
 }
 
+// Loop is a ToolLoop as its caller steps it. One goroutine at a time: handing
+// it from the pool to the worker and back is the caller's to order.
+type Loop interface {
+	// Step sends gateway calls until the model is done (true) or a Worker
+	// tool is pending (false). Runs on the inference pool.
+	Step(ctx context.Context) bool
+	// Pending lists the calls waiting for the review worker.
+	Pending() []PendingCall
+	// RunPending runs them. They call Bitbucket: only on the review worker.
+	RunPending(ctx context.Context)
+	// RefusePending answers each of them with result instead; nothing runs.
+	RefusePending(result string)
+	// NoMoreTools makes the next gateway call the last one.
+	NoMoreTools()
+	// RoundCosts is each billed call's cost so far, readable between steps.
+	RoundCosts() []CallCost
+	// ReviewResult and MentionResult are the result of a loop started as
+	// one, valid only after Step returned true.
+	ReviewResult() ReviewResult
+	MentionResult() MentionResult
+}
+
+var _ Loop = (*ToolLoop)(nil)
+
 // StartMention is the loop for a mention, for a caller that steps it itself;
 // Mention does it in one go. Nil when no tools are offered, with the reason
 // when the request had some: answer with a plain Mention then. The Fix call
 // is not the loop's: the caller makes it on the result's Apply.
-func (c *Client) StartMention(req MentionRequest) (*ToolLoop, string) {
+func (c *Client) StartMention(req MentionRequest) (Loop, string) {
+	return asLoop(c.startMention(req))
+}
+
+// StartReview is StartMention for a review: the response schema and the tools
+// go out on every round. Nil means one plain Review call.
+func (c *Client) StartReview(req ReviewRequest) (Loop, string) {
+	return asLoop(c.startReview(req))
+}
+
+// asLoop keeps a missing loop a nil interface: a nil *ToolLoop inside one
+// would compare unequal to nil.
+func asLoop(l *ToolLoop, off string) (Loop, string) {
+	if l == nil {
+		return nil, off
+	}
+	return l, off
+}
+
+func (c *Client) startMention(req MentionRequest) (*ToolLoop, string) {
 	if offered, off := c.toolsOffered(req.Tools, req.PromptTokens, req.ToolHeadroom); !offered {
 		return nil, off
 	}
 	return c.newToolLoop([]llmwire.Message{llmwire.System(MentionQASystemMessage), llmwire.User(req.Prompt)}, req.Tools), ""
 }
 
-// StartReview is StartMention for a review: the response schema and the tools
-// go out on every round. Nil means one plain Review call.
-func (c *Client) StartReview(req ReviewRequest) (*ToolLoop, string) {
+func (c *Client) startReview(req ReviewRequest) (*ToolLoop, string) {
 	if offered, off := c.toolsOffered(req.Tools, req.PromptTokens, req.ToolHeadroom); !offered {
 		return nil, off
 	}
@@ -265,6 +306,9 @@ func (l *ToolLoop) RefusePending(result string) {
 // counter says: the PR's cost cap is reached. Pending calls still need their
 // result first.
 func (l *ToolLoop) NoMoreTools() { l.noMoreTools = true }
+
+// RoundCosts is Rounds.
+func (l *ToolLoop) RoundCosts() []CallCost { return l.Rounds }
 
 // run steps the loop to its end with the Worker tools run in place, for a
 // caller that needs no worker.
