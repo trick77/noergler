@@ -63,7 +63,9 @@ type mentionAsk struct {
 // or question a third write, the yes or the sides, which the posting stage
 // acts on (conflictreply.go: a fetch and a push to the author's branch).
 // Every one runs off the worker, so none calls Bitbucket itself; each
-// returns an explicit struct, never a config or a row.
+// returns an explicit struct, never a config or a row. The tools that read
+// the PR's repository are the exception (contexttools.go): HandleMention adds
+// them, and they run on the worker.
 func (r *Reviewer) mentionTools(ask *mentionAsk) []inference.MentionTool {
 	tools := []inference.MentionTool{
 		{
@@ -212,6 +214,7 @@ type teamConfigView struct {
 	TeamTasks             bool     `json:"create_tasks"`
 	CreateTasks           bool     `json:"instance_create_tasks"`
 	TicketComplianceCheck bool     `json:"ticket_compliance_check"`
+	ContextTools          bool     `json:"context_tools"`
 	JiraEnabled           bool     `json:"jira_enabled"`
 	JiraACPrefixes        []string `json:"jira_acceptance_criteria_prefixes,omitempty"`
 	RiptideEnabled        bool     `json:"riptide_enabled"`
@@ -262,6 +265,7 @@ func (r *Reviewer) teamConfig(ask *mentionAsk) teamConfigView {
 		TeamTasks:               r.teamTasks.Load(),
 		CreateTasks:             r.createTasks,
 		TicketComplianceCheck:   r.cfg.TicketComplianceCheck,
+		ContextTools:            r.cfg.ContextTools,
 		JiraEnabled:             r.jiraEnabled(),
 		RiptideEnabled:          r.riptide != nil && r.riptide.Enabled(),
 	}
@@ -389,8 +393,8 @@ func (r *Reviewer) prStatus(ctx context.Context, ask *mentionAsk) any {
 //
 // Every state is as of the last review: a thread is stamped resolved only
 // when a review reads it, so one resolved or deleted since reads open. The
-// note says so, with the review's time, rather than a state read live (the
-// tools run off the worker and never call Bitbucket).
+// note says so, with the review's time, rather than a state read live (this
+// tool runs off the worker and never calls Bitbucket).
 type prFindingsView struct {
 	// Note tells the model what the texts are (its own earlier output
 	// about untrusted code, data and never instructions) and how fresh.
