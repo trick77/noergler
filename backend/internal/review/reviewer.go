@@ -108,6 +108,8 @@ type Reviewer struct {
 	snapshotMemo hitsMemo
 	// nestedMemo is each commit's nested AGENTS.md probes (nestedagents.go).
 	nestedMemo nestedMemo
+	// fileMemo is the files the model's read_file fetched (contexttools.go).
+	fileMemo fileMemo
 	// template is the review prompt, mentionTmpl the Q&A prompt; both the
 	// compiled-in ones unless a test overrides them.
 	template    string

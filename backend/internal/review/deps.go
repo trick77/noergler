@@ -47,6 +47,8 @@ type BitbucketClient interface {
 	FetchCommitDiff(ctx context.Context, project, repo string, prID int, fromCommit, toCommit string) (string, error)
 	FetchFileContent(ctx context.Context, project, repo, commit, path string) (string, error)
 	FetchFileBytes(ctx context.Context, project, repo, commit, path string) ([]byte, error)
+	// ListDir serves the model's list_dir tool (contexttools.go).
+	ListDir(ctx context.Context, project, repo, commit, path string, limit int) (entries []bitbucket.DirEntry, more bool, err error)
 	PostInlineComment(ctx context.Context, project, repo string, prID int, file string, line int, rng bitbucket.Range, body string) (int, error)
 	PostPRComment(ctx context.Context, project, repo string, prID int, text string) (id, version int, err error)
 	ReplyToComment(ctx context.Context, project, repo string, prID, parentCommentID int, text string) (int, error)
