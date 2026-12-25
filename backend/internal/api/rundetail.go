@@ -181,7 +181,9 @@ func (d Deps) prRunDetail(w http.ResponseWriter, r *http.Request) {
 	if det.Run != nil {
 		body.Cost = usd(det.Run.CostNanoUSD)
 	}
-	if c := det.Call; c != nil {
+	// The last round: the call that wrote the review.
+	if n := len(det.Calls); n > 0 {
+		c := det.Calls[n-1]
 		body.Call = &callBody{
 			Profile: c.Profile, Model: c.Model, Deployment: c.Deployment, ReasoningSent: c.ReasoningSent,
 			FinishReason: c.FinishReason, CallID: c.CallID, LiteLLMVersion: c.GatewayVer,

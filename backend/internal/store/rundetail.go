@@ -199,12 +199,8 @@ func (s *Store) PRRun(ctx context.Context, token string, n int) (d RunDetail, ok
 	}
 	d.Detail, d.DetailErr = decodeDetail(raw)
 
-	call, has, err := s.AttemptCall(ctx, d.ID)
-	if err != nil {
+	if d.Calls, err = s.AttemptCalls(ctx, d.ID); err != nil {
 		return RunDetail{}, false, err
-	}
-	if has {
-		d.Call = &call
 	}
 	return d, true, nil
 }

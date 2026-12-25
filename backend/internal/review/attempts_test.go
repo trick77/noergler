@@ -110,15 +110,15 @@ func TestAttemptKeepsTheGatewayCall(t *testing.T) {
 			if len(h.st.Attempts) != 1 {
 				t.Fatalf("expected one attempt, got %d", len(h.st.Attempts))
 			}
-			call := h.st.Attempts[0].Call
+			calls := h.st.Attempts[0].Calls
 			if !c.want {
-				if call != nil {
-					t.Errorf("an unanswered call was recorded: %+v", call)
+				if len(calls) != 0 {
+					t.Errorf("an unanswered call was recorded: %+v", calls)
 				}
 				return
 			}
-			if call == nil || call.CallID != "b7e2" {
-				t.Fatalf("call = %+v, want the gateway call recorded", call)
+			if len(calls) != 1 || calls[0].CallID != "b7e2" {
+				t.Fatalf("calls = %+v, want the gateway call recorded", calls)
 			}
 		})
 	}

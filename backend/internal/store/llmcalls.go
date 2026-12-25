@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -22,9 +21,10 @@ const (
 )
 
 // insertLLMCall writes one review call for an attempt that is already
-// committed, as a write of its own.
-func (s *Store) insertLLMCall(ctx context.Context, attemptID int64, a Attempt, c LLMCall) error {
-	return s.writeCall(ctx, &attemptID, a.TeamSlug, a.Key, CallReview, nil, c)
+// committed, as a write of its own. round is the call's 1-based place in the
+// attempt.
+func (s *Store) insertLLMCall(ctx context.Context, attemptID int64, a Attempt, round int, c LLMCall) error {
+	return s.writeCall(ctx, &attemptID, a.TeamSlug, a.Key, CallReview, nil, round, c)
 }
 
 // InsertCommentCall records a reply's, a question's or a fix's gateway call,
@@ -34,17 +34,18 @@ func (s *Store) InsertCommentCall(ctx context.Context, team string, k PRKey, kin
 	if kind != CallReply && kind != CallQuestion && kind != CallFix {
 		return fmt.Errorf("comment call kind %q", kind)
 	}
-	return s.writeCall(ctx, nil, team, k, kind, &commentID, c)
+	return s.writeCall(ctx, nil, team, k, kind, &commentID, 1, c)
 }
 
 // writeCall is the one INSERT. The strings are the gateway's own (header
 // values, the response's model, llmwire's warning text), so they are made
 // storable first: Postgres refuses invalid UTF-8 and NUL bytes, and a
-// refused row would lose the whole call.
-func (s *Store) writeCall(ctx context.Context, attemptID *int64, team string, k PRKey, kind string, commentID *int64, c LLMCall) error {
-	args := append([]any{attemptID, team, k.Project, k.Repo, k.PRID, kind, commentID}, callArgs(c)...)
+// refused row would lose the whole call. round stays out of callColumns:
+// almanach_calls has no such column.
+func (s *Store) writeCall(ctx context.Context, attemptID *int64, team string, k PRKey, kind string, commentID *int64, round int, c LLMCall) error {
+	args := append([]any{attemptID, team, k.Project, k.Repo, k.PRID, kind, commentID, round}, callArgs(c)...)
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO llm_calls (attempt_id, team_slug, project_key, repo_slug, pr_id, kind, comment_id, `+callColumns+`)
+		INSERT INTO llm_calls (attempt_id, team_slug, project_key, repo_slug, pr_id, kind, comment_id, round, `+callColumns+`)
 		VALUES (`+placeholders(len(args))+`)`, args...)
 	return err
 }
@@ -137,21 +138,17 @@ func storable(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
 }
 
-// AttemptCall reads the gateway call recorded under an attempt. ok is false
-// when there is no row: the gateway never answered (a pre-flight skip, a
-// timeout, a pre-flight too-large), or its call write was refused, which
-// was logged at the time. The page says "no call recorded", never "no call
-// made".
-func (s *Store) AttemptCall(ctx context.Context, attemptID int64) (c LLMCall, ok bool, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT `+callSelect("c")+` FROM llm_calls c WHERE c.attempt_id = $1`, attemptID).
-		Scan(callScan(&c)...)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return LLMCall{}, false, nil
-	}
-	if err != nil {
-		return LLMCall{}, false, err
-	}
-	return c, true, nil
+// AttemptCalls reads the gateway calls recorded under an attempt, in round
+// order. Empty when there is no row: the gateway never answered (a
+// pre-flight skip, a timeout, a pre-flight too-large), or its call write was
+// refused, which was logged at the time. The page says "no call recorded",
+// never "no call made".
+func (s *Store) AttemptCalls(ctx context.Context, attemptID int64) ([]LLMCall, error) {
+	return queryAll(ctx, s.pool, `SELECT `+callSelect("c")+`
+		  FROM llm_calls c WHERE c.attempt_id = $1 ORDER BY c.round`, []any{attemptID},
+		func(row pgx.CollectableRow, c *LLMCall) error {
+			return row.Scan(callScan(c)...)
+		})
 }
 
 // commentCallsLimit bounds the run page's list; the PR's cost counts them

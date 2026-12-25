@@ -9,13 +9,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// InsertAttempt records one attempt, and its gateway call when it made one.
-// Returns the attempt id.
+// InsertAttempt records one attempt, and its gateway calls, one row per
+// round. Returns the attempt id.
 //
 // The caller swallows the error: an attempt row is a dashboard record, and
 // failing a review over one would trade a working review for a log line.
 //
-// Two writes, not one transaction: the attempt carries billed cost that
+// Separate writes, not one transaction: the attempt carries billed cost that
 // PRCost and the cap read, and a call row the database refuses (a header
 // it cannot store) must never take that cost down with it. A failed call
 // write returns the attempt id and ErrCallNotRecorded, so the caller logs it
@@ -37,16 +37,23 @@ func (s *Store) InsertAttempt(ctx context.Context, a Attempt) (int64, error) {
 		a.Outcome, reason, a.ElapsedMS, a.RunID, a.CostNanoUSD).Scan(&id); err != nil {
 		return 0, err
 	}
-	if a.Call != nil {
-		if err := s.insertLLMCall(ctx, id, a, *a.Call); err != nil {
-			return id, fmt.Errorf("attempt %d: %w: %w", id, ErrCallNotRecorded, err)
+	// One refused round does not take the later ones with it; the gap stays
+	// visible in the round numbers.
+	var errs []error
+	for i, c := range a.Calls {
+		if err := s.insertLLMCall(ctx, id, a, i+1, c); err != nil {
+			errs = append(errs, fmt.Errorf("round %d: %w", i+1, err))
 		}
+	}
+	if len(errs) > 0 {
+		return id, fmt.Errorf("attempt %d: %w: %w", id, ErrCallNotRecorded, errors.Join(errs...))
 	}
 	return id, nil
 }
 
 // ErrCallNotRecorded is InsertAttempt's error when the attempt (and any
-// billed cost on it) was written and only its gateway call was not.
+// billed cost on it) was written and at least one of its gateway calls was
+// not.
 var ErrCallNotRecorded = errors.New("gateway call not recorded (attempt written)")
 
 // AttemptFilter narrows the feed by outcome. The zero value is every row.

@@ -518,10 +518,10 @@ func TestRemovedClaimStopsTheReview(t *testing.T) {
 		// The late skip paid for a call, and its detail is kept with it
 		// (decided): the purge never touches attempts, so dropping only the
 		// call would leave a billed attempt the detail page cannot explain.
-		if call := h.st.Attempts[0].Call; call == nil || call.CallID != "late" {
-			t.Errorf("late attempt call = %+v, want the paid call", call)
+		if calls := h.st.Attempts[0].Calls; len(calls) != 1 || calls[0].CallID != "late" {
+			t.Errorf("late attempt calls = %+v, want the paid call", calls)
 		}
-		if h.st.Attempts[1].CostNanoUSD != nil || h.st.Attempts[1].Call != nil {
+		if h.st.Attempts[1].CostNanoUSD != nil || len(h.st.Attempts[1].Calls) != 0 {
 			t.Error("the pre-flight skip called nothing and costs nothing")
 		}
 	})

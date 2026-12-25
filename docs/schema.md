@@ -313,6 +313,7 @@ Go types:
 | `warnings` | text[] | no | `'{}'::text[]` |  |
 | `created_at` | timestamp with time zone | no | `now()` |  |
 | `comment_id` | bigint | yes |  |  |
+| `round` | integer | no | `1` |  |
 
 Foreign keys:
 
@@ -320,7 +321,7 @@ Foreign keys:
 
 Indexes:
 
-- `idx_llm_calls_attempt` (`attempt_id`) unique where `attempt_id IS NOT NULL`
+- `idx_llm_calls_attempt_round` (`attempt_id`, `round`) unique where `attempt_id IS NOT NULL`
 - `idx_llm_calls_comment_time` (`created_at`) where `attempt_id IS NULL`
 - `idx_llm_calls_pr` (`project_key`, `repo_slug`, `pr_id`)
 - `llm_calls_comment_pr_idx` (`project_key`, `repo_slug`, `pr_id`, `created_at`) where `attempt_id IS NULL`
@@ -947,6 +948,7 @@ erDiagram
         text[] warnings
         timestamp_with_time_zone created_at
         bigint comment_id
+        integer round
     }
     pull_requests {
         bigint id PK
@@ -1093,7 +1095,7 @@ erDiagram
     findings }o--o| review_runs : "fixed_run_id"
     findings }o--|| pull_requests : "pull_request_id"
     findings }o--|| review_runs : "review_run_id"
-    llm_calls |o--o| review_attempts : "attempt_id"
+    llm_calls }o--o| review_attempts : "attempt_id"
     review_attempts }o--o| review_runs : "review_run_id"
     review_runs }o--|| pull_requests : "pull_request_id"
     run_details |o--|| review_attempts : "attempt_id"

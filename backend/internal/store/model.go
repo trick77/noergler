@@ -102,12 +102,12 @@ type Attempt struct {
 	// CostNanoUSD is a billed call that wrote no run row (unparseable). A
 	// successful attempt leaves it nil: its cost is on the run.
 	CostNanoUSD *int64
-	// Call is the gateway call this attempt made, written to llm_calls right
-	// after the attempt and apart from it, so a missing call row can mean a
-	// refused write, not only no call. Nil when the gateway never answered (a
-	// pre-flight skip, a timeout); a late repo-unclaimed skip carries the call
-	// it paid for.
-	Call *LLMCall
+	// Calls are the gateway calls of this attempt in round order, written to
+	// llm_calls right after the attempt and apart from it, so a missing call
+	// row can mean a refused write, not only no call. Empty when none answered
+	// (a pre-flight skip, a timeout); a late repo-unclaimed skip carries the
+	// calls it paid for.
+	Calls []LLMCall
 }
 
 // AttemptRow is one row of the dashboard's feed: the attempt, plus the run
@@ -528,8 +528,9 @@ type RunDetail struct {
 	PRTitle string
 	// Run is nil unless the attempt produced one.
 	Run *RunFacts
-	// Call is nil when no gateway call was recorded for the attempt.
-	Call *LLMCall
+	// Calls are the attempt's recorded gateway calls in round order, empty
+	// when none was.
+	Calls []LLMCall
 	// Findings are the ones this run posted; Fixed the earlier ones this run
 	// marked fixed.
 	Findings []RunFinding
