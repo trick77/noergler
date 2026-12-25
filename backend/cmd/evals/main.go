@@ -133,6 +133,9 @@ type options struct {
 	// newClient builds the reviewer. The default reaches a real gateway;
 	// a test supplies one that does not.
 	newClient func(evals.Settings, string) (evals.Reviewer, error)
+	// loadCorpus reads the review corpus. A test hands in one it loaded
+	// once: every load decodes and compares each screenshot.
+	loadCorpus func() ([]evals.Case, error)
 }
 
 // logLevel is the client logger's level. -usage lowers it to Debug, where
@@ -144,7 +147,7 @@ var logLevel slog.LevelVar
 func main() {
 	logLevel.Set(slog.LevelWarn)
 	usage := flag.Bool("usage", false, "log every call's token usage to stderr")
-	opt := options{getenv: os.Getenv, stdout: os.Stdout, newClient: dialGateway}
+	opt := options{getenv: os.Getenv, stdout: os.Stdout, newClient: dialGateway, loadCorpus: evals.LoadCorpus}
 	flag.StringVar(&opt.only, "cases", "", "comma-separated case names; unset runs the whole corpus")
 	flag.StringVar(&opt.confirm, "confirm", "",
 		"sampled.json: union its reviews in groups of three and consolidate each with one call on this run's model")
@@ -296,7 +299,7 @@ func run(ctx context.Context, opt options) (bool, error) {
 			return false, fmt.Errorf("read prompt: %w", err)
 		}
 	}
-	cases, err := evals.LoadCorpus()
+	cases, err := opt.loadCorpus()
 	if err != nil {
 		return false, fmt.Errorf("load corpus: %w", err)
 	}
@@ -430,7 +433,7 @@ func mix(opt options) error {
 			return err
 		}
 	}
-	cases, err := evals.LoadCorpus()
+	cases, err := opt.loadCorpus()
 	if err != nil {
 		return fmt.Errorf("load corpus: %w", err)
 	}
@@ -449,7 +452,7 @@ func rescore(opt options) error {
 	if err := readSampled(opt.rescore, &sampled); err != nil {
 		return err
 	}
-	cases, err := evals.LoadCorpus()
+	cases, err := opt.loadCorpus()
 	if err != nil {
 		return fmt.Errorf("load corpus: %w", err)
 	}
