@@ -262,7 +262,14 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	answerFix := r.prepareAnswerFix(ctx, pr, key, prTag, comment.Author.Name, payload.CommentParentID, parentC, parentBot,
 		repoInstructions, question, l)
 
-	prompt := inference.RenderMentionPrompt(inference.MentionPromptRequest{
+	// The read tools are useful without a diff too, so only the model and the
+	// room decide.
+	readTools := r.cfg.ContextTools && r.llm.Tools()
+	readToolsOff := ""
+	if r.cfg.ContextTools && !readTools {
+		readToolsOff = "the model's profile has no tool support"
+	}
+	promptReq := inference.MentionPromptRequest{
 		Template:         r.mentionTmpl,
 		Question:         question,
 		Files:            files,
@@ -274,10 +281,27 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 		AskerFirstName:   name,
 		// Under a reply of the fix flow "apply it" applies that reply's
 		// source answer, never this one: no offer there either.
-		Appliable: anchor != nil && source == 0,
-		Language:  l,
-		DiffNote:  diffNote,
-	})
+		Appliable:    anchor != nil && source == 0,
+		Language:     l,
+		DiffNote:     diffNote,
+		ContextTools: readTools,
+	}
+	render := func() (string, int) {
+		prompt := inference.RenderMentionPrompt(promptReq)
+		return prompt, r.tokens.Count(inference.MentionQASystemMessage) + r.tokens.Count(prompt)
+	}
+	prompt, promptTokens := render()
+	if readTools && r.llm.Ready() && promptTokens+inference.ContextToolHeadroomTokens > r.llm.FitCeiling() {
+		readToolsOff = fmt.Sprintf("no room: %d+%d tokens exceed the fit ceiling of %d",
+			promptTokens, inference.ContextToolHeadroomTokens, r.llm.FitCeiling())
+		// The older tools need far less room: they stay, on their own
+		// headroom.
+		readTools, promptReq.ContextTools = false, false
+		prompt, promptTokens = render()
+	}
+	if readToolsOff != "" {
+		r.log.InfoContext(ctx, prTag+": Q&A read tools not offered: "+readToolsOff)
+	}
 
 	job := &mentionJob{
 		project: project, repo: repo, prID: pr.ID, replyTo: comment.ID, lang: l, counter: httpCounter,
@@ -289,21 +313,92 @@ func (r *Reviewer) HandleMention(ctx context.Context, payload *webhook.Payload, 
 	}
 	req := inference.MentionRequest{
 		Prompt:       prompt,
-		PromptTokens: r.tokens.Count(inference.MentionQASystemMessage) + r.tokens.Count(prompt),
+		PromptTokens: promptTokens,
 		Tools:        r.mentionTools(job.ask),
 	}
 	if answerFix != nil {
 		req.Fix = answerFix.req
 	}
-	infer := func(inferCtx context.Context) { job.res = r.llm.Mention(inferCtx, req) }
 	post := func(postCtx context.Context, s Scheduler) bool { return r.postMention(postCtx, s, job) }
 	// The gateway call, a tool loop of up to MaxToolRounds+1 calls, goes to
-	// the inference pool instead of holding the Bitbucket worker; the tools
-	// read the store only, never Bitbucket. The post may start a
-	// merge-conflict resolution the tool accepted, staged in turn.
+	// the inference pool instead of holding the Bitbucket worker. The tools
+	// read the store only and run there with it, except the read tools: they
+	// call Bitbucket, so a round that asks for one comes back to the worker.
+	// The post may start a merge-conflict resolution the tool accepted,
+	// staged in turn.
 	staged = true
+	if readTools {
+		shown := map[string]bool{}
+		for _, f := range files {
+			if f.ContentFetched {
+				shown[f.Path] = true
+			}
+		}
+		job.readTools = r.newContextTools(prTag, project, repo, pr.FromRef.LatestCommit, shown)
+		req.Tools = append(req.Tools, job.readTools.Tools()...)
+		req.ToolHeadroom = inference.ContextToolHeadroomTokens
+		if loop, _ := r.llm.StartMention(req); loop != nil {
+			r.stageToolRounds(ctx, sched, r.mentionRounds(job, loop, req.Fix, post))
+			return true
+		}
+	}
+	infer := func(inferCtx context.Context) { job.res = r.llm.Mention(inferCtx, req) }
 	sched.StageThen(ctx, key, team, infer, post)
 	return true
+}
+
+// mentionRounds is a Q&A's tool loop for stageToolRounds: what Mention does
+// in one go, with the read tools on the worker.
+func (r *Reviewer) mentionRounds(j *mentionJob, loop inference.Loop, fix *inference.FindingFixRequest,
+	post func(context.Context, Scheduler) bool) toolRounds {
+	return toolRounds{
+		key: j.ask.key, team: j.team, prTag: j.ask.prTag, loop: loop,
+		finish: func(ctx context.Context) {
+			j.res = loop.MentionResult()
+			// The fix call follows on the same pool slot, as in Mention.
+			if j.res.Outcome == inference.OutcomeOK && j.res.Apply && fix != nil {
+				res := r.llm.FindingFix(ctx, *fix)
+				j.res.Fix = &res
+			}
+		},
+		post: post,
+		abandoned: func(ctx context.Context, _ Scheduler) bool {
+			r.recordQuestionRounds(ctx, j, loop.RoundCosts())
+			r.logHTTPTotals(ctx, j.ask.prTag, j.counter)
+			return false
+		},
+	}
+}
+
+// recordQuestionRounds logs and records each gateway call of a Q&A: one line
+// and one row per call.
+func (r *Reviewer) recordQuestionRounds(ctx context.Context, j *mentionJob, rounds []inference.CallCost) {
+	for _, c := range rounds {
+		r.logCost(ctx, j.ask.prTag, c)
+		r.recordCommentCall(ctx, j.ask.key, store.CallQuestion, j.replyTo, c)
+	}
+}
+
+// logReadTools says what a Q&A read of the repository, in one line; nothing
+// when it read nothing. The targets are the model's text: one that looks
+// like a secret is withheld.
+func (r *Reviewer) logReadTools(ctx context.Context, j *mentionJob) {
+	if j.readTools == nil {
+		return
+	}
+	calls := j.readTools.Calls()
+	if len(calls) == 0 {
+		return
+	}
+	parts := make([]string, len(calls))
+	for i, c := range calls {
+		target := c.Target
+		if inference.HasSecret(target) {
+			target = "(withheld)"
+		}
+		parts[i] = c.Tool + " " + target + " " + c.Outcome
+	}
+	r.log.InfoContext(ctx, fmt.Sprintf("%s: Q&A read tools: %d calls (%s)", j.ask.prTag, len(calls), strings.Join(parts, "; ")))
 }
 
 // questionContext renders the code line the question sits on, "" for none,
@@ -360,6 +455,9 @@ type mentionJob struct {
 	ask          *mentionAsk
 	counter      *httpstats.Counter
 	res          inference.MentionResult
+	// readTools are the tools that read the repository, nil when they were
+	// not offered.
+	readTools *contextTools
 	// anchor is the code line the question sat on, kept with the answer so
 	// the author can have its suggestion applied; nil for none.
 	anchor *store.BotReplyAnchor
@@ -402,10 +500,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 	// too-large branch decides before any request, and a failed call is a
 	// round only when its stream was billed. A tool loop logs its total too; the rows sum to
 	// it, so the total itself is never stored.
-	for _, c := range result.Rounds {
-		r.logCost(ctx, prTag, c)
-		r.recordCommentCall(ctx, j.ask.key, store.CallQuestion, replyTo, c)
-	}
+	r.recordQuestionRounds(ctx, j, result.Rounds)
 	r.recordFixCall(ctx, j.ask.key, prTag, replyTo, result.Fix)
 	// Which way the tools went: without them a settings question is
 	// answered with "cannot see", and prod once ran a model so unnoticed.
@@ -418,6 +513,7 @@ func (r *Reviewer) postMention(ctx context.Context, sched Scheduler, j *mentionJ
 	case len(result.Rounds) == 1:
 		r.log.InfoContext(ctx, prTag+": Q&A tools offered, none called")
 	}
+	r.logReadTools(ctx, j)
 	// A tool loop can run for minutes: the team may have given the repo up
 	// meanwhile, as in a review's post.
 	if r.owns != nil && !r.owns(project, repo) {
