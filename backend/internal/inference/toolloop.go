@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,10 +16,12 @@ import (
 // none, which forces an answer. Each round is a full streamed call with the
 // whole history.
 //
-// It is resumable because a Worker tool calls Bitbucket and the gateway call
-// must not hold the review worker: Step runs on the pool and stops at such a
-// call, RunPending (or RefusePending) runs on the worker, then Step goes on.
-// One goroutine at a time: the hand-over between them is the caller's.
+// It is resumable for two reasons: the caller checks the ownership and the
+// cost cap between every two rounds, and a Worker tool calls Bitbucket while
+// the gateway call must not hold the review worker. Step runs on the pool and
+// stops after each round, RunPending (or RefusePending) runs on the worker
+// when NeedsWorker, then Step goes on. One goroutine at a time: the hand-over
+// between them is the caller's.
 type ToolLoop struct {
 	// Rounds is each call's own cost, one per billed round.
 	Rounds []CallCost
@@ -45,6 +48,8 @@ type ToolLoop struct {
 	// theirs: they go into the history in the calls' order.
 	turn    []toolAnswer
 	pending []pendingTool
+	// needsWorker: a pending call is a Worker tool's.
+	needsWorker bool
 
 	done    bool
 	content string
@@ -53,7 +58,7 @@ type ToolLoop struct {
 	err     error
 }
 
-// PendingCall is a call waiting for the review worker.
+// PendingCall is a call waiting for its result.
 type PendingCall struct {
 	Name, Arguments string
 }
@@ -76,12 +81,15 @@ type toolAnswer struct {
 // Loop is a ToolLoop as its caller steps it. One goroutine at a time: handing
 // it from the pool to the worker and back is the caller's to order.
 type Loop interface {
-	// Step sends gateway calls until the model is done (true) or a Worker
-	// tool is pending (false). Runs on the inference pool.
+	// Step sends one gateway call: true when the model is done, false when
+	// it asked for tools. Runs on the inference pool.
 	Step(ctx context.Context) bool
-	// Pending lists the calls waiting for the review worker.
+	// NeedsWorker: a pending call calls Bitbucket, so RunPending must run on
+	// the review worker. False: it may run on the pool.
+	NeedsWorker() bool
+	// Pending lists the calls waiting for RunPending or RefusePending.
 	Pending() []PendingCall
-	// RunPending runs them. They call Bitbucket: only on the review worker.
+	// RunPending runs them.
 	RunPending(ctx context.Context)
 	// RefusePending answers each of them with result instead; nothing runs.
 	RefusePending(result string)
@@ -168,55 +176,57 @@ func (c *Client) newToolLoop(messages []llmwire.Message, tools []MentionTool) *T
 	return l
 }
 
-// Step sends gateway calls until the model is done (true: read the result) or
-// asks for a Worker tool (false: RunPending or RefusePending, then Step
-// again). While calls are pending it sends nothing and stays false.
+// Step sends one gateway call. True: the model is done, read the result.
+// False: it asked for tools; RunPending or RefusePending, then Step again.
+// One call per Step, so the caller stands between every two billed rounds.
+// While calls are pending it sends nothing and stays false.
 func (l *ToolLoop) Step(ctx context.Context) (done bool) {
-	for !l.done && len(l.pending) == 0 {
-		// The tools stay defined in every round: a history holding tool
-		// calls without them is refused by some routes (Anthropic, Bedrock).
-		// The last round asks for none instead. llmwire refuses that on a
-		// profile that takes "auto" only, so there "auto" goes out again and
-		// a call the model makes anyway is not run.
-		final := l.noMoreTools || l.round >= MaxToolRounds
-		if final && l.c.noChoiceNone {
-			// Nothing else in that request says the tools are over. At the
-			// end, so everything before it stays as sent (prefix cache).
-			l.messages = append(l.messages, llmwire.User(finalRoundNote))
-		}
-		chat := llmwire.ChatRequest{Model: l.c.model, Reasoning: l.c.reasoning(), Messages: l.messages, Tools: l.tools,
-			ToolChoice: llmwire.ToolChoice{Mode: llmwire.ToolChoiceAuto}}
-		if final && !l.c.noChoiceNone {
-			chat.ToolChoice.Mode = llmwire.ToolChoiceNone
-		}
-		if l.format != nil {
-			chat.ResponseFormat = *l.format
-		}
-		resp, warnings, err := l.c.chat(ctx, chat)
-		if err != nil {
-			// The rounds before were billed: their total stands, and so does
-			// this one's when its stream was cut after the usage.
-			if cost := paid(resp, warnings); cost.Answered {
-				l.Rounds = append(l.Rounds, cost)
-			}
-			l.done, l.outcome, l.err = true, classifyCallError(ctx, err), err
-			// Past the first round the PR fitted: what overflowed is the
-			// tool history, and "the PR is too large" would be untrue.
-			l.ToolOverflow = l.outcome == OutcomeTooLarge && l.round > 0
-			break
-		}
-		l.Rounds = append(l.Rounds, costOf(resp, warnings))
-		if len(resp.ToolCalls) == 0 || final {
-			l.finish(ctx, resp.Content, len(resp.ToolCalls))
-			break
-		}
-		// The turn as the model sent it: on the Responses protocol it carries
-		// the reasoning item, and a rebuilt turn without it is refused.
-		l.messages = append(l.messages, resp.Assistant())
-		l.round++
-		l.answer(ctx, resp.ToolCalls)
+	if l.done || len(l.pending) > 0 {
+		return l.done
 	}
-	return l.done
+	// The tools stay defined in every round: a history holding tool
+	// calls without them is refused by some routes (Anthropic, Bedrock).
+	// The last round asks for none instead. llmwire refuses that on a
+	// profile that takes "auto" only, so there "auto" goes out again and
+	// a call the model makes anyway is not run.
+	final := l.noMoreTools || l.round >= MaxToolRounds
+	if final && l.c.noChoiceNone {
+		// Nothing else in that request says the tools are over. At the
+		// end, so everything before it stays as sent (prefix cache).
+		l.messages = append(l.messages, llmwire.User(finalRoundNote))
+	}
+	chat := llmwire.ChatRequest{Model: l.c.model, Reasoning: l.c.reasoning(), Messages: l.messages, Tools: l.tools,
+		ToolChoice: llmwire.ToolChoice{Mode: llmwire.ToolChoiceAuto}}
+	if final && !l.c.noChoiceNone {
+		chat.ToolChoice.Mode = llmwire.ToolChoiceNone
+	}
+	if l.format != nil {
+		chat.ResponseFormat = *l.format
+	}
+	resp, warnings, err := l.c.chat(ctx, chat)
+	if err != nil {
+		// The rounds before were billed: their total stands, and so does
+		// this one's when its stream was cut after the usage.
+		if cost := paid(resp, warnings); cost.Answered {
+			l.Rounds = append(l.Rounds, cost)
+		}
+		l.done, l.outcome, l.err = true, classifyCallError(ctx, err), err
+		// Past the first round the PR fitted: what overflowed is the
+		// tool history, and "the PR is too large" would be untrue.
+		l.ToolOverflow = l.outcome == OutcomeTooLarge && l.round > 0
+		return true
+	}
+	l.Rounds = append(l.Rounds, costOf(resp, warnings))
+	if len(resp.ToolCalls) == 0 || final {
+		l.finish(ctx, resp.Content, len(resp.ToolCalls))
+		return true
+	}
+	// The turn as the model sent it: on the Responses protocol it carries
+	// the reasoning item, and a rebuilt turn without it is refused.
+	l.messages = append(l.messages, resp.Assistant())
+	l.round++
+	l.answer(ctx, resp.ToolCalls)
+	return false
 }
 
 // finalRoundNote ends the final request where tool_choice "none" cannot say it.
@@ -247,11 +257,14 @@ func (l *ToolLoop) finish(ctx context.Context, content string, calls int) {
 	}
 }
 
-// answer runs a turn's calls, the first MaxToolCallsPerTurn of them, and
-// queues the Worker ones. Every call id gets a result, or the next request is
-// refused.
+// answer takes a turn's calls, the first MaxToolCallsPerTurn of them. With a
+// Worker call among them it queues those and runs the others here; without
+// one it queues them all, so the caller can refuse them where it stands.
+// Every call id gets a result, or the next request is refused.
 func (l *ToolLoop) answer(ctx context.Context, calls []llmwire.ToolCall) {
 	l.turn = nil
+	l.needsWorker = slices.ContainsFunc(calls[:min(len(calls), MaxToolCallsPerTurn)],
+		func(call llmwire.ToolCall) bool { return l.byName[call.Name].Worker })
 	first := map[string]int{}
 	for i, call := range calls {
 		a := toolAnswer{id: call.ID, name: call.Name, pending: -1}
@@ -266,7 +279,7 @@ func (l *ToolLoop) answer(ctx context.Context, calls []llmwire.ToolCall) {
 			a.result, a.pending = l.turn[prior].result, l.turn[prior].pending
 		case !known:
 			a.result = `{"error": "unknown tool"}`
-		case tool.Worker:
+		case tool.Worker || !l.needsWorker:
 			a.pending = len(l.pending)
 			l.pending = append(l.pending, pendingTool{PendingCall{call.Name, call.Arguments}, tool.Run})
 		default:
@@ -293,10 +306,13 @@ func (l *ToolLoop) settle(results []string, refused bool) {
 			l.ToolCalls = append(l.ToolCalls, a.name)
 		}
 	}
-	l.turn, l.pending = nil, nil
+	l.turn, l.pending, l.needsWorker = nil, nil, false
 }
 
-// Pending lists the calls waiting for the worker, each repeated one once.
+// NeedsWorker reports whether a pending call calls Bitbucket.
+func (l *ToolLoop) NeedsWorker() bool { return l.needsWorker }
+
+// Pending lists the calls waiting for their result, each repeated one once.
 func (l *ToolLoop) Pending() []PendingCall {
 	out := make([]PendingCall, len(l.pending))
 	for i, p := range l.pending {
@@ -305,8 +321,8 @@ func (l *ToolLoop) Pending() []PendingCall {
 	return out
 }
 
-// RunPending runs the pending calls, one after the other. They call
-// Bitbucket: only ever on the review worker.
+// RunPending runs the pending calls, one after the other: only ever on the
+// review worker when NeedsWorker.
 func (l *ToolLoop) RunPending(ctx context.Context) {
 	results := make([]string, len(l.pending))
 	for i, p := range l.pending {

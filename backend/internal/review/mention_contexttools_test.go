@@ -12,6 +12,7 @@ import (
 	"github.com/trick77/noergler/internal/inference"
 	"github.com/trick77/noergler/internal/prompts"
 	"github.com/trick77/noergler/internal/store"
+	"github.com/trick77/ship/kit/logging"
 )
 
 const (
@@ -160,9 +161,9 @@ func TestMentionWithoutReadTools(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(h *harness)
-		log   string // the reason, "" when the switch is off
+		log   string // the reason
 	}{
-		{"switch off", func(h *harness) { h.r.cfg.ContextTools = false }, ""},
+		{"switch off", func(h *harness) { h.r.cfg.ContextTools = false }, "disabled (context_tools)"},
 		{"no tool support", func(h *harness) { h.llm.tools = false }, "the model's profile has no tool support"},
 		{"no room", func(h *harness) {
 			h.llm.window = inference.OutputTokenReserve + inference.ContextToolHeadroomTokens
@@ -194,10 +195,39 @@ func TestMentionWithoutReadTools(t *testing.T) {
 				t.Errorf("replies = %+v", h.bb.Replies)
 			}
 			n := strings.Count(logs.String(), "Q&A read tools not offered: "+c.log)
-			if want := min(len(c.log), 1); n != want {
-				t.Errorf("%d reason lines, want %d:\n%s", n, want, logs)
+			if n != 1 {
+				t.Errorf("%d reason lines, want 1:\n%s", n, logs)
 			}
 		})
+	}
+}
+
+// The switch-off line carries the team the queue bound to the context.
+func TestMentionReadToolsOffLineNamesTheTeam(t *testing.T) {
+	h := newHarness(t, nil)
+	var logs bytes.Buffer
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	log, err := logging.Setup(logging.Options{Level: "info", Format: logging.Text, Writer: &logs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.r.log = log
+	h.r.cfg.ContextTools = false
+
+	sched := &queueScheduler{}
+	h.r.HandleMention(logging.With(context.Background(), "team", "platform"),
+		mentionPayload("@noergler what does Helper return?", "alice"), "platform", sched)
+	sched.drain()
+
+	lines := []string{}
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "Q&A read tools not offered: disabled (context_tools)") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "team=platform") {
+		t.Errorf("lines = %q, want one with team=platform", lines)
 	}
 }
 
@@ -239,6 +269,52 @@ func TestMentionStopsReadingAtTheCostCap(t *testing.T) {
 	}
 	if len(h.bb.Replies) != 1 || h.bb.Replies[0].Text != "Helper returns 7." {
 		t.Errorf("replies = %+v", h.bb.Replies)
+	}
+}
+
+// The same at a round that calls only a store tool, which never leaves the
+// pool: refused, the second scripted round never asked, one final call.
+func TestMentionStopsStoreToolsAtTheCostCap(t *testing.T) {
+	h := newHarness(t, nil)
+	round := []fakeToolCall{{Name: "pr_status", Args: "{}"}}
+	logs := readToolsOn(h, round, round)
+	h.st.prCost = ptri(4_500_000_000)
+	h.llm.roundCost = inference.CallCost{NanoUSD: ptri(600_000_000)}
+
+	sched := askStaged(t, h)
+
+	if !slices.Equal(h.llm.Refusals, []string{capRefusal}) || len(h.llm.ToolResults) != 0 {
+		t.Errorf("refusals = %v, tool results = %q, want the call refused", h.llm.Refusals, h.llm.ToolResults)
+	}
+	if h.llm.Steps != 2 || len(h.st.CommentCalls) != 2 {
+		t.Errorf("gateway calls = %d, recorded = %d, want the round and the final one", h.llm.Steps, len(h.st.CommentCalls))
+	}
+	if want := []bool{false}; !slices.Equal(sched.handedOff, want) {
+		t.Errorf("handed off = %v, want one stage", sched.handedOff)
+	}
+	if len(h.bb.Replies) != 1 || h.bb.Replies[0].Text != "Helper returns 7." {
+		t.Errorf("replies = %+v", h.bb.Replies)
+	}
+	if n := strings.Count(logs.String(), "cost cap reached, no further tool round"); n != 1 {
+		t.Errorf("%d cap lines, want 1:\n%s", n, logs)
+	}
+}
+
+// Given up during a round that calls only a store tool: no further round is
+// paid for, the paid one is recorded, nothing is posted.
+func TestMentionAbandonedAfterAStoreToolRound(t *testing.T) {
+	h := newHarness(t, nil)
+	readToolsOn(h, []fakeToolCall{{Name: "pr_status", Args: "{}"}})
+	h.r.owns = func(string, string) bool { return h.llm.Steps == 0 }
+
+	sched := askStaged(t, h)
+
+	if h.llm.Steps != 1 || len(h.llm.ToolResults) != 0 || len(h.st.CommentCalls) != 1 || len(h.bb.Replies) != 0 {
+		t.Errorf("gateway calls = %d, tool results = %q, recorded = %d, replies = %+v",
+			h.llm.Steps, h.llm.ToolResults, len(h.st.CommentCalls), h.bb.Replies)
+	}
+	if want := []bool{false}; !slices.Equal(sched.handedOff, want) {
+		t.Errorf("handed off = %v, want %v", sched.handedOff, want)
 	}
 }
 
