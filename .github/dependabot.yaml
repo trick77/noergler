@@ -72,12 +72,6 @@ updates:
           - "*"
         update-types:
           - major
-    ignore:
-      # typescript-eslint's peer dependency takes typescript <6.1.0: any newer
-      # one, minor included, fails npm ci on ERESOLVE. Lift this (and
-      # conform's typescriptCap) once typescript-eslint supports newer TS.
-      - dependency-name: "typescript"
-        versions: [">=6.1.0"]
 
   # Base images in the Containerfile.
   - package-ecosystem: docker
