@@ -7,8 +7,8 @@ require (
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/tiktoken-go/tokenizer v0.10.0
-	github.com/trick77/ship/kit v0.26.0
-	github.com/trick77/toolkit v0.19.0
+	github.com/trick77/ship/kit v0.28.4
+	github.com/trick77/toolkit v0.22.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/text v0.45.0
 )
