@@ -512,8 +512,9 @@ deployment's business.
 - `["/noergler","migrate"]` runs the migrations; run it before the app starts
   (init container or equivalent). Nothing creates the schema at runtime, and
   `serve` never migrates.
-- `/noergler evals -team <slug>`, by `exec` in the running container, scores the
-  review prompt on that team's model and shows the run on the dashboard's Evals
+- `/noergler evals -team <slug>`, by `exec -i` in the running container with a
+  gateway key of its own on stdin, scores the review prompt on that team's model
+  and shows the run on the dashboard's Evals
   page. It costs real calls; limits and the way into the repository are in
   [EVALS.md](EVALS.md#a-run-on-the-instance).
 - `POST /onboard/{team}`, `GET /teams/{team}`, `PUT /teams/{team}/settings` are the team self-service (see [Webhook setup](#webhook-setup)); onboarding needs `NOERGLER_PUBLIC_URL`.

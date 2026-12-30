@@ -13,9 +13,9 @@ import (
 	"github.com/trick77/noergler/internal/prompts"
 )
 
-// InstanceRun is a series run made on a running instance, with a team's own
-// client: the model and gateway its reviews use, which no run made elsewhere
-// can score.
+// InstanceRun is a series run made on a running instance, with a client built
+// as a team's reviews build theirs: their model, level and gateway, which no
+// run made elsewhere can score.
 type InstanceRun struct {
 	Client        Reviewer
 	Model, Effort string

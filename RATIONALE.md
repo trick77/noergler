@@ -443,8 +443,7 @@ an incident or an eval run: read the reason before relaxing a rule.
   judge model makes a moved number two non-deterministic things to explain.
 - Instance runs in Postgres, not files on a volume: the deployment has no
   data volume, and one for a few JSON files means a claim per instance.
-- No start button: the dashboard has no login, and a run spends a team's
-  money.
+- No start button: the dashboard has no login, and a run costs money.
 - Fingerprints beside the hand-numbered revision: the revision is a label
   someone has to bump; only the hash can say that a run had the release's
   corpus and prompt.
