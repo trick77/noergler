@@ -430,7 +430,8 @@ type Result struct {
 	CostNanoUSD *int64 `json:",omitempty"`
 	// Err is excluded from JSON: encoding/json renders an error as {}, so a
 	// committed report would record THAT a case failed but not why, making a
-	// 401 and a timeout look identical in history. ErrMsg carries the text.
+	// 401 and a timeout look identical in history. ErrMsg carries the kind of
+	// failure (errText), never the error's own text.
 	Err    error  `json:"-"`
 	ErrMsg string `json:"ErrMsg,omitempty"`
 }
@@ -513,8 +514,30 @@ type FixedMatch struct {
 	Why string `json:",omitempty"`
 }
 
+// RunInfo is what a run was made of, recorded by the caller. Runs up to
+// 2026-11-23 have none of it in their file.
+type RunInfo struct {
+	// Model and Effort are the pair the run scored at.
+	Model  string `json:",omitempty"`
+	Effort string `json:",omitempty"`
+	// Version is the build that made the run: a label. Whether two runs
+	// had the same cases and prompt is Corpus' and Prompt's to say
+	// (CorpusVersion, PromptVersion).
+	Version string `json:",omitempty"`
+	Corpus  string `json:",omitempty"`
+	Prompt  string `json:",omitempty"`
+	// Partial: the run was limited to named cases (-cases).
+	Partial bool `json:",omitempty"`
+	// Draft: the run scored something production does not send (-prompt,
+	// -questions).
+	Draft bool `json:",omitempty"`
+	// Seconds is the wall time of the whole run.
+	Seconds float64 `json:",omitempty"`
+}
+
 // Score is a whole run.
 type Score struct {
+	RunInfo
 	Results []Result
 	// Seeded, Caught and Extra are summed across cases. Extra counts noise:
 	// on a clean case every finding is noise, on a buggy one it is a finding
@@ -522,8 +545,8 @@ type Score struct {
 	Seeded, Caught, Extra int
 	// FalseTasks is summed across cases: tasks no expectation asked for.
 	FalseTasks int `json:",omitempty"`
-	// Route is where the calls went (Settings.Route): a gateway's URL or
-	// "vendor". Rows from different routes are not one series.
+	// Route is where the calls went (Settings.Route): "gateway" or "vendor".
+	// Rows from different routes are not one series.
 	Route string `json:",omitempty"`
 	// FalseFixed is summed across cases: kept fixed claims no case asked for.
 	FalseFixed int `json:",omitempty"`
@@ -644,7 +667,7 @@ func reviewCase(ctx context.Context, client Reviewer, c Case, assembled inferenc
 		}
 	}
 	if out.Err != nil {
-		res.Err, res.ErrMsg = out.Err, out.Err.Error()
+		res.Err, res.ErrMsg = out.Err, errText(out.Err)
 	}
 	res.Matches, res.Extra, res.Duplicates = match(c.Expected, res.Findings)
 	res.Repeated = scoreRepeats(c, res.Findings)
@@ -809,13 +832,13 @@ type Settings struct {
 	VendorKeys map[string]string
 }
 
-// Route names where a run's calls go, for the report's header: the
-// gateway's URL, or "vendor" on the vendor route.
+// Route names where a run's calls go, as its file records it: "vendor" on
+// the vendor route, else "gateway", never the gateway's address.
 func (s Settings) Route() string {
 	if s.VendorKeys != nil {
 		return "vendor"
 	}
-	return s.BaseURL
+	return "gateway"
 }
 
 // VendorKeyNames are the vendor key variables a run may read, the ones
@@ -1046,6 +1069,10 @@ func (s Score) Report(w io.Writer) {
 		status := "ok"
 		if r.ErrMsg != "" {
 			status = "ERROR: " + r.ErrMsg
+		}
+		// The terminal gets the whole error, the file its kind only.
+		if r.Err != nil {
+			status = "ERROR: " + r.Err.Error()
 		}
 		dup := ""
 		if r.Duplicates > 0 {
