@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/trick77/ship/kit/run"
@@ -60,6 +62,9 @@ func evalsCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "noergler evals: "+err.Error())
 		return 2
 	}
+	// The session may drop during the run: a write to its closed pipe must
+	// fail, not end the process and lose a paid run.
+	signal.Ignore(syscall.SIGPIPE)
 	red := false
 	err = withLog(func(log *slog.Logger) error {
 		var err error
@@ -139,7 +144,8 @@ func runEvals(log *slog.Logger, slug, key string, r evals.InstanceRun, timeout t
 		return false, fmt.Errorf("-max-usd: the gateway does not price %s", llm.Label())
 	}
 
-	r.Client, r.Model, r.Effort, r.Tools, r.Count = llm, team.LLM.Model, team.LLM.ReasoningEffort, llm.Tools(), counter.Count
+	r.Client, r.Model, r.Effort, r.Tools, r.Count = llm, team.LLM.Model, team.LLM.ReasoningEffort, team.Review.ContextTools && llm.Tools(), counter.Count
+	r.Vision = llm.Vision()
 	r.Taken = func(ctx context.Context) ([]string, error) {
 		kept, err := db.EvalRuns(ctx)
 		names := make([]string, len(kept))

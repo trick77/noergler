@@ -804,6 +804,10 @@ export const de = {
     finding: "Befund",
     dropped: "Verworfen",
     diffOnly: "(nur Diff)",
+    changed:
+      "Der Fall hat sich seit diesem Lauf geändert: Sein damaliger Code wird nicht gezeigt.",
+    codeNow:
+      "Der Code, wie ihn dieses Release hat. Der Lauf hatte vielleicht einen anderen.",
   },
   faq: {
     skipWhy: {

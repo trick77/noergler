@@ -15,7 +15,10 @@ import (
 // on a seeded case.
 type silent struct{ then func() }
 
-func (s silent) Review(context.Context, inference.ReviewRequest) inference.ReviewResult {
+func (s silent) Review(ctx context.Context, _ inference.ReviewRequest) inference.ReviewResult {
+	if err := ctx.Err(); err != nil {
+		return inference.ReviewResult{Outcome: inference.OutcomeError, Err: err}
+	}
 	if s.then != nil {
 		s.then()
 	}
@@ -32,7 +35,7 @@ type shelf struct {
 func (s *shelf) run(client Reviewer, only string) InstanceRun {
 	return InstanceRun{
 		Client: client, Model: "team-model", Effort: "high", Version: "1.2.3", Only: only,
-		Count: func(string) int { return 1 }, Out: io.Discard,
+		Vision: true, Count: func(string) int { return 1 }, Out: io.Discard,
 		Taken: func(context.Context) ([]string, error) {
 			var names []string
 			for n := range s.kept {
@@ -76,6 +79,56 @@ func TestInstanceRun_KeepsGreenAndRedRunsThatLoadAgain(t *testing.T) {
 			!run.Partial || run.Route != "gateway" {
 			t.Errorf("%s records %+v via %s", name, run.RunInfo, run.Route)
 		}
+	}
+}
+
+// A model without vision is never shown a screenshot in production, so the
+// cases with one are left out instead of scored as misses.
+func TestInstanceRun_LeavesOutScreenshotsWithoutVision(t *testing.T) {
+	t.Parallel()
+	s := &shelf{kept: map[string][]byte{}}
+	run := s.run(silent{}, "")
+	run.Vision = false
+	_, _ = run.Do(context.Background())
+	if len(s.kept) != 1 {
+		t.Fatalf("%d runs kept", len(s.kept))
+	}
+	for name, raw := range s.kept {
+		got, err := ParseRun(name, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range got.Results {
+			if len(r.VisualMatches) > 0 {
+				t.Errorf("%s was scored", r.Case)
+			}
+		}
+	}
+}
+
+// goneWriter is the stdout of a session that dropped.
+type goneWriter struct{}
+
+func (goneWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func TestInstanceRun_KeepsTheRunWithoutAReader(t *testing.T) {
+	t.Parallel()
+	s := &shelf{kept: map[string][]byte{}}
+	run := s.run(silent{}, "clean-refactor")
+	run.Out = goneWriter{}
+	if _, err := run.Do(context.Background()); err != nil || len(s.kept) != 1 {
+		t.Errorf("%v, %d runs kept", err, len(s.kept))
+	}
+}
+
+// A deadline after the last answer stopped nothing.
+func TestInstanceRun_KeepsARunThatGotThrough(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &shelf{kept: map[string][]byte{}}
+	if _, err := s.run(silent{then: cancel}, "clean-refactor").Do(ctx); err != nil || len(s.kept) != 1 {
+		t.Errorf("%v, %d runs kept", err, len(s.kept))
 	}
 }
 

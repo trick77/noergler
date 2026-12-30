@@ -142,6 +142,24 @@ func TestEvals_CaseShowsCodeWithMarksOrThatItIsGone(t *testing.T) {
 	}
 }
 
+// Code the run's model never saw is not shown beside its findings.
+func TestEvals_ChangedCaseShowsNoCode(t *testing.T) {
+	h := newDashHarness(t)
+	got := getEvals[evalDetailBody](t, h, "/api/dashboard/evals/2026-11-23-mimo-v2.6-pro-high-run2")
+	changed := map[string]bool{}
+	for _, g := range got.Groups {
+		for _, c := range g.Cases {
+			if c.Changed != (len(c.Files) == 0 && c.InCorpus) {
+				t.Errorf("%s: changed %v with %d files", c.Name, c.Changed, len(c.Files))
+			}
+			changed[c.Name] = c.Changed
+		}
+	}
+	if !changed["edge-early-return-skips-check"] || changed["nil-deref"] {
+		t.Errorf("changed: %v", changed)
+	}
+}
+
 // The download is the kept bytes, and a name a release ships for another run
 // still reaches the instance's own.
 func TestEvals_DownloadIsByteIdentical(t *testing.T) {

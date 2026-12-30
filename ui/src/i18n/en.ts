@@ -817,6 +817,9 @@ export const en = {
     finding: "Finding",
     dropped: "Dropped",
     diffOnly: "(diff only)",
+    changed:
+      "The case has changed since this run: the code it had is not shown.",
+    codeNow: "The code as this release has it. The run may have had another.",
   },
   faq: {
     // Per review.SkipReason, in the order prepare reaches them.

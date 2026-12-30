@@ -66,7 +66,7 @@ export function EvalsPage() {
   return (
     <div className={page}>
       <div className={column}>
-        {run && !run.on_release && (
+        {run && (!run.on_release || run.tally.cases !== cases) && (
           <p className="mb-6 text-[13.5px] text-ochre">
             <Mismatch run={run} cases={cases} />
           </p>
@@ -274,6 +274,7 @@ function Cases({ run, path }: { run: EvalRun; path: string }) {
   const { t } = useTranslation();
   const [show, setShow] = useState<Show>("deviations");
   const { data, failed } = usePoll<EvalDetail>(path);
+  const older = run.corpus_state !== "current";
   const groups = (data?.groups ?? [])
     .map((g) => ({
       ...g,
@@ -328,7 +329,7 @@ function Cases({ run, path }: { run: EvalRun; path: string }) {
                 })}
               </h4>
               {g.shown.map((c) => (
-                <CaseRow key={c.name} c={c} />
+                <CaseRow key={c.name} c={c} older={older} />
               ))}
             </section>
           ))}
@@ -338,7 +339,7 @@ function Cases({ run, path }: { run: EvalRun; path: string }) {
   );
 }
 
-function CaseRow({ c }: { c: EvalCase }) {
+function CaseRow({ c, older }: { c: EvalCase; older: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -363,7 +364,7 @@ function CaseRow({ c }: { c: EvalCase }) {
         </span>
       </summary>
       {/* Only an open case draws its code: a run is some seventy files. */}
-      {open && <CaseBody c={c} />}
+      {open && <CaseBody c={c} older={older} />}
     </details>
   );
 }
@@ -434,7 +435,7 @@ function Part({
   );
 }
 
-function CaseBody({ c }: { c: EvalCase }) {
+function CaseBody({ c, older }: { c: EvalCase; older: boolean }) {
   const { t } = useTranslation();
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5 px-3.5 pt-1 pb-4">
@@ -493,6 +494,11 @@ function CaseBody({ c }: { c: EvalCase }) {
           </p>
         </Part>
       ))}
+      {(c.changed || (older && c.files.length > 0)) && (
+        <p className="text-[12.5px] text-ochre">
+          {t(c.changed ? "evals.changed" : "evals.codeNow")}
+        </p>
+      )}
       {c.files.map((f) => (
         <Code key={f.path} f={f} />
       ))}

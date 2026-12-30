@@ -13,6 +13,7 @@ import (
 
 	"github.com/trick77/ship/kit/httpx"
 
+	"github.com/trick77/noergler/internal/diff"
 	"github.com/trick77/noergler/internal/evals"
 	"github.com/trick77/noergler/internal/prompts"
 )
@@ -125,6 +126,9 @@ type evalCaseBody struct {
 	Findings    []evalFindingBody  `json:"findings"`
 	Dropped     []evalDroppedBody  `json:"dropped"`
 	Files       []evalFileBody     `json:"files"`
+	// Changed: the run names files the shipped case does not have, so Files
+	// is left empty rather than show code the model never saw.
+	Changed bool `json:"changed"`
 }
 
 type evalExpectedBody struct {
@@ -386,6 +390,9 @@ func newEvalCaseBody(r evals.Result, known evals.Case, ok bool) evalCaseBody {
 		b.Dropped = append(b.Dropped, evalDroppedBody{File: x.Finding.File, Line: x.Finding.Line,
 			Headline: deref(x.Finding.Headline), Reason: string(x.Reason)})
 	}
+	if b.Changed = ok && caseChanged(r, known); b.Changed {
+		return b
+	}
 	for _, f := range known.Files {
 		file := evalFileBody{Path: f.Path, Text: f.Content, Marks: [][2]int{}}
 		if !f.ContentFetched {
@@ -400,6 +407,25 @@ func newEvalCaseBody(r evals.Result, known evals.Case, ok bool) evalCaseBody {
 		b.Files = append(b.Files, file)
 	}
 	return b
+}
+
+// caseChanged reports whether the run's case was about other files than the
+// shipped one. A kept finding is always on a file the prompt showed.
+func caseChanged(r evals.Result, known evals.Case) bool {
+	has := func(path string) bool {
+		return slices.ContainsFunc(known.Files, func(f diff.FileReviewData) bool { return f.Path == path })
+	}
+	for _, m := range r.Matches {
+		if !has(m.Expected.File) {
+			return true
+		}
+	}
+	for _, f := range r.Findings {
+		if !has(f.File) {
+			return true
+		}
+	}
+	return false
 }
 
 func missText(found bool, why string) string {

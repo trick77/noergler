@@ -18,9 +18,10 @@ type Limited struct {
 	MaxCalls   int
 	MaxNanoUSD int64
 
-	calls int
-	nano  int64
-	hit   error
+	calls    int
+	nano     int64
+	unpriced bool // an answer named no price, so nano is too low
+	hit      error
 }
 
 // Review forwards the review unless a limit was reached.
@@ -29,6 +30,8 @@ func (l *Limited) Review(ctx context.Context, req inference.ReviewRequest) infer
 		switch {
 		case l.MaxCalls > 0 && l.calls >= l.MaxCalls:
 			l.hit = fmt.Errorf("stopped at %d gateway calls", l.calls)
+		case l.MaxNanoUSD > 0 && l.unpriced:
+			l.hit = errors.New("a call came back without a price, the cost limit cannot hold")
 		case l.MaxNanoUSD > 0 && l.nano >= l.MaxNanoUSD:
 			l.hit = fmt.Errorf("stopped at $%s", inference.FormatUSD3(l.nano))
 		}
@@ -41,8 +44,8 @@ func (l *Limited) Review(ctx context.Context, req inference.ReviewRequest) infer
 	l.calls += max(1, len(out.Rounds))
 	if out.Cost.NanoUSD != nil {
 		l.nano += *out.Cost.NanoUSD
-	} else if l.MaxNanoUSD > 0 && out.Cost.Answered {
-		l.hit = errors.New("a call came back without a price, the cost limit cannot hold")
+	} else if out.Cost.Answered {
+		l.unpriced = true
 	}
 	return out
 }

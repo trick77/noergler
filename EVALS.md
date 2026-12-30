@@ -17,8 +17,9 @@ the corpus only the instance can say: its gateway answers nobody else.
     noergler evals -team <slug> [-cases a,b] [-max-calls n] [-max-usd x] [-timeout d] < keyfile
 
 Typed into the running container (`exec -i`, no `-t`), never started by the
-UI or a schedule. It uses the team's model and level, with the read tools on
-where the model takes them, as production does.
+UI or a schedule. It uses the team's model and level, with the read tools as
+the team's reviews have them. A model that takes no images is not scored on the
+cases with screenshots.
 
 The run needs a gateway key of its own, one line on stdin. There is no
 fallback to the team's: a run never spends a team's budget or quota. The key
