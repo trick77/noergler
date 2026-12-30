@@ -400,6 +400,52 @@ func TestRun_IncompleteRunIsNotAPromptRegression(t *testing.T) {
 	}
 }
 
+// Without -json a series run is still recorded, each under a name of its own
+// that loads again, with what it was made of.
+func TestRun_RecordsEveryRunWithoutJSONFlag(t *testing.T) {
+	t.Parallel()
+	client, _ := perfectFindings(t)
+	opt := baseOptions(t, client)
+	opt.only, opt.effort, opt.resultsDir = "nil-deref", "high", t.TempDir()
+	for range 2 {
+		if _, err := run(context.Background(), opt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := os.ReadDir(opt.resultsDir)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("%d files, %v; want 2", len(files), err)
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(filepath.Join(opt.resultsDir, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := evals.ParseRun(f.Name(), raw)
+		if err != nil {
+			t.Fatalf("%s: %v", f.Name(), err)
+		}
+		if got.Model != "some-model" || got.Effort != "high" || got.Route != "gateway" ||
+			got.Corpus != evals.CorpusVersion() || got.Prompt == "" || !got.Partial || got.Draft {
+			t.Errorf("%s records %+v via %s", f.Name(), got.RunInfo, got.Route)
+		}
+	}
+}
+
+// A run that could not be recorded is refused before the gateway is dialled.
+func TestRun_NoResultsDirectoryIsRefusedBeforeAnyCall(t *testing.T) {
+	t.Parallel()
+	opt := smallOptions(t, stubClient{})
+	opt.resultsDir = filepath.Join(t.TempDir(), "absent")
+	opt.newClient = func(evals.Settings, string) (evals.Reviewer, error) {
+		t.Error("the gateway was dialled")
+		return stubClient{}, nil
+	}
+	if missed, err := run(context.Background(), opt); err == nil || missed {
+		t.Fatalf("run = (%v, %v), want exit 2", missed, err)
+	}
+}
+
 // A gateway that cannot be reached is exit 2, and the builder's error must
 // survive: "not listed by the gateway for this key" is what told us the
 // alias was wrong.

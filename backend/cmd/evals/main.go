@@ -72,8 +72,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/trick77/ship/kit/version"
 
 	"github.com/trick77/noergler/internal/evals"
 	"github.com/trick77/noergler/internal/inference"
@@ -95,8 +98,11 @@ type options struct {
 	// (the balanced level) is told apart from no flag (the series level).
 	effortSet bool
 	jsonOut   string
-	timeout   time.Duration
-	window    int
+	// resultsDir is where a series run is recorded without -json; "" records
+	// none (tests).
+	resultsDir string
+	timeout    time.Duration
+	window     int
 	// samples is how many times each case is reviewed. 1 is the series run;
 	// more is a sampled run, a different report that is never a series row.
 	samples  int
@@ -147,7 +153,8 @@ var logLevel slog.LevelVar
 func main() {
 	logLevel.Set(slog.LevelWarn)
 	usage := flag.Bool("usage", false, "log every call's token usage to stderr")
-	opt := options{getenv: os.Getenv, stdout: os.Stdout, newClient: dialGateway, loadCorpus: evals.LoadCorpus}
+	opt := options{getenv: os.Getenv, stdout: os.Stdout, newClient: dialGateway, loadCorpus: evals.LoadCorpus,
+		resultsDir: "internal/evals/results"}
 	flag.StringVar(&opt.only, "cases", "", "comma-separated case names; unset runs the whole corpus")
 	flag.StringVar(&opt.confirm, "confirm", "",
 		"sampled.json: union its reviews in groups of three and consolidate each with one call on this run's model")
@@ -161,7 +168,7 @@ func main() {
 	// worse on the same prompt.
 	flag.StringVar(&opt.effort, "effort", "",
 		"reasoning level (unset: the series level on the series model; empty: the model's balanced level)")
-	flag.StringVar(&opt.jsonOut, "json", "", "also write the full result as JSON to this path")
+	flag.StringVar(&opt.jsonOut, "json", "", "write the full result as JSON to this path (unset: a series run goes to the next free file in internal/evals/results, any other run to none)")
 	flag.IntVar(&opt.window, "context-window", 0, "override the window (0 = gateway max_input_tokens, else the profile's context)")
 	flag.DurationVar(&opt.timeout, "timeout", 10*time.Minute, "whole-run timeout")
 	flag.IntVar(&opt.samples, "samples", 1,
@@ -325,6 +332,12 @@ func run(ctx context.Context, opt options) (bool, error) {
 		}
 		mode = fmt.Sprintf("tools on for %d", offered)
 	}
+	// Before the first paid call: a series run nobody can record is a waste.
+	if opt.jsonOut == "" && opt.resultsDir != "" && opt.samples == 1 && opt.confirm == "" {
+		if info, err := os.Stat(opt.resultsDir); err != nil || !info.IsDir() {
+			return false, fmt.Errorf("no directory %s to record the run in: run from backend/, or pass -json", opt.resultsDir)
+		}
+	}
 	client, err := opt.newClient(settings, opt.effort)
 	if err != nil {
 		return false, err
@@ -366,8 +379,22 @@ func run(ctx context.Context, opt options) (bool, error) {
 		}
 		return false, nil
 	}
+	started := time.Now()
 	score := evals.Run(ctx, client, string(template), cases, counter.Count)
 	score.Route, score.Tools = settings.Route(), opt.tools
+	score.RunInfo = evals.RunInfo{
+		Model: settings.Model, Effort: opt.effort, Version: version.Version,
+		Corpus: evals.CorpusVersion(), Prompt: evals.PromptVersion(string(template)),
+		Partial: strings.TrimSpace(opt.only) != "",
+		Draft:   opt.promptPath != "" || opt.questionsPath != "",
+		Seconds: time.Since(started).Round(time.Second).Seconds(),
+	}
+	if score.Effort == "" {
+		score.Effort = "balanced"
+	}
+	if opt.jsonOut == "" && opt.resultsDir != "" {
+		opt.jsonOut = nextResultPath(opt.resultsDir, started, score.RunInfo)
+	}
 	score.Report(opt.stdout)
 	if opt.questionsPath != "" {
 		_, _ = fmt.Fprintln(opt.stdout, evals.TallyQuestions(score.Results))
@@ -387,6 +414,15 @@ func run(ctx context.Context, opt options) (bool, error) {
 		return true, err
 	}
 	return false, nil
+}
+
+// nextResultPath is the file a series run is recorded in when -json names
+// none: the day's next free one for the pair, so no run overwrites another.
+func nextResultPath(dir string, day time.Time, info evals.RunInfo) string {
+	return filepath.Join(dir, evals.NextRunName(day, info.Model, info.Effort, func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}))
 }
 
 // writeJSON writes the report to -json, when one was asked for. It runs
