@@ -2,7 +2,7 @@
 
 # Database schema
 
-21 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+22 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## activity_events
 
@@ -184,6 +184,18 @@ Go types:
 Indexes:
 
 - `idx_dispute_signals_repo` (`team_slug`, `project_key`, `repo_slug`)
+
+## eval_runs
+
+Go types:
+
+- `store.EvalRun` (internal/store): EvalRun is one eval run made on this instance: Report is the file as it would stand in internal/evals/results under Name.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `name` | text | no |  | 1 |
+| `report` | bytea | no |  |  |
+| `created_at` | timestamp with time zone | no | `now()` |  |
 
 ## finding_fixes
 
@@ -878,6 +890,11 @@ erDiagram
         text team_slug
         text project_key
         text repo_slug
+        timestamp_with_time_zone created_at
+    }
+    eval_runs {
+        text name PK
+        bytea report
         timestamp_with_time_zone created_at
     }
     finding_fixes {

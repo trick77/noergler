@@ -712,3 +712,12 @@ type VisualPair struct {
 	BeforeID string
 	AfterID  string
 }
+
+// EvalRun is one eval run made on this instance: Report is the file as it
+// would stand in internal/evals/results under Name.
+//
+// Table: eval_runs
+type EvalRun struct {
+	Name   string
+	Report []byte
+}
