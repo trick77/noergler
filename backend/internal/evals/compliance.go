@@ -268,7 +268,7 @@ func complianceAnswer(ctx context.Context, client Reviewer, c ComplianceCase, p 
 		a.OutputTokens = *n
 	}
 	if res.Err != nil {
-		a.Err = res.Err.Error()
+		a.Err = errText(res.Err)
 	}
 	if res.Outcome != inference.OutcomeOK || res.Review.ComplianceRequirements == nil {
 		return a
