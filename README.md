@@ -511,6 +511,10 @@ deployment's business.
 - `["/noergler","migrate"]` runs the migrations; run it before the app starts
   (init container or equivalent). Nothing creates the schema at runtime, and
   `serve` never migrates.
+- `/noergler evals -team <slug>`, by `exec` in the running container, scores the
+  review prompt on that team's model and shows the run on the dashboard's Evals
+  page. It costs real calls; limits and the way into the repository are in
+  [EVALS.md](EVALS.md#a-run-on-the-instance).
 - `POST /onboard/{team}`, `GET /teams/{team}`, `PUT /teams/{team}/settings` are the team self-service (see [Webhook setup](#webhook-setup)); onboarding needs `NOERGLER_PUBLIC_URL`.
 - `GET /api/docs` is that API's reference page, `GET /api/openapi.yaml` the spec behind it. Both are unauthenticated: the contract is not a secret, and it exists whether or not the dashboard is wired.
 - `TEAMS_CONFIG` points at the mounted `teams.yaml`; secrets arrive as environment variables named in that file.
@@ -543,7 +547,7 @@ The dashboard's own Metrics page takes `?team=<slug>` (`/metrics?days=30&team=<s
 
 ```
 backend/
-  cmd/noergler/        # serve, migrate, version
+  cmd/noergler/        # serve, migrate, evals, version
   cmd/evals/           # scores the review prompt against a seeded-bug corpus
   internal/
     api/               # webhook, onboarding and team self-service routes

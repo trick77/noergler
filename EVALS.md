@@ -9,6 +9,30 @@ a code comment or `AGENTS.md`.
   and `results/sampled/README.md`. Run names below (run4, rev5, ...) refer
   to those rows.
 
+## A run on the instance
+
+The committed series scores a stand-in model. What a team's own model does on
+the corpus only the instance can say: its gateway answers nobody else.
+
+    noergler evals -team <slug> [-cases a,b] [-max-calls n] [-max-usd x] [-timeout d]
+
+Typed into the running container (`exec`), never started by the UI or a
+schedule. It uses the team's model, level and key, with the read tools on
+where the model takes them, as production does. It runs beside the service
+and spends the team's gateway quota.
+
+- A whole run is about one call per case, more with tool rounds. `-max-calls`
+  (300 unless set) and `-max-usd` stop it; a stopped run keeps nothing.
+- A finished run, red ones included, is on the Evals page at once. Exit
+  codes are `cmd/evals`'.
+- The okay below for expensive models is for runs on a laptop and by agents.
+  On the instance the operator's typed command is the okay.
+
+Into the repository: download the run's JSON on the page, put it in
+`backend/internal/evals/results/` unchanged, add its README row, commit. From
+the next release on the page shows it once, as shipped (recognised by its
+bytes: an edited file shows twice).
+
 ## Multi-review experiment (2026-10-02)
 
 Question: misses vary run to run on an unchanged prompt. Do N reviews merged
