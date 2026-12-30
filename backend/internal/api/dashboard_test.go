@@ -67,6 +67,8 @@ type fakeDashStore struct {
 	prCostErr error
 	// calls are the PR's reply and question calls.
 	calls []store.CommentCall
+	// evalRuns are the eval runs kept on this instance.
+	evalRuns []store.EvalRun
 
 	// prevTotals and prev* are the previous window's; prevSince and
 	// prevUntil record what the handler asked for.
@@ -119,6 +121,9 @@ func (f *fakeDashStore) ActivitySince(context.Context, time.Time) ([]store.Activ
 }
 func (f *fakeDashStore) FindingOutcomesSince(context.Context, time.Time) ([]store.FindingOutcomeCount, error) {
 	return f.outcomes, f.err
+}
+func (f *fakeDashStore) EvalRuns(context.Context) ([]store.EvalRun, error) {
+	return f.evalRuns, f.err
 }
 func (f *fakeDashStore) TotalsSince(context.Context, time.Time) (store.Totals, error) {
 	return f.totals, f.err

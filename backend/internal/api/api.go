@@ -163,6 +163,9 @@ func Register(srv *httpapi.Server, d Deps) {
 		srv.HandleFunc("GET /api/dashboard/prs/{token}/runs/{n}", d.prRunDetail)
 		srv.HandleFunc("GET /api/dashboard/metrics", d.metrics)
 		srv.HandleFunc("GET /api/dashboard/teams", d.teamsView)
+		srv.HandleFunc("GET /api/dashboard/evals", d.evalsList)
+		srv.HandleFunc("GET /api/dashboard/evals/{id}", d.evalsRun)
+		srv.HandleFunc("GET /api/dashboard/evals/{id}/run.json", d.evalsRunFile)
 
 		// The SPA on the catch-all, registered LAST and only alongside the
 		// API it reads. Go's ServeMux picks the most specific pattern, so

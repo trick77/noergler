@@ -59,6 +59,7 @@ type DashboardStore interface {
 	FixCountsSince(ctx context.Context, since time.Time) ([]store.FixCount, error)
 	ActivitySince(ctx context.Context, since time.Time) ([]store.ActivityCount, error)
 	FindingOutcomesSince(ctx context.Context, since time.Time) ([]store.FindingOutcomeCount, error)
+	EvalRuns(ctx context.Context) ([]store.EvalRun, error)
 }
 
 // usd renders nano-USD as a fixed-point decimal string with 3 decimals,
