@@ -1057,6 +1057,12 @@ func (s Score) ErrRepeated() error {
 	return fmt.Errorf("earlier finding(s) raised again: %s", strings.Join(noisy, "; "))
 }
 
+// ErrRegressed joins everything that makes a complete run red: the prompt got
+// worse, in one way or several. ErrIncomplete is asked first, and is not one.
+func (s Score) ErrRegressed() error {
+	return errors.Join(s.ErrMissed(), s.ErrInvented(), s.ErrFalseTasks(), s.ErrFalseFixed(), s.ErrRepeated())
+}
+
 // Report renders a run for a terminal.
 //
 // Write errors are dropped: this goes to stdout, and a report that cannot be

@@ -248,7 +248,7 @@ const smallCorpus = "nil-deref,blocking-pii-log,incremental-fixed,clean-refactor
 // smallCases is the corpus cut to smallCorpus, as run selects it.
 func smallCases(t *testing.T) []evals.Case {
 	t.Helper()
-	cases, err := selectCases(testCorpus(t), smallCorpus)
+	cases, err := evals.SelectCases(testCorpus(t), smallCorpus)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +477,7 @@ func TestRun_InventedFindingOnACleanControlIsExitOne(t *testing.T) {
 	// quoted. A stray finding on a file the case never showed would not do:
 	// ValidateFindings drops it before scoring, as production drops it
 	// before posting.
-	cases, err := selectCases(testCorpus(t), "clean-refactor")
+	cases, err := evals.SelectCases(testCorpus(t), "clean-refactor")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestRun_InventedFindingOnACleanControlIsExitOne(t *testing.T) {
 // quietly run a smaller corpus and report its score as the answer.
 func TestSelectCases_UnknownNameIsAnError(t *testing.T) {
 	t.Parallel()
-	if _, err := selectCases(testCorpus(t), "nil-deref,no-such-case"); err == nil || !strings.Contains(err.Error(), "no-such-case") {
+	if _, err := evals.SelectCases(testCorpus(t), "nil-deref,no-such-case"); err == nil || !strings.Contains(err.Error(), "no-such-case") {
 		t.Errorf("err = %v, want the unknown case named", err)
 	}
 }

@@ -310,7 +310,7 @@ func run(ctx context.Context, opt options) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("load corpus: %w", err)
 	}
-	if cases, err = selectCases(cases, opt.only); err != nil {
+	if cases, err = evals.SelectCases(cases, opt.only); err != nil {
 		return false, err
 	}
 	if opt.questionsPath != "" {
@@ -410,7 +410,7 @@ func run(ctx context.Context, opt options) (bool, error) {
 	// exit code CI reads for a regression. Only ErrIncomplete, which means the
 	// run could not happen, is the other one. Joined rather than returned in
 	// turn: a run that both missed a bug and invented one should say so once.
-	if err := errors.Join(score.ErrMissed(), score.ErrInvented(), score.ErrFalseTasks(), score.ErrFalseFixed(), score.ErrRepeated()); err != nil {
+	if err := score.ErrRegressed(); err != nil {
 		return true, err
 	}
 	return false, nil
@@ -530,35 +530,6 @@ func confirm(ctx context.Context, opt options, client evals.Reviewer, template s
 	return confirmed.ErrIncomplete()
 }
 
-// selectCases keeps the named cases, in corpus order. An unknown name is an
-// error: a typo must not quietly run a smaller corpus and report its score
-// as the answer.
-func selectCases(cases []evals.Case, only string) ([]evals.Case, error) {
-	return selectNamed(cases, func(c evals.Case) string { return c.Name }, only)
-}
-
-// selectNamed keeps the cases -cases names, failing on a name no case has.
-func selectNamed[T any](cases []T, name func(T) string, only string) ([]T, error) {
-	if strings.TrimSpace(only) == "" {
-		return cases, nil
-	}
-	want := map[string]bool{}
-	for _, n := range strings.Split(only, ",") {
-		want[strings.TrimSpace(n)] = true
-	}
-	var out []T
-	for _, c := range cases {
-		if want[name(c)] {
-			out = append(out, c)
-			delete(want, name(c))
-		}
-	}
-	for n := range want {
-		return nil, fmt.Errorf("-cases: no case named %q", n)
-	}
-	return out, nil
-}
-
 // runConflicts scores the merge-conflict prompt. Exit 1 is an answer
 // production would have pushed wrong; an answer that never came is exit 2.
 func runConflicts(ctx context.Context, opt options) (bool, error) {
@@ -588,7 +559,7 @@ func runConflicts(ctx context.Context, opt options) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("load conflict corpus: %w", err)
 	}
-	if cases, err = selectNamed(cases, func(c evals.LoadedConflictCase) string { return c.Name }, opt.only); err != nil {
+	if cases, err = evals.SelectNamed(cases, func(c evals.LoadedConflictCase) string { return c.Name }, opt.only); err != nil {
 		return false, err
 	}
 	counter, err := tokens.New()
@@ -652,7 +623,7 @@ func runCompliance(ctx context.Context, opt options) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("load compliance corpus: %w", err)
 	}
-	if cases, err = selectNamed(cases, func(c evals.ComplianceCase) string { return c.Name }, opt.only); err != nil {
+	if cases, err = evals.SelectNamed(cases, func(c evals.ComplianceCase) string { return c.Name }, opt.only); err != nil {
 		return false, err
 	}
 	counter, err := tokens.New()
