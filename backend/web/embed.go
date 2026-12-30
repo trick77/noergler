@@ -37,6 +37,7 @@ var routes = map[string]bool{
 	"/runs":    true,
 	"/metrics": true,
 	"/teams":   true,
+	"/evals":   true,
 	"/faq":     true,
 }
 

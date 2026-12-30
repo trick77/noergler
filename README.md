@@ -48,6 +48,7 @@ Built for the realities of enterprise setups: self-hosted Bitbucket Data Center 
   - Runs: the latest 50 runs with an outcome filter and why runs were skipped
   - Metrics: cost, reviewed PRs, findings and their trends over 7, 30 or 90 days
   - Teams: each team's health, claimed projects and repositories, configuration and filters
+  - Evals: the review prompt's eval runs, shipped and made on the instance, case by case
   - FAQ: why a PR was not reviewed and what to do about it
   - A page per PR, reached only through the link in its summary footer: every finding posted, the files reviewed, cost against the cap, and per run the findings not posted, the step timeline and the gateway call
 - Optional per team: review-cost rollups to [riptide](https://github.com/trick77/riptide), a note per merged PR to Almanach

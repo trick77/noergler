@@ -1,0 +1,198 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EvalsPage } from "./EvalsPage";
+import type { EvalCase, EvalRun, Evals, EvalTally } from "./api";
+
+const tally: EvalTally = {
+  cases: 2,
+  deviating: 1,
+  seeded: 1,
+  caught: 0,
+  extra: 3,
+  control_extra: 1,
+  controls: 1,
+  controls_clean: 1,
+  false_tasks: 0,
+  false_fixed: 0,
+  repeated: 0,
+  dropped: 0,
+  incomplete: 0,
+};
+
+const run = (id: string, over: Partial<EvalRun> = {}): EvalRun => ({
+  id,
+  origin: "shipped",
+  date: "2026-11-23",
+  number: 1,
+  model: "some-model",
+  effort: "high",
+  version: "",
+  corpus: "",
+  corpus_state: "not_recorded",
+  prompt: "",
+  prompt_state: "not_recorded",
+  on_release: false,
+  partial: false,
+  draft: false,
+  tools: false,
+  seconds: null,
+  cost_usd: null,
+  tally,
+  ...over,
+});
+
+const kase = (name: string, over: Partial<EvalCase> = {}): EvalCase => ({
+  name,
+  in_corpus: true,
+  description: `About ${name}`,
+  control: false,
+  deviates: false,
+  incomplete: "",
+  seeded: 0,
+  caught: 0,
+  extra: 0,
+  false_tasks: 0,
+  false_fixed: [],
+  repeated: [],
+  expected: [],
+  findings: [],
+  dropped: [],
+  files: [],
+  ...over,
+});
+
+const missed = kase("nil-deref", {
+  deviates: true,
+  seeded: 1,
+  expected: [
+    {
+      id: "x",
+      file: "a.go",
+      lines: [2, 3],
+      why: "It panics",
+      found: false,
+      miss: "no finding on a.go",
+    },
+  ],
+  files: [
+    {
+      path: "a.go",
+      text: "one\ntwo\nthree\nfour\n",
+      is_diff: false,
+      marks: [[2, 3]],
+    },
+  ],
+});
+
+const evals = (over: Partial<Evals> = {}): Evals => ({
+  corpus: "c",
+  prompt: "p",
+  cases: 3,
+  default: "here",
+  runs: [
+    run("here", {
+      origin: "instance",
+      date: "2026-12-30",
+      on_release: true,
+      corpus_state: "current",
+      prompt_state: "current",
+      seconds: 61,
+      cost_usd: "1.235",
+      tools: true,
+    }),
+    run("old"),
+  ],
+  unreadable: [],
+  ...over,
+});
+
+function serve(list: Evals) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      const path = url.replace("/api/dashboard/", "");
+      const body =
+        path === "evals"
+          ? list
+          : {
+              run: list.runs[0],
+              groups: [
+                { kind: "seeded", tally, cases: [missed] },
+                {
+                  kind: "control",
+                  tally: { ...tally, cases: 1, deviating: 0 },
+                  cases: [kase("clean-x", { control: true })],
+                },
+              ],
+            };
+      return { ok: true, status: 200, json: async () => body };
+    }),
+  );
+}
+
+beforeEach(() => window.history.replaceState({}, "", "/evals"));
+afterEach(() => vi.unstubAllGlobals());
+
+describe("EvalsPage", () => {
+  it("shows the default run, its figures and only the deviating cases", async () => {
+    serve(evals());
+    render(<EvalsPage />);
+    expect(await screen.findByText("nil-deref")).toBeInTheDocument();
+    expect(screen.getByText("Run 1 of 30.12.2026")).toBeInTheDocument();
+    expect(screen.queryByText("clean-x")).toBeNull();
+    expect(screen.queryByText(/this release/)).toBeNull();
+    const row = screen.getAllByRole("row")[1];
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(within(row).getByText("1.24")).toBeInTheDocument();
+    expect(within(row).getByText("1m 1s")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByText("clean-x")).toBeInTheDocument();
+  });
+
+  it("puts the picked run in the URL and says how it differs", async () => {
+    serve(evals());
+    render(<EvalsPage />);
+    fireEvent.click(await screen.findByText("23.11.2026"));
+    expect(window.location.search).toBe("?run=old");
+    expect(
+      screen.getByText(
+        "The run shown had 2 cases, this release has 3. It did not record which corpus and prompt it had.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Download run.json" }),
+    ).toHaveAttribute("href", "/api/dashboard/evals/old/run.json");
+    await screen.findByText("nil-deref");
+  });
+
+  it("opens a case to its miss and its marked lines", async () => {
+    serve(evals());
+    const { container } = render(<EvalsPage />);
+    const summary = await screen.findByText("nil-deref");
+    const details = summary.closest("details")!;
+    expect(container.querySelector("pre")).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    await waitFor(() =>
+      expect(screen.getByText("No finding on a.go")).toBeInTheDocument(),
+    );
+    const hits = [...container.querySelectorAll("[data-hit]")];
+    expect(hits.map((h) => h.textContent)).toEqual(["2two", "3three"]);
+  });
+
+  it("names an unknown run and one that does not load", async () => {
+    window.history.replaceState({}, "", "/evals?run=nope");
+    serve(evals({ unreadable: [{ name: "x.json", reason: "no cases" }] }));
+    render(<EvalsPage />);
+    expect(await screen.findByText("No such run")).toBeInTheDocument();
+    expect(
+      screen.getByText("Not readable: x.json (no cases)"),
+    ).toBeInTheDocument();
+  });
+});
