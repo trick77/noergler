@@ -206,7 +206,10 @@ several reviews. Those live in `sampled/` and are never rows here.
   three need `-tools` to be catchable: without it seeded case and control are
   one prompt, and a miss there is expected. A row of a `-tools` run says
   `tools on` after the revision (`63 rev19, tools on`), a row without it had
-  them off; the two are not one series. Sampled runs score findings only.
+  them off; the two are not one series. `rev20` moves
+  `bait-state-excluded-by-domain` and its twin `edge-early-return-skips-check`
+  to an invented subscription app: names, paths and one keyword change, the
+  logic, line numbers and windows do not. Sampled runs score findings only.
   Bump the number when a **scored** field changes: `file`, `lines`,
   `keywords`, `diff`, `content`, `expected_fixed`, `repeats`, `references`,
   `repo`, and anything in the `incremental` block.
