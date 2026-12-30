@@ -67,9 +67,13 @@ func SortRuns(runs []StoredRun) {
 	})
 }
 
-// runName is <date>-<model>-<effort>[-<n>cases][-run<n>]. A model's own name
-// holds dashes and digits; the level is the last plain word.
-var runName = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})-(.+)-([a-z]+)(?:-\d+cases)?(?:-run([1-9]\d*))?$`)
+// runName is <date>-<pair>[-run<n>]; the lazy pair leaves the number out.
+var runName = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})-(.+?)(?:-run([1-9]\d*))?$`)
+
+// oldPair is <model>-<effort>[-<n>cases], read only for a report that does
+// not name its pair. A model's own name holds dashes and digits; the level is
+// the last plain word.
+var oldPair = regexp.MustCompile(`^(.+)-([a-z]+)(?:-\d+cases)?$`)
 
 // ParseRun reads a result file. Files from before RunInfo take the pair from
 // the name; whatever else they do not have stays empty, which means not
@@ -89,15 +93,19 @@ func ParseRun(name string, raw []byte) (StoredRun, error) {
 	if run.Date, err = time.Parse(time.DateOnly, m[1]); err != nil {
 		return StoredRun{}, err
 	}
-	if m[4] != "" {
-		if run.Number, err = strconv.Atoi(m[4]); err != nil {
+	if m[3] != "" {
+		if run.Number, err = strconv.Atoi(m[3]); err != nil {
 			return StoredRun{}, err
 		}
 	}
-	if run.Model == "" {
-		run.Model, run.Effort = m[2], m[3]
-	} else if m[2] != fileWord(run.Model) || m[3] != fileWord(run.Effort) {
-		return StoredRun{}, fmt.Errorf("the name says %s at %s, the report %s at %s", m[2], m[3], run.Model, run.Effort)
+	if run.Model != "" {
+		if want := filePair(run.Model, run.Effort); m[2] != want {
+			return StoredRun{}, fmt.Errorf("the name says %s, the report %s", m[2], want)
+		}
+	} else if pair := oldPair.FindStringSubmatch(m[2]); pair != nil {
+		run.Model, run.Effort = pair[1], pair[2]
+	} else {
+		return StoredRun{}, errors.New("neither the report nor the name says which model and level it ran at")
 	}
 	if len(run.Results) == 0 {
 		return StoredRun{}, errors.New("the report has no cases")
@@ -120,7 +128,7 @@ func ParseRun(name string, raw []byte) (StoredRun, error) {
 // NextRunName is the file name for a run of day at a pair: the first of the
 // day's names taken does not know.
 func NextRunName(day time.Time, model, effort string, taken func(name string) bool) string {
-	base := day.UTC().Format(time.DateOnly) + "-" + fileWord(model) + "-" + fileWord(effort)
+	base := day.UTC().Format(time.DateOnly) + "-" + filePair(model, effort)
 	name := base + ".json"
 	for n := 2; taken(name); n++ {
 		name = fmt.Sprintf("%s-run%d.json", base, n)
@@ -130,5 +138,17 @@ func NextRunName(day time.Time, model, effort string, taken func(name string) bo
 
 var notFileWord = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// fileWord is a model id or level as a file name carries it.
-func fileWord(s string) string { return notFileWord.ReplaceAllString(s, "-") }
+// filePair is a model id and level as a file name carries them.
+func filePair(model, effort string) string {
+	return notFileWord.ReplaceAllString(model+"-"+effort, "-")
+}
+
+// EffortSent is the level a run records: the one the client sent, so an unset
+// level is named by what it resolved to and one pair has one name. A client
+// that cannot say (a test's) leaves the configured one, "balanced" for none.
+func EffortSent(client Reviewer, configured string) string {
+	if c, ok := client.(interface{ Effort() string }); ok {
+		configured = cmp.Or(c.Effort(), configured)
+	}
+	return cmp.Or(configured, "balanced")
+}

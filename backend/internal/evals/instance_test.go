@@ -77,6 +77,26 @@ func TestInstanceRun_KeepsGreenAndRedRunsThatLoadAgain(t *testing.T) {
 	}
 }
 
+// resolved is a client that sent another level than the configured one.
+type resolved struct{ silent }
+
+func (resolved) Effort() string { return "medium" }
+
+func TestInstanceRun_RecordsTheLevelSent(t *testing.T) {
+	t.Parallel()
+	s := &shelf{kept: map[string][]byte{}}
+	run := s.run(resolved{}, "clean-refactor")
+	run.Effort = ""
+	if _, err := run.Do(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for name := range s.kept {
+		if !strings.HasSuffix(name, "-team-model-medium.json") {
+			t.Errorf("kept as %s", name)
+		}
+	}
+}
+
 func TestInstanceRun_KeepsNothingWhenStopped(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())

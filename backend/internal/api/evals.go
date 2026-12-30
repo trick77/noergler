@@ -251,19 +251,20 @@ func (d Deps) evalsList(w http.ResponseWriter, r *http.Request) {
 
 // defaultEvalRun is the run that says most about what is deployed: the newest
 // complete one on the release's corpus and prompt, made here before shipped,
-// else the newest of all.
+// else the newest complete one, else the newest of all.
 func defaultEvalRun(runs []evalRunBody) string {
-	for _, origin := range []string{evalInstance, evalShipped} {
-		for _, r := range runs {
-			if r.Origin == origin && r.OnRelease && r.Tally.Incomplete == 0 {
-				return r.ID
-			}
+	whole := func(r evalRunBody) bool { return !r.Partial && !r.Draft && r.Tally.Incomplete == 0 }
+	for _, good := range []func(evalRunBody) bool{
+		func(r evalRunBody) bool { return whole(r) && r.OnRelease && r.Origin == evalInstance },
+		func(r evalRunBody) bool { return whole(r) && r.OnRelease },
+		whole,
+		func(evalRunBody) bool { return true },
+	} {
+		if i := slices.IndexFunc(runs, good); i >= 0 {
+			return runs[i].ID
 		}
 	}
-	if len(runs) == 0 {
-		return ""
-	}
-	return runs[0].ID
+	return ""
 }
 
 // findEvalRun answers the request's run, or writes the error itself.
