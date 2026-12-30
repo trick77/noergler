@@ -2,9 +2,11 @@ package evals
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/noergler/internal/inference"
 )
@@ -101,14 +103,18 @@ func TestInstanceRun_KeepsNothingWhenStopped(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	late, done := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer done()
 	for name, tc := range map[string]struct {
 		ctx    context.Context
 		client Reviewer
 		calls  int
 		want   string
 	}{
-		"limit":  {context.Background(), silent{}, 1, "stopped at 1 gateway calls"},
-		"signal": {ctx, silent{then: cancel}, 0, "interrupted"},
+		"limit":     {context.Background(), silent{}, 1, "stopped at 1 gateway calls"},
+		"signal":    {ctx, silent{then: cancel}, 0, "interrupted"},
+		"timeout":   {late, silent{}, 0, "-timeout is over"},
+		"no answer": {context.Background(), failing{errors.New("401")}, 0, "no case got an answer"},
 	} {
 		s := &shelf{kept: map[string][]byte{}}
 		run := s.run(tc.client, "clean-refactor,clean-rename")
