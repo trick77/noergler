@@ -64,6 +64,7 @@ const kase = (name: string, over: Partial<EvalCase> = {}): EvalCase => ({
   findings: [],
   dropped: [],
   files: [],
+  changed: false,
   ...over,
 });
 
@@ -104,6 +105,7 @@ const evals = (over: Partial<Evals> = {}): Evals => ({
       prompt_state: "current",
       seconds: 61,
       cost_usd: "1.235",
+      tally: { ...tally, cases: 3 },
       tools: true,
     }),
     run("old"),
@@ -186,7 +188,19 @@ describe("EvalsPage", () => {
     expect(hits.map((h) => h.textContent)).toEqual(["2two", "3three"]);
   });
 
-  it("names an unknown run and one that does not load", async () => {
+  it("says when the code shown may not be the run's", async () => {
+    window.history.replaceState({}, "", "/evals?run=old");
+    serve(evals());
+    render(<EvalsPage />);
+    const details = (await screen.findByText("nil-deref")).closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(
+      await screen.findByText(/^The code as this release has it/),
+    ).toBeInTheDocument();
+  });
+
+  it("names an unknown runand one that does not load", async () => {
     window.history.replaceState({}, "", "/evals?run=nope");
     serve(evals({ unreadable: [{ name: "x.json", reason: "no cases" }] }));
     render(<EvalsPage />);

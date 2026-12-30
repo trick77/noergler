@@ -28,6 +28,15 @@ func (p *priced) Review(context.Context, inference.ReviewRequest) inference.Revi
 	return out
 }
 
+// An unpriced last answer stops nothing: the run is through, and paid for.
+func TestLimited_UnpricedLastAnswerIsNoStop(t *testing.T) {
+	t.Parallel()
+	l := Limited{Reviewer: &priced{rounds: 1}, MaxNanoUSD: 1}
+	if out := l.Review(context.Background(), inference.ReviewRequest{}); out.Err != nil || l.Err() != nil {
+		t.Errorf("%v, %v", out.Err, l.Err())
+	}
+}
+
 func TestLimited(t *testing.T) {
 	t.Parallel()
 	cent := int64(10_000_000)

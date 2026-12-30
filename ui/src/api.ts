@@ -666,6 +666,8 @@ export interface EvalCase {
   }[];
   dropped: { file: string; line: number; headline: string; reason: string }[];
   files: EvalFile[];
+  /** The run names files the shipped case does not have: files is empty. */
+  changed: boolean;
 }
 
 export interface EvalDetail {
