@@ -479,7 +479,7 @@ func ScoreConflict(l LoadedConflictCase, res inference.ConflictResult) ConflictA
 	case res.Err != nil || res.Outcome != inference.OutcomeOK:
 		out.Verdict, out.Why = VerdictIncomplete, "outcome "+res.Outcome.String()
 		if res.Err != nil {
-			out.Why += ": " + res.Err.Error()
+			out.Why += ": " + errText(res.Err)
 		}
 		return out
 	case !res.Resolution.Feasible:
