@@ -70,9 +70,13 @@ func TestEvals_ListsShippedAndInstanceRuns(t *testing.T) {
 }
 
 func TestEvals_DefaultIsTheNewestWhenNoneIsOnTheRelease(t *testing.T) {
-	runs := []evalRunBody{{ID: "new"}, {ID: "old"}}
+	runs := []evalRunBody{{ID: "two cases", Partial: true}}
+	if got := defaultEvalRun(runs); got != "two cases" {
+		t.Errorf("default %q of a partial run alone", got)
+	}
+	runs = append(runs, evalRunBody{ID: "new"}, evalRunBody{ID: "old"})
 	if got := defaultEvalRun(runs); got != "new" {
-		t.Errorf("default %q", got)
+		t.Errorf("default %q, want the newest whole run", got)
 	}
 	runs = append(runs, evalRunBody{ID: "incomplete", Origin: evalInstance, OnRelease: true, Tally: evalTallyBody{Incomplete: 1}},
 		evalRunBody{ID: "shipped", Origin: evalShipped, OnRelease: true})

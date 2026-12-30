@@ -89,6 +89,7 @@ func TestParseRun_Names(t *testing.T) {
 		{"2026-10-02-gpt-5.5-high-5cases.json", old, "gpt-5.5", "high", 1},
 		{"2026-11-19-mimo-v2.6-pro-high-run10.json", old, "mimo-v2.6-pro", "high", 10},
 		{"2026-12-30-zai-glm-9-max-run2.json", recorded, "zai/glm-9", "max", 2},
+		{"2026-12-30-m-budget-8000.json", `{"Model":"m","Effort":"budget 8000","Results":[{"Case":"x","Outcome":"ok"}]}`, "m", "budget 8000", 1},
 	} {
 		run, err := ParseRun(tc.name, []byte(tc.raw))
 		if err != nil {

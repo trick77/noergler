@@ -383,14 +383,11 @@ func run(ctx context.Context, opt options) (bool, error) {
 	score := evals.Run(ctx, client, string(template), cases, counter.Count)
 	score.Route, score.Tools = settings.Route(), opt.tools
 	score.RunInfo = evals.RunInfo{
-		Model: settings.Model, Effort: opt.effort, Version: version.Version,
+		Model: settings.Model, Effort: evals.EffortSent(client, opt.effort), Version: version.Version,
 		Corpus: evals.CorpusVersion(), Prompt: evals.PromptVersion(string(template)),
 		Partial: strings.TrimSpace(opt.only) != "",
 		Draft:   opt.promptPath != "" || opt.questionsPath != "",
 		Seconds: time.Since(started).Round(time.Second).Seconds(),
-	}
-	if score.Effort == "" {
-		score.Effort = "balanced"
 	}
 	if opt.jsonOut == "" && opt.resultsDir != "" {
 		opt.jsonOut = nextResultPath(opt.resultsDir, started, score.RunInfo)

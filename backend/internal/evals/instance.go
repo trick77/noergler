@@ -55,10 +55,7 @@ func (r InstanceRun) Do(ctx context.Context) (regressed bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("read the kept runs: %w", err)
 	}
-	effort := r.Effort
-	if effort == "" {
-		effort = "balanced"
-	}
+	effort := EffortSent(r.Client, r.Effort)
 	_, _ = fmt.Fprintf(r.Out, "model %s, effort %s, %d case(s), tools on for %d\n\n", r.Model, effort, len(cases), offered)
 
 	started := time.Now()

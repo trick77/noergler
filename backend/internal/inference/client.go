@@ -301,11 +301,15 @@ func (c *Client) Model() string { return c.model }
 // model's balanced default resolved to. The profile id rather than the gateway
 // alias is deliberate: the alias is the operator's private naming and has no
 // business in a PR comment.
-func (c *Client) Label() string {
+func (c *Client) Label() string { return config.ModelLabel(c.model, c.Effort()) }
+
+// Effort is the reasoning setting Label carries: what llmwire sent, once
+// Startup has run.
+func (c *Client) Effort() string {
 	if c.sent != "" {
-		return config.ModelLabel(c.model, c.sent)
+		return c.sent
 	}
-	return config.ModelLabel(c.model, c.effort)
+	return c.effort
 }
 
 // reasoning is the reasoning request every call carries. Code review is
