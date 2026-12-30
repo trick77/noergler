@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { EvalsPage } from "./EvalsPage";
 import { FaqPage } from "./FaqPage";
@@ -11,10 +11,17 @@ import { GitHubMark, LanguageSwitch, REPO_URL } from "./ui";
 import {
   PAGES,
   navigate,
+  onNav,
   pageFromPath,
   prRouteFromPath,
   type Page,
 } from "./routing";
+
+const focusRing =
+  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ";
+/** A nav entry: a word, with a line under the active one (../radar). */
+const navItem =
+  "shrink-0 px-2.5 text-sm leading-8 transition-colors " + focusRing;
 
 /** The shell: a fixed header over one scrolling page. No sidebar; the four
  *  pages sit in the header as a top nav, which is where ../rongo's rail rows
@@ -51,6 +58,15 @@ export default function App() {
     document.title = `${name}${en}·${en}noergler`;
   }, [route, pr, t]);
 
+  // On a phone the active entry may lie outside the scrolled nav.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const on = nav.current?.querySelector<HTMLElement>("[aria-current]");
+    if (nav.current && on)
+      nav.current.scrollLeft =
+        on.offsetLeft - nav.current.offsetLeft - nav.current.clientWidth / 3;
+  }, [route]);
+
   const go = (page: Exclude<Page, "pr">) => {
     navigate(page);
     setRoute(page);
@@ -61,58 +77,66 @@ export default function App() {
     // minmax(0,1fr): the implicit column grew to the header's min-content
     // (569px at a 375px phone) and took main with it.
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[56px_1fr]">
-      <header className="flex items-center gap-4 border-b border-border bg-panel px-4 sm:gap-6 sm:px-5">
-        <h1 className="shrink-0 font-serif text-[21px] leading-7 font-medium whitespace-nowrap text-wordmark">
-          noergler
-        </h1>
-        {/* At phone width the pages do not fit: the nav scrolls on its own,
+      {/* ../radar's top bar: on the page's own ground, in line with its
+          column. Unlike radar's it stays while the page scrolls, so it keeps
+          a hairline for the content to end at. */}
+      <header className="border-b border-border">
+        <div className="mx-auto flex h-full max-w-[1400px] items-center gap-4 px-4 sm:gap-5 sm:px-6 lg:px-10">
+          <h1 className="shrink-0 font-serif text-[22px] leading-8 font-normal whitespace-nowrap text-ink">
+            <a href="/" onClick={onNav("/")} className={focusRing}>
+              noergler
+            </a>
+          </h1>
+          {/* At phone width the pages do not fit: the nav scrolls on its own,
             so the language switch after it stays on screen and the page
-            never scrolls sideways. */}
-        <nav
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
-          aria-label={t("nav.label")}
-        >
-          {PAGES.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => go(p)}
-              aria-current={p === route ? "page" : undefined}
-              className={
-                "shrink-0 rounded-ui-sm px-3 py-1.5 text-sm transition-colors " +
-                // A PR page belongs to Runs: highlighted, not current.
-                (p === route || (p === "runs" && route === "pr")
-                  ? "bg-active text-ink"
-                  : "text-muted hover:bg-active hover:text-ink")
-              }
-            >
-              {t(`nav.${p}`)}
-            </button>
-          ))}
-          {/* An <a>, not a button: /api/docs is served by Go, outside this
+            never scrolls sideways. The fade says that it goes on. */}
+          <nav
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] max-sm:pr-6 max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]"
+            aria-label={t("nav.label")}
+            ref={nav}
+          >
+            {PAGES.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => go(p)}
+                aria-current={p === route ? "page" : undefined}
+                className={
+                  navItem +
+                  // A PR page belongs to Runs: highlighted, not current.
+                  (p === route || (p === "runs" && route === "pr")
+                    ? "text-ink shadow-[inset_0_-2px_0_var(--color-accent)]"
+                    : "text-muted hover:text-ink")
+                }
+              >
+                {t(`nav.${p}`)}
+              </button>
+            ))}
+            {/* An <a>, not a button: /api/docs is served by Go, outside this
               SPA, so it is a real navigation rather than a route switch. It
               is therefore not in PAGES, not in routing.ts and not in the
               embed allowlist, and it never carries aria-current. Same tab:
               it is part of the same service. */}
-          <a
-            href="/api/docs"
-            className="shrink-0 rounded-ui-sm px-3 py-1.5 text-sm text-muted transition-colors hover:bg-active hover:text-ink"
-          >
-            {t("nav.api")}
-          </a>
-        </nav>
-        <LanguageSwitch />
-        {/* Same tab, as ../ovh-restock links its source.
+            <a
+              href="/api/docs"
+              className={navItem + "text-muted hover:text-ink"}
+            >
+              {t("nav.api")}
+            </a>
+          </nav>
+          <LanguageSwitch />
+          {/* Same tab, as ../ovh-restock links its source.
             shrink-0 so the scrolling nav can never squeeze it away; the gap
             to the switch is the header's own. */}
-        <a
-          href={REPO_URL}
-          title={t("nav.source")}
-          aria-label={t("nav.source")}
-          className="inline-flex shrink-0 text-muted transition-colors hover:text-ink"
-        >
-          <GitHubMark size={18} />
-        </a>
+          <a
+            href={REPO_URL}
+            title={t("nav.source")}
+            aria-label={t("nav.source")}
+            className="inline-flex shrink-0 text-muted transition-colors hover:text-ink"
+          >
+            <GitHubMark size={18} />
+          </a>
+        </div>
       </header>
 
       <main className="min-h-0 min-w-0">

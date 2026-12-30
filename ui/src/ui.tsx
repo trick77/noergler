@@ -8,8 +8,8 @@ import { setLanguage, type UiLanguage } from "./i18n";
 import { useNow } from "./usePoll";
 
 /** LanguageSwitch is the header's globe and the active language's code; a
- *  click switches to the other one and keeps the choice (setLanguage). Same
- *  markup as ../riptide's, so both apps switch alike. */
+ *  click switches to the other one and keeps the choice (setLanguage). A
+ *  plain word like the rest of the bar, no box. */
 export function LanguageSwitch() {
   const { t, i18n } = useTranslation();
   const next: UiLanguage = i18n.language === "de" ? "en" : "de";
@@ -19,7 +19,7 @@ export function LanguageSwitch() {
       onClick={() => setLanguage(next)}
       aria-label={t("lang.switch")}
       title={t("lang.switch")}
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-ui-sm border border-border bg-panel px-2.5 text-[12.5px] tracking-[.06em] text-ink-dim hover:bg-active"
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 text-[13px] text-muted transition-colors hover:text-ink"
     >
       <svg
         aria-hidden="true"
@@ -31,7 +31,6 @@ export function LanguageSwitch() {
         strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
-        className="text-muted"
       >
         <circle cx="12" cy="12" r="9" />
         <path d="M3 12h18" />
