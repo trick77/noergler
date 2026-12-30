@@ -35,8 +35,13 @@ a row with redraws is complete, not unbiased.
 
     cd backend
     EVAL_BASE_URL=... EVAL_API_KEY=... \
-      go run ./cmd/evals -context-window 1000000 \
-      -json internal/evals/results/<date>-<model>-<effort>.json
+      go run ./cmd/evals -context-window 1000000
+
+The run writes its own file here, under the next free name; `-json` picks
+another path. The dashboard's Evals page shows every file of this directory
+from the next release on (not `sampled/`, `conflicts/`, `compliance/`), so a
+file holds no address, key or team name, and the gate wants one row per file.
+A run made on an instance comes in by its download: EVALS.md.
 
 Model and effort default to the pair in `../corpus/series.yaml`
 (mimo-v2.6-pro, high). That series starts with the 2026-10-02 mimo-v2.6-pro

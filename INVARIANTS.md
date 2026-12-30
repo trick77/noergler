@@ -534,6 +534,18 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   production's `merge.ReadAnswer`. Exit 1 = a `wrong`: a valid answer
   production would push that no text accepts, or any valid answer on a
   control. A case's conflicts are what `merge.Merge3` shows (test).
+- A result file is public: no address, key, team or repo name. A failed call
+  is recorded by its kind (`errText`), never its text; the team of an
+  instance run is in the log only.
+- The UI shows runs and starts none (user, 2026-12-30). An instance run is
+  `noergler evals`, typed by the operator; its calls go to `eval_runs`,
+  never `review_runs` or `llm_calls`: they are in no cost figure.
+- `eval_runs.report` stays the exact bytes: the download is committed as it
+  is, and a run is recognised as shipped by them.
+- Shipped runs load on the page's first request, never at boot. What a file
+  does not record shows as not recorded, never as zero.
+- Every figure of a run comes from `evals.TallyOf`, never counted in the API
+  or the browser: two figures side by side must come from one rule.
 
 ## llmwire
 
