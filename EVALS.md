@@ -14,12 +14,15 @@ a code comment or `AGENTS.md`.
 The committed series scores a stand-in model. What a team's own model does on
 the corpus only the instance can say: its gateway answers nobody else.
 
-    noergler evals -team <slug> [-cases a,b] [-max-calls n] [-max-usd x] [-timeout d]
+    noergler evals -team <slug> [-cases a,b] [-max-calls n] [-max-usd x] [-timeout d] < keyfile
 
-Typed into the running container (`exec`), never started by the UI or a
-schedule. It uses the team's model, level and key, with the read tools on
-where the model takes them, as production does. It runs beside the service
-and spends the team's gateway quota.
+Typed into the running container (`exec -i`, no `-t`), never started by the
+UI or a schedule. It uses the team's model and level, with the read tools on
+where the model takes them, as production does.
+
+The run needs a gateway key of its own, one line on stdin. There is no
+fallback to the team's: a run never spends a team's budget or quota. The key
+is neither stored nor logged, and the gateway must let it use the model.
 
 - A whole run is about one call per case, more with tool rounds. `-max-calls`
   (300 unless set) and `-max-usd` stop it; a stopped run keeps nothing.

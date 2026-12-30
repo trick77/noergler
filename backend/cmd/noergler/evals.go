@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -22,18 +23,23 @@ import (
 	"github.com/trick77/noergler/internal/tokens"
 )
 
-// evalsCommand scores the review prompt on a team's own model and keeps the
-// run for the dashboard. The operator types it into a running container
+// evalsCommand scores the review prompt on a team's model and level and keeps
+// the run for the dashboard. The operator types it into a running container
 // (`exec`); nothing else starts it. It talks to the gateway and the database
 // alone: no Bitbucket, no claims, no review rows, so its cost is in no
 // team's figures.
+//
+// The gateway key is the run's own, read from stdin, with no fallback to the
+// team's: a run must not spend a team's budget or quota (user, 2026-12-30).
+// Not a flag, which the process list and a shell history show, nor a
+// variable, which the image has no shell to set for one command.
 //
 // The exit code is cmd/evals': 0 as expected, 1 a red run (kept), 2 a run
 // that could not happen or was stopped (nothing kept), or that has cases
 // without an answer (kept).
 func evalsCommand(args []string) int {
 	fs := flag.NewFlagSet("noergler evals", flag.ContinueOnError)
-	team := fs.String("team", "", "slug of the team whose model, level and key the run uses (required)")
+	team := fs.String("team", "", "slug of the team whose model and level the run uses, never its key (required)")
 	only := fs.String("cases", "", "comma-separated case names; unset runs the whole corpus")
 	maxCalls := fs.Int("max-calls", 300, "stop after this many gateway calls, keeping nothing (0: no limit)")
 	maxUSD := fs.Float64("max-usd", 0, "stop at this cost, keeping nothing; refused on a model the gateway does not price (0: no limit)")
@@ -49,10 +55,15 @@ func evalsCommand(args []string) int {
 		fs.Usage()
 		return 2
 	}
+	key, err := readKey(os.Stdin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "noergler evals: "+err.Error())
+		return 2
+	}
 	red := false
-	err := withLog(func(log *slog.Logger) error {
+	err = withLog(func(log *slog.Logger) error {
 		var err error
-		red, err = runEvals(log, *team, evals.InstanceRun{
+		red, err = runEvals(log, *team, key, evals.InstanceRun{
 			Only: *only, MaxCalls: *maxCalls, MaxNanoUSD: int64(math.Round(*maxUSD * 1e9)),
 			Version: version.Version, Out: os.Stdout,
 		}, *timeout)
@@ -69,7 +80,28 @@ func evalsCommand(args []string) int {
 	return 0
 }
 
-func runEvals(log *slog.Logger, slug string, r evals.InstanceRun, timeout time.Duration) (bool, error) {
+// readKey reads the run's gateway key, one line. A terminal is refused: it
+// would show the key as it is typed.
+func readKey(in *os.File) (string, error) {
+	const usage = "pipe the gateway key for this run in on stdin (exec -i, no -t, < keyfile)"
+	if st, err := in.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+		return "", errors.New(usage)
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, 16<<10))
+	if err != nil {
+		return "", fmt.Errorf("read the key from stdin: %w", err)
+	}
+	key := strings.TrimSpace(string(raw))
+	if key == "" {
+		return "", errors.New("no key: " + usage)
+	}
+	if strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", errors.New("stdin holds more than a key: want one line without spaces")
+	}
+	return key, nil
+}
+
+func runEvals(log *slog.Logger, slug, key string, r evals.InstanceRun, timeout time.Duration) (bool, error) {
 	app, err := config.Load(config.OSLookup)
 	if err != nil {
 		return false, err
@@ -96,7 +128,10 @@ func runEvals(log *slog.Logger, slug string, r evals.InstanceRun, timeout time.D
 	if err != nil {
 		return false, fmt.Errorf("tokenizer: %w", err)
 	}
-	llm, err := teams.NewLLM(ctx, app, team, log, nil)
+	// A copy with the run's key: the client never sees the team's.
+	own := *team
+	own.LLM.APIKey = key
+	llm, err := teams.NewLLM(ctx, app, &own, log, nil)
 	if err != nil {
 		return false, fmt.Errorf("model: %w", err)
 	}

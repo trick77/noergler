@@ -540,6 +540,8 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - The UI shows runs and starts none (user, 2026-12-30). An instance run is
   `noergler evals`, typed by the operator; its calls go to `eval_runs`,
   never `review_runs` or `llm_calls`: they are in no cost figure.
+- An instance run brings its own gateway key, on stdin: never a fallback to
+  the team's (user, 2026-12-30), never a flag, never stored or logged.
 - `eval_runs.report` stays the exact bytes: the download is committed as it
   is, and a run is recognised as shipped by them.
 - Shipped runs load on the page's first request, never at boot. What a file
