@@ -56,7 +56,25 @@ export function weekdayDay(day: string): string {
   }).format(new Date(d));
 }
 
-/** isWeekend says whether a "YYYY-MM-DD" day is a Saturday or Sunday. */
+/** date is a "YYYY-MM-DD" day as when() prints one, 02.10.2026, read off the
+ *  string in UTC like dayMonth. */
+export function date(day: string): string {
+  const d = calendarDay(day);
+  if (d === null) return day;
+  return new Date(d).toLocaleDateString(locale(), {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** sentence is a server's text with its first letter a capital. */
+export function sentence(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** isWeekend sayswhether a "YYYY-MM-DD" day is a Saturday or Sunday. */
 export function isWeekend(day: string): boolean {
   const d = calendarDay(day);
   if (d === null) return false;

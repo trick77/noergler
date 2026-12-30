@@ -566,6 +566,113 @@ export interface CommentCall {
   created_at: string;
 }
 
+/** The eval runs (backend/internal/api/evals.go): shown, never started. */
+export type EvalState = "current" | "other" | "not_recorded";
+export type EvalKind =
+  "seeded" | "blocking" | "incremental" | "visual" | "control" | "bait";
+
+export interface EvalTally {
+  cases: number;
+  deviating: number;
+  seeded: number;
+  caught: number;
+  extra: number;
+  /** The extra findings on controls: a part of extra. */
+  control_extra: number;
+  controls: number;
+  controls_clean: number;
+  false_tasks: number;
+  false_fixed: number;
+  repeated: number;
+  dropped: number;
+  incomplete: number;
+}
+
+export interface EvalRun {
+  id: string;
+  origin: "shipped" | "instance";
+  date: string;
+  number: number;
+  model: string;
+  effort: string;
+  /** Empty on a run that did not record it, as corpus and prompt are. */
+  version: string;
+  corpus: string;
+  corpus_state: EvalState;
+  prompt: string;
+  prompt_state: EvalState;
+  /** A whole run of exactly what this release ships. */
+  on_release: boolean;
+  partial: boolean;
+  draft: boolean;
+  tools: boolean;
+  seconds: number | null;
+  cost_usd: string | null;
+  tally: EvalTally;
+}
+
+export interface Evals {
+  corpus: string;
+  prompt: string;
+  /** The size of the corpus this release ships. */
+  cases: number;
+  /** The run to show when none is picked. */
+  default: string;
+  runs: EvalRun[];
+  /** Runs kept on this instance that do not load. */
+  unreadable: { name: string; reason: string }[];
+}
+
+export interface EvalFile {
+  path: string;
+  text: string;
+  /** The text is the diff: the case shows the model no more. */
+  is_diff: boolean;
+  /** The seeded bugs' inclusive line windows. */
+  marks: [number, number][];
+}
+
+export interface EvalCase {
+  name: string;
+  /** False when this release's corpus no longer has it: no description and
+   *  no files then. */
+  in_corpus: boolean;
+  description: string;
+  control: boolean;
+  deviates: boolean;
+  /** Why there is no usable review, empty when there is one. */
+  incomplete: string;
+  seeded: number;
+  caught: number;
+  extra: number;
+  false_tasks: number;
+  false_fixed: string[];
+  repeated: string[];
+  expected: {
+    id: string;
+    file: string;
+    lines: number[];
+    why: string;
+    found: boolean;
+    miss: string;
+  }[];
+  findings: {
+    file: string;
+    line: number;
+    severity: string;
+    headline: string;
+    comment: string;
+    expected: boolean;
+  }[];
+  dropped: { file: string; line: number; headline: string; reason: string }[];
+  files: EvalFile[];
+}
+
+export interface EvalDetail {
+  run: EvalRun;
+  groups: { kind: EvalKind; tally: EvalTally; cases: EvalCase[] }[];
+}
+
 /** get fetches one dashboard endpoint. Relative, so vite proxies it in dev
  *  and it is same-origin in production. */
 export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {

@@ -1,6 +1,7 @@
 // Hand-rolled, like ../rongo's: a handful of pages do not need a router.
 
-export type Page = "live" | "runs" | "teams" | "metrics" | "faq" | "pr";
+export type Page =
+  "live" | "runs" | "teams" | "metrics" | "evals" | "faq" | "pr";
 
 /** PAGES is the nav. "pr" is not in it: a PR page and its runs are reached
  *  only from the PR's summary comment, and highlight Runs while open. */
@@ -9,6 +10,7 @@ export const PAGES: Exclude<Page, "pr">[] = [
   "runs",
   "teams",
   "metrics",
+  "evals",
   "faq",
 ];
 

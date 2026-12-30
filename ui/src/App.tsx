@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { EvalsPage } from "./EvalsPage";
 import { FaqPage } from "./FaqPage";
 import { LivePage } from "./LivePage";
 import { MetricsPage } from "./MetricsPage";
@@ -129,6 +130,7 @@ export default function App() {
         )}
         {route === "teams" && <TeamsPage />}
         {route === "metrics" && <MetricsPage />}
+        {route === "evals" && <EvalsPage />}
         {route === "faq" && <FaqPage />}
       </main>
     </div>
