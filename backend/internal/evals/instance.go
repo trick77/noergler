@@ -21,6 +21,8 @@ type InstanceRun struct {
 	Client        Reviewer
 	Model, Effort string
 	Version       string
+	// Trial: Model or Effort is not the team's own.
+	Trial bool
 	// Only limits the run to named cases, comma-separated.
 	Only string
 	// Tools offers the read tools, as the team's reviews do.
@@ -82,7 +84,7 @@ func (r InstanceRun) Do(ctx context.Context) (regressed bool, err error) {
 	score.RunInfo = RunInfo{
 		Model: r.Model, Effort: effort, Version: r.Version,
 		Corpus: CorpusVersion(), Prompt: PromptVersion(prompts.Review),
-		Partial: strings.TrimSpace(r.Only) != "",
+		Partial: strings.TrimSpace(r.Only) != "", Trial: r.Trial,
 		Seconds: time.Since(started).Round(time.Second).Seconds(),
 	}
 	if err := stopped(ctx, client, score); err != nil {

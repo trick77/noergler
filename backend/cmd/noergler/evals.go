@@ -41,7 +41,9 @@ import (
 // without an answer (kept).
 func evalsCommand(args []string) int {
 	fs := flag.NewFlagSet("noergler evals", flag.ContinueOnError)
-	team := fs.String("team", "", "slug of the team whose model and level the run uses, never its key (required)")
+	team := fs.String("team", "", "slug of the team whose settings the run uses, never its key (required)")
+	model := fs.String("model", "", "llmwire profile id to score instead of the team's model")
+	effort := fs.String("effort", "", "reasoning level (unset: the team's, with another -model the instance's, else that model's balanced one)")
 	only := fs.String("cases", "", "comma-separated case names; unset runs the whole corpus")
 	maxCalls := fs.Int("max-calls", 300, "stop after this many gateway calls, keeping nothing (0: no limit)")
 	maxUSD := fs.Float64("max-usd", 0, "stop at this cost, keeping nothing; refused on a model the gateway does not price (0: no limit)")
@@ -68,7 +70,7 @@ func evalsCommand(args []string) int {
 	red := false
 	err = withLog(func(log *slog.Logger) error {
 		var err error
-		red, err = runEvals(log, *team, key, evals.InstanceRun{
+		red, err = runEvals(log, *team, evalLLM{Key: key, Model: *model, Effort: *effort}, evals.InstanceRun{
 			Only: *only, MaxCalls: *maxCalls, MaxNanoUSD: int64(math.Round(*maxUSD * 1e9)),
 			Version: version.Version, Out: os.Stdout,
 		}, *timeout)
@@ -106,7 +108,24 @@ func readKey(in *os.File) (string, error) {
 	return key, nil
 }
 
-func runEvals(log *slog.Logger, slug, key string, r evals.InstanceRun, timeout time.Duration) (bool, error) {
+// evalLLM is what a run brings itself. Empty Model and Effort are the team's.
+type evalLLM struct{ Key, Model, Effort string }
+
+// over lays the run's choices over the team's. Another model takes
+// the instance's level and context window, as for a team that names only a
+// model: the team's own were set for the team's model.
+func (e evalLLM) over(l, instance config.LLM) config.LLM {
+	l.APIKey = e.Key
+	if m := strings.TrimSpace(e.Model); m != "" && m != l.Model {
+		l.Model, l.ReasoningEffort, l.ContextWindow = m, instance.ReasoningEffort, instance.ContextWindow
+	}
+	if v := strings.ToLower(strings.TrimSpace(e.Effort)); v != "" {
+		l.ReasoningEffort = v
+	}
+	return l
+}
+
+func runEvals(log *slog.Logger, slug string, choice evalLLM, r evals.InstanceRun, timeout time.Duration) (bool, error) {
 	app, err := config.Load(config.OSLookup)
 	if err != nil {
 		return false, err
@@ -135,8 +154,12 @@ func runEvals(log *slog.Logger, slug, key string, r evals.InstanceRun, timeout t
 	}
 	// A copy with the run's key: the client never sees the team's.
 	own := *team
-	own.LLM.APIKey = key
+	own.LLM = choice.over(team.LLM, app.LLM)
 	llm, err := teams.NewLLM(ctx, app, &own, log, nil)
+	if err != nil && own.LLM.Model != team.LLM.Model {
+		// llmwire asks for a vendor key when the gateway has no such model.
+		return false, fmt.Errorf("-model %s (the gateway serves what LLMWIRE_LITELLM_MODELS lists): %w", own.LLM.Model, err)
+	}
 	if err != nil {
 		return false, fmt.Errorf("model: %w", err)
 	}
@@ -144,8 +167,9 @@ func runEvals(log *slog.Logger, slug, key string, r evals.InstanceRun, timeout t
 		return false, fmt.Errorf("-max-usd: the gateway does not price %s", llm.Label())
 	}
 
-	r.Client, r.Model, r.Effort, r.Tools, r.Count = llm, team.LLM.Model, team.LLM.ReasoningEffort, team.Review.ContextTools && llm.Tools(), counter.Count
+	r.Client, r.Model, r.Effort, r.Tools, r.Count = llm, own.LLM.Model, own.LLM.ReasoningEffort, team.Review.ContextTools && llm.Tools(), counter.Count
 	r.Vision = llm.Vision()
+	r.Trial = own.LLM.Model != team.LLM.Model || own.LLM.ReasoningEffort != team.LLM.ReasoningEffort
 	r.Taken = func(ctx context.Context) ([]string, error) {
 		kept, err := db.EvalRuns(ctx)
 		names := make([]string, len(kept))
