@@ -35,8 +35,9 @@ type InstanceRun struct {
 }
 
 // Do runs the corpus and keeps the report. regressed is a red run, which is
-// kept like a green one; err alone is a run that could not happen, or was
-// stopped by a limit or a signal, and then nothing is kept.
+// kept like a green one. err alone is a run that could not happen, got no
+// answer, or was stopped by a limit, its timeout or a signal: nothing is kept
+// then. Only a run with some cases unanswered is kept beside its err.
 func (r InstanceRun) Do(ctx context.Context) (regressed bool, err error) {
 	cases, err := LoadCorpus()
 	if err != nil {
@@ -72,8 +73,15 @@ func (r InstanceRun) Do(ctx context.Context) (regressed bool, err error) {
 	if err := client.Err(); err != nil {
 		return false, fmt.Errorf("nothing kept: %w", err)
 	}
-	if errors.Is(ctx.Err(), context.Canceled) {
+	switch err := ctx.Err(); {
+	case errors.Is(err, context.DeadlineExceeded):
+		return false, errors.New("nothing kept: the run's -timeout is over")
+	case err != nil:
 		return false, errors.New("nothing kept: interrupted")
+	}
+	// A refused key or no gateway: a report without one figure.
+	if t := score.Tally(); t.Incomplete == t.Cases {
+		return false, errors.New("nothing kept: no case got an answer")
 	}
 	name, err := r.keep(ctx, started, score, kept)
 	if err != nil {
@@ -105,7 +113,7 @@ func (r InstanceRun) keep(ctx context.Context, started time.Time, score Score, k
 			taken[s.ID+".json"] = true
 		}
 	}
-	// The run's own timeout may be spent; the run is still kept.
+	// A run that got this far is paid for: a signal now must not lose it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	for {
