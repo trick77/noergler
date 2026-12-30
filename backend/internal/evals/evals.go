@@ -531,6 +531,9 @@ type RunInfo struct {
 	// Draft: the run scored something production does not send (-prompt,
 	// -questions).
 	Draft bool `json:",omitempty"`
+	// Trial: an instance run at a model or level its team does not use, so
+	// it says nothing about what is deployed.
+	Trial bool `json:",omitempty"`
 	// Seconds is the wall time of the whole run.
 	Seconds float64 `json:",omitempty"`
 }

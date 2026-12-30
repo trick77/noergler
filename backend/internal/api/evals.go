@@ -72,6 +72,7 @@ type evalRunBody struct {
 	OnRelease bool `json:"on_release"`
 	Partial   bool `json:"partial"`
 	Draft     bool `json:"draft"`
+	trial     bool // evals.RunInfo.Trial, for the default run alone
 	Tools     bool `json:"tools"`
 	// Seconds is null on runs that did not record it, CostUSD when a call
 	// went unpriced.
@@ -255,9 +256,10 @@ func (d Deps) evalsList(w http.ResponseWriter, r *http.Request) {
 
 // defaultEvalRun is the run that says most about what is deployed: the newest
 // complete one on the release's corpus and prompt, made here before shipped,
-// else the newest complete one, else the newest of all.
+// else the newest complete one, else the newest of all. A trial of a model or
+// level its team is not on says nothing about that, however new.
 func defaultEvalRun(runs []evalRunBody) string {
-	whole := func(r evalRunBody) bool { return !r.Partial && !r.Draft && r.Tally.Incomplete == 0 }
+	whole := func(r evalRunBody) bool { return !r.Partial && !r.Draft && !r.trial && r.Tally.Incomplete == 0 }
 	for _, good := range []func(evalRunBody) bool{
 		func(r evalRunBody) bool { return whole(r) && r.OnRelease && r.Origin == evalInstance },
 		func(r evalRunBody) bool { return whole(r) && r.OnRelease },
@@ -347,7 +349,7 @@ func newEvalRunBody(r evalRun) evalRunBody {
 		Model: r.Model, Effort: r.Effort, Version: r.Version,
 		Corpus: r.Corpus, CorpusState: evalState(r.Corpus, evals.CorpusVersion()),
 		Prompt: r.Prompt, PromptState: evalState(r.Prompt, evals.PromptVersion(prompts.Review)),
-		Partial: r.Partial, Draft: r.Draft, Tools: r.Tools,
+		Partial: r.Partial, Draft: r.Draft, trial: r.Trial, Tools: r.Tools,
 		CostUSD: usd(r.CostNanoUSD), Tally: evalTallyBody(r.Tally()),
 	}
 	b.OnRelease = b.CorpusState == evalCurrent && b.PromptState == evalCurrent && !b.Partial && !b.Draft

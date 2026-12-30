@@ -79,6 +79,7 @@ func TestEvals_DefaultIsTheNewestWhenNoneIsOnTheRelease(t *testing.T) {
 		t.Errorf("default %q, want the newest whole run", got)
 	}
 	runs = append(runs, evalRunBody{ID: "incomplete", Origin: evalInstance, OnRelease: true, Tally: evalTallyBody{Incomplete: 1}},
+		evalRunBody{ID: "trial", Origin: evalInstance, OnRelease: true, trial: true},
 		evalRunBody{ID: "shipped", Origin: evalShipped, OnRelease: true})
 	if got := defaultEvalRun(runs); got != "shipped" {
 		t.Errorf("default %q, want the shipped run on the release", got)

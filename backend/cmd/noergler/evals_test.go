@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/trick77/noergler/internal/config"
 )
 
 // A run without a key of its own must not start, and no error may repeat what
@@ -34,6 +36,27 @@ func TestReadKey(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "sk-") {
 			t.Errorf("%s: the error repeats the key: %v", name, err)
+		}
+	}
+}
+
+func TestEvalLLM_Over(t *testing.T) {
+	t.Parallel()
+	team := config.LLM{Model: "a", ReasoningEffort: "high", ContextWindow: 9, APIKey: "team", BaseURL: "u"}
+	instance := config.LLM{Model: "c", ReasoningEffort: "medium", ContextWindow: 5}
+	for name, tc := range map[string]struct {
+		in   evalLLM
+		want config.LLM
+	}{
+		"nothing":       {evalLLM{}, config.LLM{Model: "a", ReasoningEffort: "high", ContextWindow: 9}},
+		"level":         {evalLLM{Effort: " Low "}, config.LLM{Model: "a", ReasoningEffort: "low", ContextWindow: 9}},
+		"the same":      {evalLLM{Model: "a"}, config.LLM{Model: "a", ReasoningEffort: "high", ContextWindow: 9}},
+		"another model": {evalLLM{Model: "b"}, config.LLM{Model: "b", ReasoningEffort: "medium", ContextWindow: 5}},
+		"both":          {evalLLM{Model: "b", Effort: "low"}, config.LLM{Model: "b", ReasoningEffort: "low", ContextWindow: 5}},
+	} {
+		tc.in.Key, tc.want.APIKey, tc.want.BaseURL = "own", "own", "u"
+		if got := tc.in.over(team, instance); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
 }

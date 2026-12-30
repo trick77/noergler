@@ -14,12 +14,20 @@ a code comment or `AGENTS.md`.
 The committed series scores a stand-in model. What a team's own model does on
 the corpus only the instance can say: its gateway answers nobody else.
 
-    noergler evals -team <slug> [-cases a,b] [-max-calls n] [-max-usd x] [-timeout d] < keyfile
+    noergler evals -team <slug> [-model id] [-effort level] [-cases a,b]
+        [-max-calls n] [-max-usd x] [-timeout d] < keyfile
 
 Typed into the running container (`exec -i`, no `-t`), never started by the
 UI or a schedule. It uses the team's model and level, with the read tools as
 the team's reviews have them. A model that takes no images is not scored on the
 cases with screenshots.
+
+`-model` scores another llmwire profile, for a look before a team moves to
+it. The gateway must serve it (`LLMWIRE_LITELLM_MODELS`). It takes the
+instance's level and context window (`OPENAI_REASONING_EFFORT`,
+`OPENAI_CONTEXT_WINDOW`; unset, the model's own), as a team that sets only
+`inference.model` does, never the team's. `-effort` sets the level, on the
+team's model too. The page never prefers such a run when it opens.
 
 The run needs a gateway key of its own, one line on stdin. There is no
 fallback to the team's: a run never spends a team's budget or quota. The key
