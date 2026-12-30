@@ -2,6 +2,7 @@
 //
 //	noergler serve     run the service (default)
 //	noergler migrate   apply pending database migrations and exit
+//	noergler evals -team <slug>  score the review prompt on a team's model, by hand (evals.go)
 //	noergler version   print the version and exit
 //	noergler -healthcheck  probe /healthz, exit 0 on a 2xx (liveness: the container healthcheck)
 //	noergler -readycheck   probe /readyz, exit 0 on a 2xx (readiness: 503 while no team is enabled)
@@ -51,6 +52,8 @@ func main() {
 		err = withLog(serve)
 	case "migrate":
 		err = withLog(migrate)
+	case "evals":
+		os.Exit(evalsCommand(os.Args[2:]))
 	case "version":
 		fmt.Println(version.String())
 	case "-healthcheck":
@@ -70,7 +73,7 @@ func main() {
 	}
 }
 
-const usage = "usage: noergler [serve|migrate|version|-healthcheck|-readycheck]"
+const usage = "usage: noergler [serve|migrate|evals|version|-healthcheck|-readycheck]"
 
 // withLog sets up logging before anything logs (config loading does), names
 // the build, then runs. An unknown LOG_LEVEL still fails startup: logging
