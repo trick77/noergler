@@ -44,6 +44,8 @@ const run = (id: string, over: Partial<EvalRun> = {}): EvalRun => ({
   tools: false,
   seconds: null,
   cost_usd: null,
+  cost_per_case_usd: null,
+  output_per_case: null,
   tally,
   ...over,
 });
@@ -216,6 +218,29 @@ describe("EvalsPage", () => {
       "Repeated findings",
     ])
       expect(text(tile)).toMatch(/0 is the goal\.$/);
+    expect(text("Output tokens per case")).toMatch(/cheaper, not better\.$/);
+  });
+
+  it("shows cost and output per case, a dash where not recorded", async () => {
+    const counted = run("counted", {
+      cost_usd: "0.079",
+      cost_per_case_usd: "0.001362",
+      output_per_case: 4321,
+    });
+    serve(evals({ runs: [counted, run("old")], default: "counted" }));
+    render(<EvalsPage />);
+    await screen.findByText("nil-deref");
+    const [, first, second] = screen.getAllByRole("row");
+    expect(within(first).getByText("0.0014")).toBeInTheDocument();
+    // The value is next to the label, which also holds the (i).
+    const output = () =>
+      screen
+        .getByRole("button", { name: "About Output tokens per case" })
+        .closest("div")!.nextElementSibling;
+    expect(output()).toHaveTextContent(/^4.321$/);
+    fireEvent.click(second);
+    expect(output()).toHaveTextContent(/^—$/);
+    await screen.findByText("nil-deref");
   });
 
   it("filters the table by size and origin, never the run shown", async () => {

@@ -249,7 +249,9 @@ type toolReviewer struct {
 
 func (r *toolReviewer) Review(_ context.Context, req inference.ReviewRequest) inference.ReviewResult {
 	r.req = req
-	cost := func(n int64) inference.CallCost { return inference.CallCost{NanoUSD: &n} }
+	cost := func(n int64) inference.CallCost {
+		return inference.CallCost{NanoUSD: &n, PromptTokens: 100, CachedTokens: 10, CompletionTokens: 20}
+	}
 	rounds := []inference.CallCost{cost(1_000_000)}
 	if len(req.Tools) > 0 && r.path != "" {
 		callTool(r.t, req.Tools, readFileTool, map[string]any{"path": r.path})
@@ -298,6 +300,26 @@ func TestRun_ToolsGoToRepoCasesOnly(t *testing.T) {
 	}
 }
 
+// Some rounds' tokens are not the review's.
+func TestTokensOf_NeedsEveryRound(t *testing.T) {
+	said, silent := inference.CallCost{CompletionTokens: 20}, inference.CallCost{}
+	for name, tt := range map[string]struct {
+		rounds []inference.CallCost
+		err    error
+		want   bool
+	}{
+		"every round":       {rounds: []inference.CallCost{said, said}, want: true},
+		"a silent round":    {rounds: []inference.CallCost{said, silent}},
+		"a round that hung": {rounds: []inference.CallCost{said}, err: context.DeadlineExceeded},
+		"no round":          {},
+	} {
+		got := tokensOf(inference.ReviewResult{Rounds: tt.rounds, Err: tt.err, Cost: inference.SumCosts(tt.rounds)})
+		if (got != nil) != tt.want || (got != nil && got.Output != 40) {
+			t.Errorf("%s: tokens = %+v", name, got)
+		}
+	}
+}
+
 // A line read_file returned is evidence, and holds a pre-existing claim on
 // its file; the same quotes without the read are dropped, as in production.
 func TestRun_ReadLinesAreEvidence(t *testing.T) {
@@ -322,6 +344,9 @@ func TestRun_ReadLinesAreEvidence(t *testing.T) {
 	}
 	if r.CostNanoUSD == nil || *r.CostNanoUSD != 3_000_000 || score.CostNanoUSD == nil || *score.CostNanoUSD != 3_000_000 {
 		t.Errorf("cost = %v / %v, want both rounds", r.CostNanoUSD, score.CostNanoUSD)
+	}
+	if r.Tokens == nil || *r.Tokens != (Tokens{Input: 200, Cached: 20, Output: 40}) {
+		t.Errorf("tokens = %+v, want both rounds", r.Tokens)
 	}
 	score.Tools = true
 	var out strings.Builder

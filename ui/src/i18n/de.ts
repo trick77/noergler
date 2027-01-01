@@ -765,6 +765,7 @@ export const de = {
     download: "run.json herunterladen",
     of: "von {{n}}",
     onControls: "{{n}} auf Kontrollen",
+    perCase: "$ pro Fall",
     tile: {
       caught: "Eingebaute Bugs gefunden",
       controls: "Kontrollen sauber",
@@ -774,11 +775,15 @@ export const de = {
       falseFixed: "Falsch als behoben gemeldet",
       repeated: "Wiederholte Befunde",
       incomplete: "Ohne Antwort",
+      output: "Output-Tokens pro Fall",
     },
     higher: "Höher ist besser.",
     lower: "Tiefer ist besser.",
     zero: "Tiefer ist besser, 0 ist das Ziel.",
+    cheaper: "Tiefer ist günstiger, nicht besser.",
     info: {
+      output:
+        "Was das Modell dachte und schrieb, im Schnitt über die Fälle. Musste ein Fall wiederholt werden, zählt nur der gewertete Versuch. Anbieter zählen Tokens verschieden, darum Läufe desselben Modells vergleichen. Läufe bis 0.3.100 haben es nicht erfasst.",
       controls:
         "Kontrollen sind Fälle, bei denen das richtige Review keinen Befund hat. Gezählt werden die, die keinen bekamen.",
       extra:

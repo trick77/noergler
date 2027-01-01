@@ -132,6 +132,33 @@ func TestEvals_ShippedRunMadeHereKeepsItsTime(t *testing.T) {
 	}
 }
 
+func TestEvals_CostAndOutputPerCase(t *testing.T) {
+	report := func(name, results string) store.EvalRun {
+		return store.EvalRun{Name: name, Report: fmt.Appendf(nil,
+			`{"Model":"m","Effort":"high","CostNanoUSD":3000000,"Results":[%s]}`, results)}
+	}
+	counted := func(output int) string {
+		return fmt.Sprintf(`{"Case":"a","Outcome":"ok","Tokens":{"Input":900,"Cached":100,"Output":%d}}`, output)
+	}
+	h := newDashHarness(t)
+	h.st.evalRuns = []store.EvalRun{
+		report("2099-01-02-m-high.json", counted(100)+","+counted(301)),
+		// One case without tokens: no mean over the other alone.
+		report("2099-01-01-m-high.json", counted(100)+`,{"Case":"b","Outcome":"ok"}`),
+	}
+	got := getEvals[evalsBody](t, h, "/api/dashboard/evals")
+	r, gap, old := got.Runs[0], got.Runs[1], got.Runs[len(got.Runs)-1]
+	if r.CostPerCaseUSD == nil || *r.CostPerCaseUSD != "0.001500" || r.OutputPerCase == nil || *r.OutputPerCase != 200 {
+		t.Errorf("per case: cost %v, output %v", r.CostPerCaseUSD, r.OutputPerCase)
+	}
+	if gap.CostPerCaseUSD == nil || gap.OutputPerCase != nil {
+		t.Errorf("a case without tokens: cost %v, output %v", gap.CostPerCaseUSD, gap.OutputPerCase)
+	}
+	if old.CostPerCaseUSD != nil || old.OutputPerCase != nil {
+		t.Errorf("%s recorded neither: cost %v, output %v", old.ID, old.CostPerCaseUSD, old.OutputPerCase)
+	}
+}
+
 // A run without the screenshot cases is a selection, and stays one when a later
 // release has another corpus; it is still the default of a team whose model
 // takes no images.

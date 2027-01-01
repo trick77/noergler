@@ -8,7 +8,15 @@ import type {
   Evals,
   EvalState,
 } from "./api";
-import { date, duration, money, num, sentence, when } from "./format";
+import {
+  date,
+  duration,
+  money,
+  moneyFine,
+  num,
+  sentence,
+  when,
+} from "./format";
 import { readParam, writeParam } from "./urlState";
 import { usePoll } from "./usePoll";
 import {
@@ -206,6 +214,7 @@ function RunTable({
             <th className={thNum + head}>{t("evals.controlsClean")}</th>
             <th className={th + head + " pl-4"}>{t("evals.tools")}</th>
             <th className={thNum + head}>$</th>
+            <th className={thNum + head}>{t("evals.perCase")}</th>
             <th className={thNum + head}>{t("evals.time")}</th>
           </tr>
         </thead>
@@ -259,6 +268,11 @@ function RunTable({
                 {r.cost_usd === null ? "—" : money(r.cost_usd).slice(1)}
               </td>
               <td className={figure}>
+                {r.cost_per_case_usd === null
+                  ? "—"
+                  : moneyFine(r.cost_per_case_usd).slice(1)}
+              </td>
+              <td className={figure}>
                 {duration(r.seconds === null ? null : r.seconds * 1000)}
               </td>
             </tr>
@@ -287,8 +301,9 @@ function PickedRun({ run }: { run: EvalRun }) {
       | "dropped"
       | "falseTasks"
       | "falseFixed"
-      | "repeated",
-    good: "higher" | "lower" | "zero",
+      | "repeated"
+      | "output",
+    good: "higher" | "lower" | "zero" | "cheaper",
   ) => (
     <>
       {t(`evals.info.${what}`)}
@@ -318,7 +333,7 @@ function PickedRun({ run }: { run: EvalRun }) {
           </a>
         }
       >
-        <Tiles>
+        <Tiles cols={3}>
           <Tile
             label={t("evals.tile.caught")}
             value={num(y.caught)}
@@ -357,6 +372,11 @@ function PickedRun({ run }: { run: EvalRun }) {
             value={num(y.repeated)}
           />
           <Tile label={t("evals.tile.incomplete")} value={num(y.incomplete)} />
+          <Tile
+            label={t("evals.tile.output")}
+            info={info("output", "cheaper")}
+            value={num(run.output_per_case)}
+          />
         </Tiles>
       </Card>
       {/* Keyed: another run's cases start closed and never show the last
