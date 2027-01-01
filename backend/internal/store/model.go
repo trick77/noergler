@@ -718,6 +718,7 @@ type VisualPair struct {
 //
 // Table: eval_runs
 type EvalRun struct {
-	Name   string
-	Report []byte
+	Name      string
+	Report    []byte
+	CreatedAt time.Time
 }

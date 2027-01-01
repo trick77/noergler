@@ -28,4 +28,8 @@ func TestEvalRuns_KeepsBytesAndNeverOverwrites(t *testing.T) {
 	if !bytes.Equal(runs[1].Report, first) {
 		t.Errorf("report came back as %q", runs[1].Report)
 	}
+	// a.json was kept after b.json: the page orders by this, not by name.
+	if !runs[0].CreatedAt.After(runs[1].CreatedAt) {
+		t.Errorf("a.json kept at %v, b.json at %v", runs[0].CreatedAt, runs[1].CreatedAt)
+	}
 }

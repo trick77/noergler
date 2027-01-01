@@ -37,11 +37,9 @@ const (
 )
 
 type evalsBody struct {
-	// Corpus and Prompt are the fingerprints this release ships, Cases the
-	// size of its corpus.
+	// Corpus and Prompt are the fingerprints this release ships.
 	Corpus string `json:"corpus"`
 	Prompt string `json:"prompt"`
-	Cases  int    `json:"cases"`
 	// Default is the run to show when none is asked for, "" without any.
 	Default    string               `json:"default"`
 	Runs       []evalRunBody        `json:"runs"`
@@ -60,8 +58,11 @@ type evalRunBody struct {
 	Origin string `json:"origin"`
 	Date   string `json:"date"`
 	Number int    `json:"number"`
-	Model  string `json:"model"`
-	Effort string `json:"effort"`
+	// KeptAt is null on a shipped run made elsewhere: its file has the day
+	// alone.
+	KeptAt *string `json:"kept_at"`
+	Model  string  `json:"model"`
+	Effort string  `json:"effort"`
 	// Version, Corpus and Prompt are "" on runs that did not record them.
 	Version     string `json:"version"`
 	Corpus      string `json:"corpus"`
@@ -70,10 +71,15 @@ type evalRunBody struct {
 	PromptState string `json:"prompt_state"`
 	// OnRelease: a whole run of exactly what this release ships.
 	OnRelease bool `json:"on_release"`
-	Partial   bool `json:"partial"`
+	// Selection: it ran only some of its corpus' cases, by choice (Partial) or
+	// because the model takes no images. The latter is still all the model can
+	// run, so it counts as whole for OnRelease and the default.
+	Selection bool `json:"selection"`
+	Partial   bool `json:"-"`
 	Draft     bool `json:"draft"`
-	trial     bool // evals.RunInfo.Trial, for the default run alone
-	Tools     bool `json:"tools"`
+	// Trial: at a model or level its team is not on.
+	Trial bool `json:"trial"`
+	Tools bool `json:"tools"`
 	// Seconds is null on runs that did not record it, CostUSD when a call
 	// went unpriced.
 	Seconds *float64      `json:"seconds"`
@@ -208,7 +214,10 @@ func (d Deps) evalRuns(ctx context.Context) ([]evalRun, []evalUnreadableBody, er
 	}
 	unreadable := []evalUnreadableBody{}
 	for _, k := range kept {
-		if slices.ContainsFunc(shipped, func(s evals.StoredRun) bool { return bytes.Equal(s.Raw, k.Report) }) {
+		// all starts with the shipped runs, in their order. The instance still
+		// knows when it made this one.
+		if i := slices.IndexFunc(shipped, func(s evals.StoredRun) bool { return bytes.Equal(s.Raw, k.Report) }); i >= 0 {
+			all[i].KeptAt = k.CreatedAt
 			continue
 		}
 		run, err := evals.ParseRun(k.Name, k.Report)
@@ -221,6 +230,7 @@ func (d Deps) evalRuns(ctx context.Context) ([]evalRun, []evalUnreadableBody, er
 			run.ID += "@" + evalInstance
 		}
 		origin[run.ID] = evalInstance
+		run.KeptAt = k.CreatedAt
 		all = append(all, run)
 	}
 	evals.SortRuns(all)
@@ -244,11 +254,11 @@ func (d Deps) evalsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := evalsBody{
-		Corpus: evals.CorpusVersion(), Prompt: evals.PromptVersion(prompts.Review), Cases: len(corpus),
+		Corpus: evals.CorpusVersion(), Prompt: evals.PromptVersion(prompts.Review),
 		Runs: make([]evalRunBody, 0, len(runs)), Unreadable: unreadable,
 	}
 	for _, run := range runs {
-		body.Runs = append(body.Runs, newEvalRunBody(run))
+		body.Runs = append(body.Runs, newEvalRunBody(run, len(corpus)))
 	}
 	body.Default = defaultEvalRun(body.Runs)
 	httpx.WriteJSON(w, http.StatusOK, body)
@@ -259,7 +269,7 @@ func (d Deps) evalsList(w http.ResponseWriter, r *http.Request) {
 // else the newest complete one, else the newest of all. A trial of a model or
 // level its team is not on says nothing about that, however new.
 func defaultEvalRun(runs []evalRunBody) string {
-	whole := func(r evalRunBody) bool { return !r.Partial && !r.Draft && !r.trial && r.Tally.Incomplete == 0 }
+	whole := func(r evalRunBody) bool { return !r.Partial && !r.Draft && !r.Trial && r.Tally.Incomplete == 0 }
 	for _, good := range []func(evalRunBody) bool{
 		func(r evalRunBody) bool { return whole(r) && r.OnRelease && r.Origin == evalInstance },
 		func(r evalRunBody) bool { return whole(r) && r.OnRelease },
@@ -299,7 +309,7 @@ func (d Deps) evalsRun(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerError(w, r, fmt.Errorf("dashboard: evals: corpus: %w", err), "could not read the eval corpus")
 		return
 	}
-	body := evalDetailBody{Run: newEvalRunBody(run), Groups: []evalGroupBody{}}
+	body := evalDetailBody{Run: newEvalRunBody(run, len(corpus)), Groups: []evalGroupBody{}}
 	for _, kind := range evals.Kinds {
 		var results []evals.Result
 		for _, res := range run.Results {
@@ -343,18 +353,24 @@ func evalState(recorded, shipped string) string {
 	return evalOther
 }
 
-func newEvalRunBody(r evalRun) evalRunBody {
+// newEvalRunBody is a run's figures; cases is the size of the shipped corpus.
+func newEvalRunBody(r evalRun, cases int) evalRunBody {
 	b := evalRunBody{
 		ID: r.ID, Origin: r.origin, Date: r.Date.Format(time.DateOnly), Number: r.Number,
 		Model: r.Model, Effort: r.Effort, Version: r.Version,
 		Corpus: r.Corpus, CorpusState: evalState(r.Corpus, evals.CorpusVersion()),
 		Prompt: r.Prompt, PromptState: evalState(r.Prompt, evals.PromptVersion(prompts.Review)),
-		Partial: r.Partial, Draft: r.Draft, trial: r.Trial, Tools: r.Tools,
+		Partial: r.Partial, Draft: r.Draft, Trial: r.Trial, Tools: r.Tools,
 		CostUSD: usd(r.CostNanoUSD), Tally: evalTallyBody(r.Tally()),
 	}
+	b.Selection = b.Partial || (b.CorpusState == evalCurrent && b.Tally.Cases < cases)
 	b.OnRelease = b.CorpusState == evalCurrent && b.PromptState == evalCurrent && !b.Partial && !b.Draft
 	if r.Seconds > 0 {
 		b.Seconds = &r.Seconds
+	}
+	if !r.KeptAt.IsZero() {
+		at := r.KeptAt.UTC().Format(time.RFC3339)
+		b.KeptAt = &at
 	}
 	return b
 }

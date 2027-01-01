@@ -68,6 +68,30 @@ func TestShippedRuns_NewestFirstByNumber(t *testing.T) {
 	}
 }
 
+// A model's first run of the day stands over another model's fourth when it
+// was made later; the day's shipped runs follow, by number.
+func TestSortRuns_NewestFirstAcrossModels(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	kept := func(id string, number, hour int) StoredRun {
+		return StoredRun{ID: id, Date: day, Number: number, KeptAt: day.Add(time.Duration(hour) * time.Hour)}
+	}
+	runs := []StoredRun{
+		{ID: "shipped-run2", Date: day, Number: 2},
+		kept("a", 1, 7), kept("a-run4", 4, 10), kept("a-run2", 2, 8), kept("b", 1, 11), kept("a-run3", 3, 9),
+		{ID: "shipped-run10", Date: day, Number: 10},
+		{ID: "next-day", Date: day.AddDate(0, 0, 1), Number: 1},
+	}
+	SortRuns(runs)
+	var got []string
+	for _, r := range runs {
+		got = append(got, r.ID)
+	}
+	if want := "next-day b a-run4 a-run3 a-run2 a shipped-run10 shipped-run2"; strings.Join(got, " ") != want {
+		t.Errorf("order %v, want %s", got, want)
+	}
+}
+
 // A committed run holds no address: it goes to a public repository.
 func TestShippedRuns_RouteIsNoAddress(t *testing.T) {
 	t.Parallel()
