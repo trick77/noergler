@@ -593,6 +593,8 @@ export interface EvalRun {
   origin: "shipped" | "instance";
   date: string;
   number: number;
+  /** Null on a run made elsewhere: its file has the day alone. */
+  kept_at: string | null;
   model: string;
   effort: string;
   /** Empty on a run that did not record it, as corpus and prompt are. */
@@ -603,8 +605,11 @@ export interface EvalRun {
   prompt_state: EvalState;
   /** A whole run of exactly what this release ships. */
   on_release: boolean;
-  partial: boolean;
+  /** Ran only some of its corpus' cases. */
+  selection: boolean;
   draft: boolean;
+  /** At a model or level its team is not on. */
+  trial: boolean;
   tools: boolean;
   seconds: number | null;
   cost_usd: string | null;
@@ -614,8 +619,6 @@ export interface EvalRun {
 export interface Evals {
   corpus: string;
   prompt: string;
-  /** The size of the corpus this release ships. */
-  cases: number;
   /** The run to show when none is picked. */
   default: string;
   runs: EvalRun[];
