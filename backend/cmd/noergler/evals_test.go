@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,27 @@ func TestReadKey(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "sk-") {
 			t.Errorf("%s: the error repeats the key: %v", name, err)
+		}
+	}
+}
+
+// A red run worked: exec must not report it as a failed command.
+func TestEvalsExit(t *testing.T) {
+	t.Parallel()
+	missed := errors.Join(errors.New("missed 1 of 2: nil-deref"), errors.New("invented 1"))
+	for name, tc := range map[string]struct {
+		red         bool
+		err         error
+		code        int
+		out, errOut string
+	}{
+		"green":  {false, nil, 0, "noergler evals: done, run kept; nothing missed\n", ""},
+		"red":    {true, missed, 0, "noergler evals: done, run kept; missed 1 of 2: nil-deref; invented 1\n", ""},
+		"failed": {false, errors.New("no gateway"), 2, "", "noergler evals: no gateway\n"},
+	} {
+		var out, errOut strings.Builder
+		if code := evalsExit(&out, &errOut, tc.red, tc.err); code != tc.code || out.String() != tc.out || errOut.String() != tc.errOut {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, out.String(), errOut.String())
 		}
 	}
 }

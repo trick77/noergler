@@ -35,8 +35,9 @@ is neither stored nor logged, and the gateway must let it use the model.
 
 - A whole run is about one call per case, more with tool rounds. `-max-calls`
   (300 unless set) and `-max-usd` stop it; a stopped run keeps nothing.
-- A finished run, red ones included, is on the Evals page at once. Exit
-  codes are `cmd/evals`'.
+- A finished run, red ones included, is on the Evals page at once and exits 0;
+  the last line names the cases it missed. Exit 2 = it could not run, was
+  stopped, or has cases without an answer. Only `cmd/evals` exits 1 on red.
 - The okay below for expensive models is for runs on a laptop and by agents.
   On the instance the operator's typed command is the okay.
 

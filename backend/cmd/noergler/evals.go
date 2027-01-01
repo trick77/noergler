@@ -36,9 +36,11 @@ import (
 // Not a flag, which the process list and a shell history show, nor a
 // variable, which the image has no shell to set for one command.
 //
-// The exit code is cmd/evals': 0 as expected, 1 a red run (kept), 2 a run
-// that could not happen or was stopped (nothing kept), or that has cases
-// without an answer (kept).
+// The exit code says whether the run worked, not how the model scored: 0 a
+// complete run, red ones included (kept), 2 a run that could not happen or was
+// stopped (nothing kept), or that has cases without an answer (kept). Never 1,
+// unlike cmd/evals: exec reports that as a failed command, and a paid, kept
+// run read as a crash (user, 2027-01-01).
 func evalsCommand(args []string) int {
 	fs := flag.NewFlagSet("noergler evals", flag.ContinueOnError)
 	team := fs.String("team", "", "slug of the team whose settings the run uses, never its key (required)")
@@ -76,13 +78,20 @@ func evalsCommand(args []string) int {
 		}, *timeout)
 		return err
 	})
+	return evalsExit(os.Stdout, os.Stderr, red, err)
+}
+
+// evalsExit prints the run's last line and returns its exit code. On a red run
+// err is what the model got wrong, not a failure.
+func evalsExit(out, errOut io.Writer, red bool, err error) int {
 	switch {
 	case red:
-		fmt.Fprintln(os.Stderr, "noergler evals: "+err.Error())
-		return 1
+		_, _ = fmt.Fprintln(out, "noergler evals: done, run kept; "+strings.ReplaceAll(err.Error(), "\n", "; "))
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "noergler evals: "+err.Error())
+		_, _ = fmt.Fprintln(errOut, "noergler evals: "+err.Error())
 		return 2
+	default:
+		_, _ = fmt.Fprintln(out, "noergler evals: done, run kept; nothing missed")
 	}
 	return 0
 }

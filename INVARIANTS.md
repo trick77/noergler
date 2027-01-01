@@ -514,7 +514,7 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 
 ## Evals
 
-- Exit 1 = a seeded bug missed OR any finding on a clean control OR a
+- `cmd/evals` exit 1 = a seeded bug missed OR any finding on a clean control OR a
   blocking task no case asked for OR a kept `fixed` claim no case asked
   for (it resolves a live bug's thread) OR an earlier finding raised again
   (a case's `repeats`); two consecutive reds are the signal,
@@ -539,7 +539,9 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   instance run is in the log only.
 - The UI shows runs and starts none (user, 2026-12-30). An instance run is
   `noergler evals`, typed by the operator; its calls go to `eval_runs`,
-  never `review_runs` or `llm_calls`: they are in no cost figure.
+  never `review_runs` or `llm_calls`: they are in no cost figure. A complete
+  run exits 0, red or not, a failed one 2 (user, 2027-01-01): exec shows a 1
+  as a failed command, and a kept run read as a crash.
 - An instance run brings its own gateway key, on stdin: never a fallback to
   the team's (user, 2026-12-30), never a flag, never stored or logged.
 - `eval_runs.report` stays the exact bytes: the download is committed as it
