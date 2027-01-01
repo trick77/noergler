@@ -70,8 +70,8 @@ func TestEvals_ListsShippedAndInstanceRuns(t *testing.T) {
 	}
 }
 
-// A trial made after the team's repeats leads the list, marked, while the page
-// still opens on the team's newest run.
+// A trial made after the team's repeats leads the list, while the page still
+// opens on the team's newest run.
 func TestEvals_LaterTrialLeadsTheListButIsNotTheDefault(t *testing.T) {
 	h := newDashHarness(t)
 	at := time.Date(2099, 1, 1, 8, 0, 0, 0, time.UTC)
@@ -89,8 +89,8 @@ func TestEvals_LaterTrialLeadsTheListButIsNotTheDefault(t *testing.T) {
 	}
 	got := getEvals[evalsBody](t, h, "/api/dashboard/evals")
 	for i, want := range []string{"m-low", "m-high-run3", "m-high-run2", "m-high"} {
-		if r := got.Runs[i]; r.ID != "2099-01-01-"+want || r.Trial != (want == "m-low") || r.KeptAt == nil {
-			t.Errorf("run %d is %s (trial %v, kept at %v), want %s", i, r.ID, r.Trial, r.KeptAt, want)
+		if r := got.Runs[i]; r.ID != "2099-01-01-"+want || r.KeptAt == nil {
+			t.Errorf("run %d is %s (kept at %v), want %s", i, r.ID, r.KeptAt, want)
 		}
 	}
 	if first := got.Runs[0]; first.KeptAt != nil && *first.KeptAt != "2099-01-01T11:00:00Z" {
@@ -132,19 +132,27 @@ func TestEvals_ShippedRunMadeHereKeepsItsTime(t *testing.T) {
 	}
 }
 
-// A run without the screenshot cases has this release's corpus but not all of
-// it: marked, and still the default of a team whose model takes no images.
-func TestEvals_RunShortOfItsCorpusIsASelection(t *testing.T) {
+// A run without the screenshot cases is a selection, and stays one when a later
+// release has another corpus; it is still the default of a team whose model
+// takes no images.
+func TestEvals_BlindRunIsASelectionOnAnyCorpus(t *testing.T) {
 	h := newDashHarness(t)
-	h.st.evalRuns = []store.EvalRun{keptRun("2099-01-01-m-high.json", "")}
+	old := keptRun("2099-01-01-m-high.json", `,"Blind":5`)
+	old.Report = bytes.Replace(old.Report, []byte(evals.CorpusVersion()), []byte("another"), 1)
+	h.st.evalRuns = []store.EvalRun{old, keptRun("2099-01-02-m-high.json", `,"Blind":5`), keptRun("2099-01-03-m-high.json", `,"Partial":true`),
+		// Kept before Blind was recorded.
+		keptRun("2098-12-31-m-high.json", "")}
 	got := getEvals[evalsBody](t, h, "/api/dashboard/evals")
-	if r := got.Runs[0]; !r.Selection || !r.OnRelease || got.Default != r.ID {
-		t.Errorf("selection %v, on release %v, default %q", r.Selection, r.OnRelease, got.Default)
-	}
-	for _, r := range got.Runs[1:] {
-		if r.Selection && r.CorpusState != evalCurrent {
-			t.Errorf("%s of another corpus is called a selection", r.ID)
+	for _, r := range got.Runs[:4] {
+		if !r.Selection {
+			t.Errorf("%s (corpus %s) is no selection", r.ID, r.CorpusState)
 		}
+	}
+	if r := got.Runs[2]; r.CorpusState != evalOther {
+		t.Errorf("%s has corpus %s, want another", r.ID, r.CorpusState)
+	}
+	if got.Default != "2099-01-02-m-high" {
+		t.Errorf("default %q, want the whole run on the release", got.Default)
 	}
 }
 

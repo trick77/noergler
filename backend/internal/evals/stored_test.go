@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -48,6 +49,36 @@ func TestShippedRuns_EveryFileLoadsAndHasARow(t *testing.T) {
 	}
 	if rows := len(regexp.MustCompile(`(?m)^\| 20\d\d-`).FindAll(readme, -1)); rows != want {
 		t.Errorf("results/README.md has %d run rows for %d files", rows, want)
+	}
+}
+
+// A shipped run is partial exactly where its README row says "N of M": the page
+// tells full runs from selections by it, and the old files do not say.
+func TestShippedRuns_PartialAsTheREADMESays(t *testing.T) {
+	t.Parallel()
+	readme, err := os.ReadFile("results/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile(`(?m)^\| (20\d\d-\d\d-\d\d) \| ([^|]+) \| ([^|]+) \| (\d+) of \d+ `)
+	want, got := map[string]int{}, map[string]int{}
+	for _, m := range row.FindAllStringSubmatch(string(readme), -1) {
+		want[strings.Join(m[1:], " ")]++
+	}
+	listed := 0
+	for _, r := range shippedRuns(t) {
+		if r.Partial {
+			got[fmt.Sprintf("%s %s %s %d", r.Date.Format(time.DateOnly), r.Model, r.Effort, len(r.Results))]++
+		}
+		if oldSelections[r.ID] {
+			listed++
+		}
+	}
+	if len(want) == 0 || !maps.Equal(got, want) {
+		t.Errorf("partial runs %v, the README says %v", got, want)
+	}
+	if listed != len(oldSelections) {
+		t.Errorf("%d of %d old selections name a shipped run", listed, len(oldSelections))
 	}
 }
 

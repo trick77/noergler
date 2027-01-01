@@ -608,8 +608,6 @@ export interface EvalRun {
   /** Ran only some of its corpus' cases. */
   selection: boolean;
   draft: boolean;
-  /** At a model or level its team is not on. */
-  trial: boolean;
   tools: boolean;
   seconds: number | null;
   cost_usd: string | null;

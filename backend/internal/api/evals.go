@@ -72,13 +72,13 @@ type evalRunBody struct {
 	// OnRelease: a whole run of exactly what this release ships.
 	OnRelease bool `json:"on_release"`
 	// Selection: it ran only some of its corpus' cases, by choice (Partial) or
-	// because the model takes no images. The latter is still all the model can
+	// because the model takes no images (RunInfo.Blind). The latter is still all the model can
 	// run, so it counts as whole for OnRelease and the default.
 	Selection bool `json:"selection"`
 	Partial   bool `json:"-"`
 	Draft     bool `json:"draft"`
-	// Trial: at a model or level its team is not on.
-	Trial bool `json:"trial"`
+	// Trial: at a model or level its team is not on. For the default run alone.
+	Trial bool `json:"-"`
 	Tools bool `json:"tools"`
 	// Seconds is null on runs that did not record it, CostUSD when a call
 	// went unpriced.
@@ -363,7 +363,9 @@ func newEvalRunBody(r evalRun, cases int) evalRunBody {
 		Partial: r.Partial, Draft: r.Draft, Trial: r.Trial, Tools: r.Tools,
 		CostUSD: usd(r.CostNanoUSD), Tally: evalTallyBody(r.Tally()),
 	}
-	b.Selection = b.Partial || (b.CorpusState == evalCurrent && b.Tally.Cases < cases)
+	// Up to 0.3.99 a run did not record Blind: its size tells, as long as its
+	// corpus is the shipped one.
+	b.Selection = r.Partial || r.Blind > 0 || (b.CorpusState == evalCurrent && b.Tally.Cases < cases)
 	b.OnRelease = b.CorpusState == evalCurrent && b.PromptState == evalCurrent && !b.Partial && !b.Draft
 	if r.Seconds > 0 {
 		b.Seconds = &r.Seconds

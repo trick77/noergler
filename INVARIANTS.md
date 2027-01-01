@@ -554,7 +554,8 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
 - Runs are listed by day, then `created_at`, never by number across models:
   the number counts per model and level, so a later first run of another
   model sank below repeats and read as missing (user, 2027-01-01). A trial
-  is marked, never the run the page opens on.
+  is never the run the page opens on, and carries no mark (user,
+  2027-01-01: "unnötig").
 - Shipped runs load on the page's first request, never at boot. What a file
   does not record shows as not recorded, never as zero.
 - Every figure of a run comes from `evals.TallyOf`, never counted in the API

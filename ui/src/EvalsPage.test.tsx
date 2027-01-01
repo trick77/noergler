@@ -41,7 +41,6 @@ const run = (id: string, over: Partial<EvalRun> = {}): EvalRun => ({
   on_release: false,
   selection: false,
   draft: false,
-  trial: false,
   tools: false,
   seconds: null,
   cost_usd: null,
@@ -174,8 +173,8 @@ describe("EvalsPage", () => {
     await screen.findByText("nil-deref");
   });
 
-  it("marks a trial, dates it to the minute and is silent on a selection", async () => {
-    const trial = run("trial", {
+  it("dates a run to the minute and is silent on a selection", async () => {
+    const newest = run("newest", {
       origin: "instance",
       date: "2027-01-01",
       // No zone: the same wall time wherever the test runs.
@@ -184,15 +183,12 @@ describe("EvalsPage", () => {
       corpus_state: "current",
       prompt_state: "current",
       selection: true,
-      trial: true,
     });
-    serve(evals({ runs: [trial, ...evals().runs] }));
+    serve(evals({ runs: [newest, ...evals().runs] }));
     render(<EvalsPage />);
     await screen.findByText("nil-deref");
     const [, first, second] = screen.getAllByRole("row");
     expect(second).toHaveAttribute("aria-current", "true");
-    expect(within(second).queryByText("Trial")).toBeNull();
-    expect(within(first).getByText("Trial")).toBeInTheDocument();
     expect(within(first).getByText("Selection")).toBeInTheDocument();
     fireEvent.click(first);
     expect(
@@ -200,6 +196,50 @@ describe("EvalsPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/the run shown/i)).toBeNull();
     await screen.findByText("nil-deref");
+  });
+
+  it("filters the table by size and origin, never the run shown", async () => {
+    const some = run("some", { origin: "instance", selection: true });
+    serve(evals({ runs: [...evals().runs, some] }));
+    render(<EvalsPage />);
+    await screen.findByText("nil-deref");
+    const size = within(screen.getByRole("group", { name: "Cases run" }));
+    const origin = within(screen.getByRole("group", { name: "Origin" }));
+    const rows = () => screen.queryAllByRole("row").slice(1).length;
+    expect(screen.getByText("3 in all")).toBeInTheDocument();
+
+    fireEvent.click(size.getByRole("button", { name: "Full" }));
+    expect(rows()).toBe(2);
+    fireEvent.click(origin.getByRole("button", { name: "Shipped" }));
+    expect(rows()).toBe(1);
+    expect(screen.getByText("1 of 3")).toBeInTheDocument();
+    expect(window.location.search).toBe("?size=full&origin=shipped");
+    // "here" left the table and is still the run below it.
+    expect(
+      screen.getByText("some-model High, run 1 of 30.12.2026"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(size.getByRole("button", { name: "Selection" }));
+    expect(rows()).toBe(0);
+    expect(
+      screen.getByText("No run matches these filters"),
+    ).toBeInTheDocument();
+    fireEvent.click(size.getByRole("button", { name: "All runs" }));
+    fireEvent.click(origin.getByRole("button", { name: "All origins" }));
+    expect(rows()).toBe(3);
+    expect(window.location.search).toBe("");
+  });
+
+  it("reads the filters from the URL and ignores one it does not know", async () => {
+    window.history.replaceState({}, "", "/evals?size=nope&origin=instance");
+    serve(evals());
+    render(<EvalsPage />);
+    await screen.findByText("nil-deref");
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All runs" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("opens a case to its miss and its marked lines", async () => {
