@@ -172,9 +172,11 @@ func (d Deps) verifyForwarder(ctx context.Context, slug, name string, enabled bo
 
 // NewLLM is the team's started gateway client, as its reviews use it. The
 // evals command builds the same one, so a run on the instance scores the
-// client production has. env nil is the process environment.
-func NewLLM(ctx context.Context, app *config.App, team *config.Team, log *slog.Logger, env func(string) (string, bool)) (*inference.Client, error) {
+// client production has, but for fresh (inference.Options.FreshAnswers), which
+// only the evals set. env nil is the process environment.
+func NewLLM(ctx context.Context, app *config.App, team *config.Team, log *slog.Logger, env func(string) (string, bool), fresh bool) (*inference.Client, error) {
 	llm, err := inference.New(inference.Options{
+		FreshAnswers:    fresh,
 		Model:           team.LLM.Model,
 		ReasoningEffort: team.LLM.ReasoningEffort,
 		APIKey:          team.LLM.APIKey,
@@ -210,7 +212,7 @@ func NewLLM(ctx context.Context, app *config.App, team *config.Team, log *slog.L
 // take the instance down, which is why this returns a reason rather than an
 // error. opened is the team's own accounts, nil for none.
 func Start(ctx context.Context, app *config.App, team *config.Team, d Deps, opened map[Kind]Opened) (*Runtime, string) {
-	llm, err := NewLLM(ctx, app, team, d.Log, d.Env)
+	llm, err := NewLLM(ctx, app, team, d.Log, d.Env, false)
 	if err != nil {
 		return nil, fmt.Sprintf("LLM check failed: %v", err)
 	}

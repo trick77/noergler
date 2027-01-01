@@ -164,7 +164,7 @@ func runEvals(log *slog.Logger, slug string, choice evalLLM, r evals.InstanceRun
 	// A copy with the run's key: the client never sees the team's.
 	own := *team
 	own.LLM = choice.over(team.LLM, app.LLM)
-	llm, err := teams.NewLLM(ctx, app, &own, log, nil)
+	llm, err := teams.NewLLM(ctx, app, &own, log, nil, true)
 	if err != nil && own.LLM.Model != team.LLM.Model {
 		// llmwire asks for a vendor key when the gateway has no such model.
 		return false, fmt.Errorf("-model %s (the gateway serves what LLMWIRE_LITELLM_MODELS lists): %w", own.LLM.Model, err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -252,6 +253,41 @@ func TestStartupResponsesProfileTakesTools(t *testing.T) {
 	}
 	if f.gotChat != 1 || !strings.HasSuffix(f.lastChatPath, "/responses") {
 		t.Errorf("ping ran %d times on %q, want once on /responses", f.gotChat, f.lastChatPath)
+	}
+}
+
+// An eval's calls skip LiteLLM's response cache on both protocols, and a
+// review's body never carries the field.
+func TestFreshAnswersSkipsTheResponseCache(t *testing.T) {
+	const alias = "gateway-alias"
+	for _, model := range []string{testProfile, llmwiretest.ResponsesModel} {
+		for _, fresh := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s fresh=%v", model, fresh), func(t *testing.T) {
+				f := &fakeGateway{}
+				srv := f.start(t, alias)
+				c := newTestClient(t, srv, alias, onModel(srv, model, alias), func(o *Options) { o.FreshAnswers = fresh })
+				if err := c.Startup(context.Background()); err != nil {
+					t.Fatalf("Startup: %v", err)
+				}
+				c.Review(context.Background(), ReviewRequest{Prompt: "p"})
+				if len(f.chatRequests) != 2 {
+					t.Fatalf("%d calls, want the ping and the review", len(f.chatRequests))
+				}
+				for i, raw := range f.chatRequests {
+					var body map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &body); err != nil {
+						t.Fatal(err)
+					}
+					want := ""
+					if fresh {
+						want = `{"no-cache":true}`
+					}
+					if got := string(body["cache"]); got != want {
+						t.Errorf("call %d: cache = %q, want %q", i, got, want)
+					}
+				}
+			})
+		}
 	}
 }
 
