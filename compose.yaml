@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     environment:
       TZ: ${TIMEZONE}
       POSTGRES_USER: noergler
