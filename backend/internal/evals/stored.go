@@ -31,6 +31,9 @@ type StoredRun struct {
 	// that pair, from 1.
 	Date   time.Time
 	Number int
+	// KeptAt is when the instance kept the run, zero on one it did not make:
+	// the file does not say.
+	KeptAt time.Time
 	// Raw is the file as recorded.
 	Raw []byte
 }
@@ -59,11 +62,15 @@ var ShippedRuns = sync.OnceValues(func() ([]StoredRun, error) {
 	return out, nil
 })
 
-// SortRuns puts the newest run first, by day and number: by file name
-// "-run10" would come before "-run2", and the day's first after both.
+// SortRuns puts the newest run first: by day, then by when it was kept. The
+// number counts per pair, so across models it says nothing about time: a
+// pair's fourth run of a day would stand over another's first, made later. It
+// orders only what has no time, runs made elsewhere, below the day's kept ones;
+// by file name "-run10" would come before "-run2".
 func SortRuns(runs []StoredRun) {
 	slices.SortFunc(runs, func(a, b StoredRun) int {
-		return cmp.Or(b.Date.Compare(a.Date), cmp.Compare(b.Number, a.Number), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(b.Date.Compare(a.Date), b.KeptAt.Compare(a.KeptAt),
+			cmp.Compare(b.Number, a.Number), cmp.Compare(a.ID, b.ID))
 	})
 }
 

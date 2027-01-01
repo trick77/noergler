@@ -17,13 +17,13 @@ func (s *Store) InsertEvalRun(ctx context.Context, name string, report []byte) (
 
 // EvalRuns are the runs made on this instance, by name.
 func (s *Store) EvalRuns(ctx context.Context) ([]EvalRun, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name, report FROM eval_runs ORDER BY name`)
+	rows, err := s.pool.Query(ctx, `SELECT name, report, created_at FROM eval_runs ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (EvalRun, error) {
 		var r EvalRun
-		err := row.Scan(&r.Name, &r.Report)
+		err := row.Scan(&r.Name, &r.Report, &r.CreatedAt)
 		return r, err
 	})
 }

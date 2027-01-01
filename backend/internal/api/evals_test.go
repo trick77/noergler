@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/noergler/internal/evals"
 	"github.com/trick77/noergler/internal/prompts"
@@ -69,6 +70,84 @@ func TestEvals_ListsShippedAndInstanceRuns(t *testing.T) {
 	}
 }
 
+// A trial made after the team's repeats leads the list, marked, while the page
+// still opens on the team's newest run.
+func TestEvals_LaterTrialLeadsTheListButIsNotTheDefault(t *testing.T) {
+	h := newDashHarness(t)
+	at := time.Date(2099, 1, 1, 8, 0, 0, 0, time.UTC)
+	for i, name := range []string{"m-high", "m-high-run2", "m-high-run3", "m-low"} {
+		extra := ""
+		if name == "m-low" {
+			extra = `,"Trial":true`
+		}
+		run := keptRun("2099-01-01-"+name+".json", extra)
+		if name == "m-low" {
+			run.Report = bytes.Replace(run.Report, []byte(`"high"`), []byte(`"low"`), 1)
+		}
+		run.CreatedAt = at.Add(time.Duration(i) * time.Hour)
+		h.st.evalRuns = append(h.st.evalRuns, run)
+	}
+	got := getEvals[evalsBody](t, h, "/api/dashboard/evals")
+	for i, want := range []string{"m-low", "m-high-run3", "m-high-run2", "m-high"} {
+		if r := got.Runs[i]; r.ID != "2099-01-01-"+want || r.Trial != (want == "m-low") || r.KeptAt == nil {
+			t.Errorf("run %d is %s (trial %v, kept at %v), want %s", i, r.ID, r.Trial, r.KeptAt, want)
+		}
+	}
+	if first := got.Runs[0]; first.KeptAt != nil && *first.KeptAt != "2099-01-01T11:00:00Z" {
+		t.Errorf("kept at %s", *first.KeptAt)
+	}
+	if last := got.Runs[len(got.Runs)-1]; last.Origin != evalShipped || last.KeptAt != nil {
+		t.Errorf("%s is %s, kept at %v; a shipped run has no time", last.ID, last.Origin, last.KeptAt)
+	}
+	if got.Default != "2099-01-01-m-high-run3" {
+		t.Errorf("default %q, want the team's newest", got.Default)
+	}
+}
+
+// A run made here and shipped since keeps its time: committing a day's runs
+// must not put them back in the order of their numbers.
+func TestEvals_ShippedRunMadeHereKeepsItsTime(t *testing.T) {
+	h := newDashHarness(t)
+	const day = "2026-11-19-mimo-v2.6-pro-high"
+	at := time.Date(2026, 11, 19, 23, 0, 0, 0, time.UTC)
+	for _, r := range shipped(t) {
+		if r.ID == day {
+			h.st.evalRuns = []store.EvalRun{{Name: day + ".json", Report: r.Raw, CreatedAt: at}}
+		}
+	}
+	got := getEvals[evalsBody](t, h, "/api/dashboard/evals")
+	for _, r := range got.Runs {
+		if r.Date != "2026-11-19" {
+			continue
+		}
+		if r.ID != day || r.Origin != evalShipped || r.KeptAt == nil || *r.KeptAt != "2026-11-19T23:00:00Z" {
+			t.Errorf("the day's first is %s, %s, kept at %v; want the one made here", r.ID, r.Origin, r.KeptAt)
+		}
+		break
+	}
+	for _, r := range shipped(t) {
+		if !r.KeptAt.IsZero() {
+			t.Errorf("the shared shipped run %s was written to", r.ID)
+		}
+	}
+}
+
+// A run without the screenshot cases has this release's corpus but not all of
+// it: marked, and still the default of a team whose model takes no images.
+func TestEvals_RunShortOfItsCorpusIsASelection(t *testing.T) {
+	h := newDashHarness(t)
+	h.st.evalRuns = []store.EvalRun{keptRun("2099-01-01-m-high.json", "")}
+	got := getEvals[evalsBody](t, h, "/api/dashboard/evals")
+	if r := got.Runs[0]; !r.Selection || !r.OnRelease || got.Default != r.ID {
+		t.Errorf("selection %v, on release %v, default %q", r.Selection, r.OnRelease, got.Default)
+	}
+	for _, r := range got.Runs[1:] {
+		if r.Selection && r.CorpusState != evalCurrent {
+			t.Errorf("%s of another corpus is called a selection", r.ID)
+		}
+	}
+}
+
 func TestEvals_DefaultIsTheNewestWhenNoneIsOnTheRelease(t *testing.T) {
 	runs := []evalRunBody{{ID: "two cases", Partial: true}}
 	if got := defaultEvalRun(runs); got != "two cases" {
@@ -79,7 +158,7 @@ func TestEvals_DefaultIsTheNewestWhenNoneIsOnTheRelease(t *testing.T) {
 		t.Errorf("default %q, want the newest whole run", got)
 	}
 	runs = append(runs, evalRunBody{ID: "incomplete", Origin: evalInstance, OnRelease: true, Tally: evalTallyBody{Incomplete: 1}},
-		evalRunBody{ID: "trial", Origin: evalInstance, OnRelease: true, trial: true},
+		evalRunBody{ID: "trial", Origin: evalInstance, OnRelease: true, Trial: true},
 		evalRunBody{ID: "shipped", Origin: evalShipped, OnRelease: true})
 	if got := defaultEvalRun(runs); got != "shipped" {
 		t.Errorf("default %q, want the shipped run on the release", got)
