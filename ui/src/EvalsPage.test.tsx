@@ -198,6 +198,26 @@ describe("EvalsPage", () => {
     await screen.findByText("nil-deref");
   });
 
+  it("explains a tile behind its (i) and says which way is good", async () => {
+    serve(evals());
+    const { container } = render(<EvalsPage />);
+    await screen.findByText("nil-deref");
+    const text = (tile: string) => {
+      const button = screen.getByRole("button", { name: `About ${tile}` });
+      const id = button.getAttribute("popovertarget")!;
+      return container.ownerDocument.getElementById(id)!.textContent;
+    };
+    expect(text("Controls clean")).toMatch(/Higher is better\.$/);
+    for (const tile of ["Extra findings", "Dropped by validation"])
+      expect(text(tile)).toMatch(/Lower is better\.$/);
+    for (const tile of [
+      "False tasks",
+      "Wrongly reported fixed",
+      "Repeated findings",
+    ])
+      expect(text(tile)).toMatch(/0 is the goal\.$/);
+  });
+
   it("filters the table by size and origin, never the run shown", async () => {
     const some = run("some", { origin: "instance", selection: true });
     serve(evals({ runs: [...evals().runs, some] }));

@@ -32,6 +32,7 @@ export const en = {
       "Could not load {{what}}. The instance may be starting, or the database may be unreachable.",
     unpriced: "unpriced",
     code: "Code: {{code}}",
+    about: "About {{what}}",
     never: "never",
     justNow: "just now",
     refreshFailing: "Refresh failing. Showing the reading from {{ago}}.",
@@ -785,6 +786,24 @@ export const en = {
       falseFixed: "Wrongly reported fixed",
       repeated: "Repeated findings",
       incomplete: "Without an answer",
+    },
+    // What a tile counts, as evals.TallyOf does, and which way is good.
+    higher: "Higher is better.",
+    lower: "Lower is better.",
+    zero: "Lower is better, 0 is the goal.",
+    info: {
+      controls:
+        "Controls are cases where the right review has no finding. This counts those that got none.",
+      extra:
+        "Findings that match no seeded bug. On a control each is a false alarm. On other cases it can be a real point the case did not plan for, so read it before judging.",
+      dropped:
+        "Findings noergler's validation refused, mostly because the quoted code is not in the file. They would never reach a PR and are not scored. A correct finding can be lost this way.",
+      falseTasks:
+        "Findings raised as a blocking task where the case has no such rule violation. On a PR each would hold up the merge for no reason.",
+      falseFixed:
+        "Earlier findings the model called fixed although they are not. On a PR that resolves the thread of a live bug.",
+      repeated:
+        "Earlier findings the model raised again although the PR already has them.",
     },
     show: "Show",
     deviations: "Deviations",

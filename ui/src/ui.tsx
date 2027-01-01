@@ -1,7 +1,14 @@
 // The small shared vocabulary. Class strings are hoisted to named consts
 // rather than wrapped in components where a component would add nothing: the
 // page reads as markup, and a change lands in one place.
-import type { KeyboardEvent, ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ago, prUrl, severityTone, severityWord, type Tone } from "./format";
 import { setLanguage, type UiLanguage } from "./i18n";
@@ -388,8 +395,74 @@ export function Tiles({
   );
 }
 
+/** Info is an (i) after a label, its text in a popover: a click, so it works
+ *  on a phone, where a title attribute shows nothing. The browser's own
+ *  popover: it lies over everything (Tiles clips), closes on Escape and on a
+ *  click elsewhere, and only one is open at a time. */
+function Info({ about, children }: { about: string; children: ReactNode }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  const width = 288;
+  // On the side of the button with more room, and never past the window's
+  // edge: a text longer than that room scrolls in its box.
+  const place = () => {
+    const at = button.current!.getBoundingClientRect();
+    const s = box.current!.style;
+    const left = Math.min(at.left, window.innerWidth - width - 8);
+    s.left = `${Math.max(8, left)}px`;
+    const below = window.innerHeight - at.bottom;
+    const above = at.top > below;
+    s.maxHeight = `${Math.max(at.top, below) - 14}px`;
+    s.top = above ? "auto" : `${at.bottom + 6}px`;
+    s.bottom = above ? `${window.innerHeight - at.top + 6}px` : "auto";
+  };
+  // It is placed once, so it goes when the page moves under it.
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const hide = (e: Event) => {
+      if (e.target !== box.current) box.current?.hidePopover();
+    };
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [open]);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        popoverTarget={id}
+        aria-label={t("common.about", { what: about })}
+        className="ml-1.5 inline-grid h-[15px] w-[15px] place-items-center rounded-full align-middle text-muted ring-1 ring-elevated-border ring-inset hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <span aria-hidden className="font-serif text-[10.5px] leading-none">
+          i
+        </span>
+      </button>
+      <span
+        ref={box}
+        id={id}
+        popover="auto"
+        onBeforeToggle={(e) => e.newState === "open" && place()}
+        onToggle={(e) => setOpen(e.newState === "open")}
+        style={{ width }}
+        className="fixed m-0 overflow-y-auto rounded-ui border border-elevated-border bg-elevated px-3.5 py-3 text-[13px] leading-normal text-ink-dim shadow-panel"
+      >
+        {children}
+      </span>
+    </>
+  );
+}
+
 export function Tile({
   label,
+  info,
   value,
   note,
   warn,
@@ -397,6 +470,8 @@ export function Tile({
   children,
 }: {
   label: string;
+  /** What the figure counts and which way is good, behind an (i). */
+  info?: ReactNode;
   value: ReactNode;
   note?: string;
   /** Something about the value that needs a look (runs left unpriced):
@@ -410,7 +485,10 @@ export function Tile({
   // element, which is how the label names it.
   return (
     <div className="relative min-w-0 border-r border-b border-border px-3.5 py-3">
-      <div className={fieldLabel + (aside ? " pr-14" : "")}>{label}</div>
+      <div className={fieldLabel + (aside ? " pr-14" : "")}>
+        {label}
+        {info && <Info about={label}>{info}</Info>}
+      </div>
       <div className="mt-1 font-serif text-[21px] leading-tight tabular-nums text-ink sm:text-[26px]">
         {value}
         {note && (

@@ -280,6 +280,23 @@ function PickedRun({ run }: { run: EvalRun }) {
   ]
     .filter(Boolean)
     .join(", ");
+  const info = (
+    what:
+      | "controls"
+      | "extra"
+      | "dropped"
+      | "falseTasks"
+      | "falseFixed"
+      | "repeated",
+    good: "higher" | "lower" | "zero",
+  ) => (
+    <>
+      {t(`evals.info.${what}`)}
+      <span className="mt-1.5 block font-medium text-ink">
+        {t(`evals.${good}`)}
+      </span>
+    </>
+  );
   return (
     <>
       <Card
@@ -309,18 +326,36 @@ function PickedRun({ run }: { run: EvalRun }) {
           />
           <Tile
             label={t("evals.tile.controls")}
+            info={info("controls", "higher")}
             value={num(y.controls_clean)}
             note={of(y.controls)}
           />
           <Tile
             label={t("evals.tile.extra")}
+            info={info("extra", "lower")}
             value={num(y.extra)}
             note={t("evals.onControls", { n: y.control_extra })}
           />
-          <Tile label={t("evals.tile.dropped")} value={num(y.dropped)} />
-          <Tile label={t("evals.tile.falseTasks")} value={num(y.false_tasks)} />
-          <Tile label={t("evals.tile.falseFixed")} value={num(y.false_fixed)} />
-          <Tile label={t("evals.tile.repeated")} value={num(y.repeated)} />
+          <Tile
+            label={t("evals.tile.dropped")}
+            info={info("dropped", "lower")}
+            value={num(y.dropped)}
+          />
+          <Tile
+            label={t("evals.tile.falseTasks")}
+            info={info("falseTasks", "zero")}
+            value={num(y.false_tasks)}
+          />
+          <Tile
+            label={t("evals.tile.falseFixed")}
+            info={info("falseFixed", "zero")}
+            value={num(y.false_fixed)}
+          />
+          <Tile
+            label={t("evals.tile.repeated")}
+            info={info("repeated", "zero")}
+            value={num(y.repeated)}
+          />
           <Tile label={t("evals.tile.incomplete")} value={num(y.incomplete)} />
         </Tiles>
       </Card>
