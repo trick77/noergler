@@ -611,6 +611,9 @@ export interface EvalRun {
   tools: boolean;
   seconds: number | null;
   cost_usd: string | null;
+  cost_per_case_usd: string | null;
+  /** Null on a run that recorded no tokens. */
+  output_per_case: number | null;
   tally: EvalTally;
 }
 

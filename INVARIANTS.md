@@ -558,8 +558,15 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   2027-01-01: "unnötig").
 - Shipped runs load on the page's first request, never at boot. What a file
   does not record shows as not recorded, never as zero.
-- Every figure of a run comes from `evals.TallyOf`, never counted in the API
-  or the browser: two figures side by side must come from one rule.
+- Every figure of a run comes from `evals.TallyOf` (per case: `Score`), never
+  counted in the API or the browser: two figures side by side must come from
+  one rule.
+- What a run used is shown per case: cost, at four decimals instead of cents
+  (a cheap model's would read 0.00), and output tokens, both of
+  the scored attempt alone (production never redraws). No score like bugs
+  per token (user, 2027-01-01): it rewards a model that thinks less and
+  misses more, and hides false alarms. Vendors count tokens differently, so
+  they compare within one model only.
 
 ## llmwire
 

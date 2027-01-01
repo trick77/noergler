@@ -77,6 +77,32 @@ type Tally struct {
 // Tally adds up the run's cases.
 func (s Score) Tally() Tally { return TallyOf(s.Results) }
 
+// CostPerCase is the run's cost over its cases, nil when a case went unpriced.
+func (s Score) CostPerCase() *int64 {
+	if s.CostNanoUSD == nil || len(s.Results) == 0 {
+		return nil
+	}
+	n := *s.CostNanoUSD / int64(len(s.Results))
+	return &n
+}
+
+// OutputPerCase is the output tokens over the run's cases, nil when a case
+// recorded none: a mean over the others would pass for the whole run's.
+func (s Score) OutputPerCase() *int64 {
+	if len(s.Results) == 0 {
+		return nil
+	}
+	var sum int64
+	for _, r := range s.Results {
+		if r.Tokens == nil {
+			return nil
+		}
+		sum += r.Tokens.Output
+	}
+	n := sum / int64(len(s.Results))
+	return &n
+}
+
 // TallyOf adds up cases.
 func TallyOf(results []Result) Tally {
 	var t Tally

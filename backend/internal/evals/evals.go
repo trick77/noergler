@@ -371,6 +371,12 @@ type Match struct {
 	Why string
 }
 
+// Tokens is a review's usage as the endpoint counted it. Cached is part of
+// Input, reasoning part of Output.
+type Tokens struct {
+	Input, Cached, Output int64
+}
+
 // Result is one case's outcome.
 type Result struct {
 	Case     string
@@ -428,6 +434,10 @@ type Result struct {
 	// CostNanoUSD is the review's cost, all its rounds together; nil when any
 	// of them went unpriced. Set by Run: a Sample carries its own Cost.
 	CostNanoUSD *int64 `json:",omitempty"`
+	// Tokens is what the same rounds used, nil when one of them went
+	// unreported and on runs up to 0.3.100. Like the cost it is the scored
+	// attempt's alone: production never redraws.
+	Tokens *Tokens `json:",omitempty"`
 	// Err is excluded from JSON: encoding/json renders an error as {}, so a
 	// committed report would record THAT a case failed but not why, making a
 	// 401 and a timeout look identical in history. ErrMsg carries the kind of
@@ -683,7 +693,22 @@ func reviewCase(ctx context.Context, client Reviewer, c Case, assembled inferenc
 		res.Questions, res.QuestionsOverCap, res.QuestionsOutOfBand = scoreQuestions(c, qs, idx, res.Matches)
 	}
 	res.Blocking, res.FalseTasks = scoreBlocking(res.Matches, res.Findings, c.BlockingRules)
+	res.Tokens = tokensOf(out)
 	return res, out.Cost
+}
+
+// tokensOf is nil unless the review went through and every round reported its
+// output: a sum over some of them would pass for the whole review's.
+func tokensOf(out inference.ReviewResult) *Tokens {
+	if out.Err != nil || len(out.Rounds) == 0 {
+		return nil
+	}
+	for _, r := range out.Rounds {
+		if r.CompletionTokens == 0 {
+			return nil
+		}
+	}
+	return &Tokens{Input: out.Cost.PromptTokens, Cached: out.Cost.CachedTokens, Output: out.Cost.CompletionTokens}
 }
 
 // BlockingClaim is one finding's blocking claim and what production makes

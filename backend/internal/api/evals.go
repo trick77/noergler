@@ -82,9 +82,13 @@ type evalRunBody struct {
 	Tools bool `json:"tools"`
 	// Seconds is null on runs that did not record it, CostUSD when a call
 	// went unpriced.
-	Seconds *float64      `json:"seconds"`
-	CostUSD *string       `json:"cost_usd"`
-	Tally   evalTallyBody `json:"tally"`
+	Seconds *float64 `json:"seconds"`
+	CostUSD *string  `json:"cost_usd"`
+	// Per case, so runs of different size compare. Six decimals: a case costs
+	// a fraction of a cent. Output is null on runs that did not record tokens.
+	CostPerCaseUSD *string       `json:"cost_per_case_usd"`
+	OutputPerCase  *int64        `json:"output_per_case"`
+	Tally          evalTallyBody `json:"tally"`
 }
 
 type evalTallyBody struct {
@@ -361,7 +365,8 @@ func newEvalRunBody(r evalRun, cases int) evalRunBody {
 		Corpus: r.Corpus, CorpusState: evalState(r.Corpus, evals.CorpusVersion()),
 		Prompt: r.Prompt, PromptState: evalState(r.Prompt, evals.PromptVersion(prompts.Review)),
 		Partial: r.Partial, Draft: r.Draft, Trial: r.Trial, Tools: r.Tools,
-		CostUSD: usd(r.CostNanoUSD), Tally: evalTallyBody(r.Tally()),
+		CostUSD: usd(r.CostNanoUSD), CostPerCaseUSD: usd6(r.CostPerCase()), OutputPerCase: r.OutputPerCase(),
+		Tally: evalTallyBody(r.Tally()),
 	}
 	// Up to 0.3.99 a run did not record Blind: its size tells, as long as its
 	// corpus is the shipped one.

@@ -777,6 +777,7 @@ export const en = {
     download: "Download run.json",
     of: "of {{n}}",
     onControls: "{{n}} on controls",
+    perCase: "$ per case",
     tile: {
       caught: "Seeded bugs caught",
       controls: "Controls clean",
@@ -786,12 +787,16 @@ export const en = {
       falseFixed: "Wrongly reported fixed",
       repeated: "Repeated findings",
       incomplete: "Without an answer",
+      output: "Output tokens per case",
     },
     // What a tile counts, as evals.TallyOf does, and which way is good.
     higher: "Higher is better.",
     lower: "Lower is better.",
     zero: "Lower is better, 0 is the goal.",
+    cheaper: "Lower is cheaper, not better.",
     info: {
+      output:
+        "What the model thought and wrote, averaged over the cases. Where a case had to be repeated, only the scored attempt counts. Providers count tokens differently, so compare runs of one model. Runs up to 0.3.100 did not record it.",
       controls:
         "Controls are cases where the right review has no finding. This counts those that got none.",
       extra:

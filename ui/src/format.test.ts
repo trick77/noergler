@@ -5,6 +5,7 @@ import {
   compact,
   duration,
   money,
+  moneyFine,
   moneyTick,
   outcomeTitle,
   outcomeTone,
@@ -74,6 +75,15 @@ describe("money", () => {
     expect(money("1.005")).toBe("$1.01");
     expect(money("9.995")).toBe("$10.00");
     expect(money("0.015")).toBe("$0.02");
+  });
+});
+
+describe("moneyFine", () => {
+  it("keeps four decimals, rounded on the digits", () => {
+    expect(moneyFine("0.001362")).toBe("$0.0014");
+    expect(moneyFine("0.023850")).toBe("$0.0239");
+    expect(moneyFine("1.999950")).toBe("$2.0000");
+    expect(moneyFine(null)).toBe("unpriced");
   });
 });
 
