@@ -26,6 +26,7 @@ export const de = {
       "Konnte {{what}} nicht laden. Die Instanz startet vielleicht gerade, oder die Datenbank ist nicht erreichbar.",
     unpriced: "nicht bepreist",
     code: "Code: {{code}}",
+    about: "Erklärung zu {{what}}",
     never: "nie",
     justNow: "gerade eben",
     refreshFailing:
@@ -773,6 +774,23 @@ export const de = {
       falseFixed: "Falsch als behoben gemeldet",
       repeated: "Wiederholte Befunde",
       incomplete: "Ohne Antwort",
+    },
+    higher: "Höher ist besser.",
+    lower: "Tiefer ist besser.",
+    zero: "Tiefer ist besser, 0 ist das Ziel.",
+    info: {
+      controls:
+        "Kontrollen sind Fälle, bei denen das richtige Review keinen Befund hat. Gezählt werden die, die keinen bekamen.",
+      extra:
+        "Befunde, die zu keinem eingebauten Bug passen. Auf einer Kontrolle ist jeder ein Fehlalarm. Bei anderen Fällen kann es ein echter Punkt sein, den der Fall nicht vorsah, also vor dem Urteil lesen.",
+      dropped:
+        "Befunde, die noerglers Prüfung ablehnte, meist weil der zitierte Code nicht in der Datei steht. Sie kämen nie in einen PR und werden nicht gewertet. So kann auch ein richtiger Befund verloren gehen.",
+      falseTasks:
+        "Befunde, die als blockierender Task gemeldet wurden, obwohl der Fall keinen solchen Regelverstoss hat. Im PR würde jeder den Merge grundlos aufhalten.",
+      falseFixed:
+        "Frühere Befunde, die das Modell als behoben meldete, obwohl sie es nicht sind. Im PR schliesst das den Thread eines noch vorhandenen Bugs.",
+      repeated:
+        "Frühere Befunde, die das Modell nochmals meldete, obwohl der PR sie schon hat.",
     },
     show: "Anzeigen",
     deviations: "Abweichungen",
