@@ -325,7 +325,7 @@ func TestRun_RepoCaseWithoutToolsIsAMiss(t *testing.T) {
 	opt := baseOptions(t, client)
 	opt.only = "callee-definition-nil-nil,clean-callee-definition"
 	missed, err := run(context.Background(), opt)
-	if err == nil || !missed || !strings.Contains(err.Error(), "missed 1 of 1") {
+	if err == nil || !missed || !strings.Contains(err.Error(), "missed 1 of 1 seeded bug(s): callee-definition-nil-nil") {
 		t.Fatalf("run = (%v, %v), want the seeded one missed", missed, err)
 	}
 	if out := opt.stdout.(*strings.Builder).String(); !strings.Contains(out, "2 case(s), tools off") || strings.Contains(out, "TOOLS") {

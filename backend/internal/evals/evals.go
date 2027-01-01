@@ -982,7 +982,13 @@ func (s Score) ErrMissed() error {
 	if s.Caught >= s.Seeded {
 		return nil
 	}
-	return fmt.Errorf("missed %d of %d seeded bug(s)", s.Seeded-s.Caught, s.Seeded)
+	var in []string
+	for _, r := range s.Results {
+		if r.Found() < r.Expected() {
+			in = append(in, r.Case)
+		}
+	}
+	return fmt.Errorf("missed %d of %d seeded bug(s): %s", s.Seeded-s.Caught, s.Seeded, strings.Join(in, ", "))
 }
 
 // ErrInvented reports findings on a case that seeds no bug. Nil when the
