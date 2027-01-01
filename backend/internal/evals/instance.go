@@ -84,7 +84,7 @@ func (r InstanceRun) Do(ctx context.Context) (regressed bool, err error) {
 	score.RunInfo = RunInfo{
 		Model: r.Model, Effort: effort, Version: r.Version,
 		Corpus: CorpusVersion(), Prompt: PromptVersion(prompts.Review),
-		Partial: strings.TrimSpace(r.Only) != "", Trial: r.Trial,
+		Partial: strings.TrimSpace(r.Only) != "", Blind: blind, Trial: r.Trial,
 		Seconds: time.Since(started).Round(time.Second).Seconds(),
 	}
 	if err := stopped(ctx, client, score); err != nil {

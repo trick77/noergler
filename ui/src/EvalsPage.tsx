@@ -38,12 +38,30 @@ import {
 
 type Show = "deviations" | "all";
 
+// The table's filters, "" for all. Named for the URL.
+const SIZES = ["", "full", "selection"] as const;
+const ORIGINS = ["", "instance", "shipped"] as const;
+
+/** useFilter is a filter kept in the URL; a value it does not know is all. */
+function useFilter<T extends string>(name: string, known: readonly T[]) {
+  const [value, setValue] = useState(
+    () => known.find((k) => k === readParam(name)) ?? known[0],
+  );
+  const set = (next: T) => {
+    writeParam(name, next, known[0]);
+    setValue(next);
+  };
+  return [value, set] as const;
+}
+
 /** EvalsPage is the table of all runs over the picked one. Not polled: a run
  *  takes minutes and is made by hand, and a new one must not move the
  *  selection under a reader. */
 export function EvalsPage() {
   const { t } = useTranslation();
   const [picked, setPicked] = useState(() => readParam("run"));
+  const [size, setSize] = useFilter("size", SIZES);
+  const [origin, setOrigin] = useFilter("origin", ORIGINS);
   const list = usePoll<Evals>("evals");
 
   if (list.data === null)
@@ -58,7 +76,13 @@ export function EvalsPage() {
 
   const { runs, unreadable } = list.data;
   const id = picked || list.data.default;
+  // Of all runs: a filter narrows the table, never what is shown below it.
   const run = runs.find((r) => r.id === id);
+  const shown = runs.filter(
+    (r) =>
+      (size === "" || r.selection === (size === "selection")) &&
+      (origin === "" || r.origin === origin),
+  );
   const pick = (next: string) => {
     writeParam("run", next, "");
     setPicked(next);
@@ -69,9 +93,40 @@ export function EvalsPage() {
         {run && <Mismatch run={run} />}
         <Card
           title={t("evals.runs")}
-          note={t("evals.total", { count: runs.length })}
+          note={
+            size === "" && origin === ""
+              ? t("evals.total", { count: runs.length })
+              : t("evals.filtered", { n: shown.length, of: runs.length })
+          }
+          right={
+            <span className="flex flex-wrap gap-2 sm:justify-end">
+              <FilterTrack
+                label={t("evals.size")}
+                options={SIZES.map((s) => ({
+                  value: s,
+                  label: t(`evals.sizes.${s || "all"}`),
+                }))}
+                value={size}
+                onChange={setSize}
+              />
+              <FilterTrack
+                label={t("evals.originHead")}
+                options={ORIGINS.map((o) => ({
+                  value: o,
+                  label:
+                    o === "" ? t("evals.anyOrigin") : t(`evals.origin.${o}`),
+                }))}
+                value={origin}
+                onChange={setOrigin}
+              />
+            </span>
+          }
         >
-          <RunTable runs={runs} current={id} onPick={pick} />
+          {shown.length === 0 ? (
+            <Empty>{t("evals.noMatch")}</Empty>
+          ) : (
+            <RunTable runs={shown} current={id} onPick={pick} />
+          )}
           {unreadable.map((u) => (
             <p
               key={u.name}
@@ -180,19 +235,14 @@ function RunTable({
               </td>
               <td className={cell}>
                 <span className={mono}>{r.model}</span>
-                {r.trial && (
-                  <span className="ml-2">
-                    <Pill tone="skip" title={t("evals.trialTitle")}>
-                      {t("evals.trial")}
-                    </Pill>
-                  </span>
-                )}
                 <span className={sub}>{sentence(r.effort)}</span>
               </td>
               <td className={cell}>
                 {num(r.tally.cases)}
                 <span className={sub}>
-                  {r.selection ? t("evals.partialCell") : state(r.corpus_state)}
+                  {r.selection
+                    ? t("evals.sizes.selection")
+                    : state(r.corpus_state)}
                 </span>
               </td>
               <td className={figure}>
@@ -226,7 +276,6 @@ function PickedRun({ run }: { run: EvalRun }) {
   const path = `evals/${encodeURIComponent(run.id)}`;
   const note = [
     t(`evals.origin.${run.origin}`),
-    run.trial && t("evals.trial"),
     run.version && t("evals.version", { version: run.version }),
   ]
     .filter(Boolean)

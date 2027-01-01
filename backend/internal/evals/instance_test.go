@@ -103,6 +103,13 @@ func TestInstanceRun_LeavesOutScreenshotsWithoutVision(t *testing.T) {
 				t.Errorf("%s was scored", r.Case)
 			}
 		}
+		corpus, err := LoadCorpus()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Blind == 0 || got.Blind+len(got.Results) != len(corpus) {
+			t.Errorf("the report says %d left out, %d of %d cases ran", got.Blind, len(got.Results), len(corpus))
+		}
 	}
 }
 

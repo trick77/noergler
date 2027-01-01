@@ -528,6 +528,9 @@ type RunInfo struct {
 	Prompt  string `json:",omitempty"`
 	// Partial: the run was limited to named cases (-cases).
 	Partial bool `json:",omitempty"`
+	// Blind is how many cases were left out because they have screenshots and
+	// the model takes no images. Recorded: a later corpus cannot tell.
+	Blind int `json:",omitempty"`
 	// Draft: the run scored something production does not send (-prompt,
 	// -questions).
 	Draft bool `json:",omitempty"`

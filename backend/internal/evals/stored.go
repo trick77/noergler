@@ -56,11 +56,24 @@ var ShippedRuns = sync.OnceValues(func() ([]StoredRun, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
+		run.Partial = run.Partial || oldSelections[run.ID]
 		out = append(out, run)
 	}
 	SortRuns(out)
 	return out, nil
 })
+
+// oldSelections are the shipped runs over chosen cases from before a report
+// recorded that (Partial), as their README rows say. Listed, not told by the
+// number of cases: the first corpora had no more than these. Closed: a new
+// run records it.
+var oldSelections = map[string]bool{
+	"2026-10-02-gpt-5.5-high-5cases":      true,
+	"2026-11-15-mimo-v2.6-pro-high":       true,
+	"2026-11-20-mimo-v2.6-pro-high-run10": true,
+	"2026-11-20-mimo-v2.6-pro-high-run11": true,
+	"2026-11-20-mimo-v2.6-pro-high-run12": true,
+}
 
 // SortRuns puts the newest run first: by day, then by when it was kept. The
 // number counts per pair, so across models it says nothing about time: a
