@@ -8,7 +8,7 @@ import type {
   Evals,
   EvalState,
 } from "./api";
-import { date, duration, money, num, sentence } from "./format";
+import { date, duration, money, num, sentence, when } from "./format";
 import { readParam, writeParam } from "./urlState";
 import { usePoll } from "./usePoll";
 import {
@@ -56,7 +56,7 @@ export function EvalsPage() {
       />
     );
 
-  const { runs, unreadable, cases } = list.data;
+  const { runs, unreadable } = list.data;
   const id = picked || list.data.default;
   const run = runs.find((r) => r.id === id);
   const pick = (next: string) => {
@@ -66,11 +66,7 @@ export function EvalsPage() {
   return (
     <div className={page}>
       <div className={column}>
-        {run && (!run.on_release || run.tally.cases !== cases) && (
-          <p className="mb-6 text-[13.5px] text-ochre">
-            <Mismatch run={run} cases={cases} />
-          </p>
-        )}
+        {run && <Mismatch run={run} />}
         <Card
           title={t("evals.runs")}
           note={t("evals.total", { count: runs.length })}
@@ -92,14 +88,13 @@ export function EvalsPage() {
   );
 }
 
-/** Mismatch says in what the shown run is not a run of this release. */
-function Mismatch({ run, cases }: { run: EvalRun; cases: number }) {
+/** Mismatch says when the shown run had another corpus or prompt than this
+ *  release. That it ran only some of the cases is the table's to say (user,
+ *  2027-01-01). */
+function Mismatch({ run }: { run: EvalRun }) {
   const { t } = useTranslation();
   const said: string[] = [];
-  if (run.partial) said.push(t("evals.partial"));
   if (run.draft) said.push(t("evals.draft"));
-  if (run.tally.cases !== cases)
-    said.push(t("evals.casesDiffer", { ran: run.tally.cases, now: cases }));
   const { corpus_state: corpus, prompt_state: prompt } = run;
   if (corpus === prompt && corpus !== "current")
     said.push(t(`evals.bothState.${corpus}`));
@@ -107,8 +102,14 @@ function Mismatch({ run, cases }: { run: EvalRun; cases: number }) {
     if (corpus !== "current") said.push(t(`evals.corpusState.${corpus}`));
     if (prompt !== "current") said.push(t(`evals.promptState.${prompt}`));
   }
-  return said.join(" ");
+  if (said.length === 0) return null;
+  return <p className="mb-6 text-[13.5px] text-ochre">{said.join(" ")}</p>;
 }
+
+/** ranAt is when a run was made: to the minute where the instance kept it,
+ *  the day alone for one made elsewhere. */
+const ranAt = (run: EvalRun) =>
+  run.kept_at === null ? date(run.date) : when(run.kept_at);
 
 function Origin({ run }: { run: EvalRun }) {
   const { t } = useTranslation();
@@ -168,7 +169,7 @@ function RunTable({
                   type="button"
                   className="text-left hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  {date(r.date)}
+                  {ranAt(r)}
                   <span className={sub}>
                     {t("evals.number", { n: r.number })}
                   </span>
@@ -179,12 +180,19 @@ function RunTable({
               </td>
               <td className={cell}>
                 <span className={mono}>{r.model}</span>
+                {r.trial && (
+                  <span className="ml-2">
+                    <Pill tone="skip" title={t("evals.trialTitle")}>
+                      {t("evals.trial")}
+                    </Pill>
+                  </span>
+                )}
                 <span className={sub}>{sentence(r.effort)}</span>
               </td>
               <td className={cell}>
                 {num(r.tally.cases)}
                 <span className={sub}>
-                  {r.partial ? t("evals.partialCell") : state(r.corpus_state)}
+                  {r.selection ? t("evals.partialCell") : state(r.corpus_state)}
                 </span>
               </td>
               <td className={figure}>
@@ -217,9 +225,8 @@ function PickedRun({ run }: { run: EvalRun }) {
   const of = (n: number) => t("evals.of", { n });
   const path = `evals/${encodeURIComponent(run.id)}`;
   const note = [
-    run.model,
-    sentence(run.effort),
     t(`evals.origin.${run.origin}`),
+    run.trial && t("evals.trial"),
     run.version && t("evals.version", { version: run.version }),
   ]
     .filter(Boolean)
@@ -228,7 +235,12 @@ function PickedRun({ run }: { run: EvalRun }) {
     <>
       <Card
         bare
-        title={t("evals.runOf", { date: date(run.date), n: run.number })}
+        title={t("evals.runOf", {
+          model: run.model,
+          effort: sentence(run.effort),
+          date: ranAt(run),
+          n: run.number,
+        })}
         note={note}
         right={
           <a

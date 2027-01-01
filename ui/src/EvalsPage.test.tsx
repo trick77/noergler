@@ -30,6 +30,7 @@ const run = (id: string, over: Partial<EvalRun> = {}): EvalRun => ({
   origin: "shipped",
   date: "2026-11-23",
   number: 1,
+  kept_at: null,
   model: "some-model",
   effort: "high",
   version: "",
@@ -38,8 +39,9 @@ const run = (id: string, over: Partial<EvalRun> = {}): EvalRun => ({
   prompt: "",
   prompt_state: "not_recorded",
   on_release: false,
-  partial: false,
+  selection: false,
   draft: false,
+  trial: false,
   tools: false,
   seconds: null,
   cost_usd: null,
@@ -94,7 +96,6 @@ const missed = kase("nil-deref", {
 const evals = (over: Partial<Evals> = {}): Evals => ({
   corpus: "c",
   prompt: "p",
-  cases: 3,
   default: "here",
   runs: [
     run("here", {
@@ -146,7 +147,9 @@ describe("EvalsPage", () => {
     serve(evals());
     render(<EvalsPage />);
     expect(await screen.findByText("nil-deref")).toBeInTheDocument();
-    expect(screen.getByText("Run 1 of 30.12.2026")).toBeInTheDocument();
+    expect(
+      screen.getByText("some-model High, run 1 of 30.12.2026"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("clean-x")).toBeNull();
     expect(screen.queryByText(/this release/)).toBeNull();
     const row = screen.getAllByRole("row")[1];
@@ -163,13 +166,39 @@ describe("EvalsPage", () => {
     fireEvent.click(await screen.findByText("23.11.2026"));
     expect(window.location.search).toBe("?run=old");
     expect(
-      screen.getByText(
-        "The run shown had 2 cases, this release has 3. It did not record which corpus and prompt it had.",
-      ),
+      screen.getByText("The run shown did not record its corpus and prompt."),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Download run.json" }),
     ).toHaveAttribute("href", "/api/dashboard/evals/old/run.json");
+    await screen.findByText("nil-deref");
+  });
+
+  it("marks a trial, dates it to the minute and is silent on a selection", async () => {
+    const trial = run("trial", {
+      origin: "instance",
+      date: "2027-01-01",
+      // No zone: the same wall time wherever the test runs.
+      kept_at: "2027-01-01T12:41:25",
+      model: "other-model",
+      corpus_state: "current",
+      prompt_state: "current",
+      selection: true,
+      trial: true,
+    });
+    serve(evals({ runs: [trial, ...evals().runs] }));
+    render(<EvalsPage />);
+    await screen.findByText("nil-deref");
+    const [, first, second] = screen.getAllByRole("row");
+    expect(second).toHaveAttribute("aria-current", "true");
+    expect(within(second).queryByText("Trial")).toBeNull();
+    expect(within(first).getByText("Trial")).toBeInTheDocument();
+    expect(within(first).getByText("Selection")).toBeInTheDocument();
+    fireEvent.click(first);
+    expect(
+      screen.getByText(/^other-model High, run 1 of 01\.01\.2027, 12:41/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/the run shown/i)).toBeNull();
     await screen.findByText("nil-deref");
   });
 

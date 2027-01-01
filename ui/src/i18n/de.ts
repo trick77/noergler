@@ -721,21 +721,20 @@ export const de = {
     total: "{{count}} insgesamt",
     unreadable: "Nicht lesbar: {{name}} ({{reason}})",
     noRun: "Kein solcher Lauf",
-    partial: "Der gezeigte Lauf umfasst nur einen Teil der Fälle.",
     draft: "Der gezeigte Lauf prüfte einen Entwurf des Prompts.",
-    casesDiffer:
-      "Der gezeigte Lauf hatte {{ran}} Fälle, dieses Release hat {{now}}.",
     bothState: {
-      other: "Korpus und Prompt sind nicht die dieses Releases.",
-      not_recorded: "Korpus- und Prompt-Stand wurden nicht erfasst.",
+      other:
+        "Korpus und Prompt des gezeigten Laufs sind nicht die dieses Releases.",
+      not_recorded:
+        "Korpus- und Prompt-Stand des gezeigten Laufs wurden nicht erfasst.",
     },
     corpusState: {
-      other: "Der Korpus ist nicht der dieses Releases.",
-      not_recorded: "Der Korpus-Stand wurde nicht erfasst.",
+      other: "Der Korpus des gezeigten Laufs ist nicht der dieses Releases.",
+      not_recorded: "Der Korpus-Stand des gezeigten Laufs wurde nicht erfasst.",
     },
     promptState: {
-      other: "Der Prompt ist nicht der dieses Releases.",
-      not_recorded: "Der Prompt-Stand wurde nicht erfasst.",
+      other: "Der Prompt des gezeigten Laufs ist nicht der dieses Releases.",
+      not_recorded: "Der Prompt-Stand des gezeigten Laufs wurde nicht erfasst.",
     },
     corpusCell: {
       current: "Korpus dieses Releases",
@@ -756,7 +755,9 @@ export const de = {
     on: "An",
     off: "Aus",
     time: "Zeit",
-    runOf: "Lauf {{n}} vom {{date}}",
+    trial: "Testlauf",
+    trialTitle: "Mit einem Modell oder Level, das das Team nicht nutzt",
+    runOf: "{{model}} {{effort}}, Lauf {{n}} vom {{date}}",
     version: "Version {{version}}",
     download: "run.json herunterladen",
     of: "von {{n}}",
