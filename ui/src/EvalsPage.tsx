@@ -8,15 +8,7 @@ import type {
   Evals,
   EvalState,
 } from "./api";
-import {
-  date,
-  duration,
-  money,
-  moneyFine,
-  num,
-  sentence,
-  when,
-} from "./format";
+import { date, duration, money, num, sentence, when } from "./format";
 import { readParam, writeParam } from "./urlState";
 import { usePoll } from "./usePoll";
 import {
@@ -270,7 +262,7 @@ function RunTable({
               <td className={figure}>
                 {r.cost_per_case_usd === null
                   ? "—"
-                  : moneyFine(r.cost_per_case_usd).slice(1)}
+                  : money(r.cost_per_case_usd).slice(1)}
               </td>
               <td className={figure}>
                 {duration(r.seconds === null ? null : r.seconds * 1000)}

@@ -127,14 +127,7 @@ export function windowTitle(m: Pick<Metrics, "since" | "until">): string {
  *  case here, not a corner. */
 export function money(usd: string | null): string {
   if (usd === null) return i18n.t("common.unpriced");
-  return `$${roundTo(usd, 2)}`;
-}
-
-/** moneyFine is money at four decimals, for an eval run's cost per case: at
- *  cents a cheap model would read $0.00. */
-export function moneyFine(usd: string | null): string {
-  if (usd === null) return i18n.t("common.unpriced");
-  return `$${roundTo(usd, 4)}`;
+  return `$${roundToCents(usd)}`;
 }
 
 /** moneyTick formats a cost axis with the fewest decimals (at least two, at
@@ -149,22 +142,22 @@ export function moneyTick(ticks: number[]): (v: number) => string {
   return (v) => `$${v.toFixed(decimals)}`;
 }
 
-/** roundTo rounds a decimal string half-up, on the digits. A string that is
- *  not a plain decimal is returned unchanged rather than mangled: it came
+/** roundToCents rounds a decimal string half-up, on the digits. A string that
+ *  is not a plain decimal is returned unchanged rather than mangled: it came
  *  from the API, and inventing a number for it would be worse than showing
  *  what arrived. */
-function roundTo(usd: string, places: number): string {
+function roundToCents(usd: string): string {
   const m = /^(-?)(\d+)(?:\.(\d*))?$/.exec(usd.trim());
   if (m === null) return usd;
   const [, sign, whole, frac = ""] = m;
 
-  // The first decimal cut off decides. A digit beyond it cannot change a
-  // half-up rounding it has already settled, so the rest is not consulted.
-  const units = BigInt(whole + frac.padEnd(places, "0").slice(0, places));
-  const rounded = frac.charCodeAt(places) >= 53 ? units + 1n : units;
+  // The third decimal decides. A digit beyond it cannot change a half-up
+  // rounding the third has already settled, so the rest is not consulted.
+  const cents = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
+  const rounded = frac.charCodeAt(2) >= 53 ? cents + 1n : cents;
 
-  const digits = rounded.toString().padStart(places + 1, "0");
-  return `${sign}${digits.slice(0, -places)}.${digits.slice(-places)}`;
+  const digits = rounded.toString().padStart(3, "0");
+  return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 }
 
 /** when is a timestamp in the viewer's zone, 02.10.2026, 14:05, with the

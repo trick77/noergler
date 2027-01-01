@@ -224,14 +224,14 @@ describe("EvalsPage", () => {
   it("shows cost and output per case, a dash where not recorded", async () => {
     const counted = run("counted", {
       cost_usd: "0.079",
-      cost_per_case_usd: "0.001362",
+      cost_per_case_usd: "0.023857",
       output_per_case: 4321,
     });
     serve(evals({ runs: [counted, run("old")], default: "counted" }));
     render(<EvalsPage />);
     await screen.findByText("nil-deref");
     const [, first, second] = screen.getAllByRole("row");
-    expect(within(first).getByText("0.0014")).toBeInTheDocument();
+    expect(within(first).getByText("0.02")).toBeInTheDocument();
     // The value is next to the label, which also holds the (i).
     const output = () =>
       screen
