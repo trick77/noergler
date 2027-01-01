@@ -544,6 +544,11 @@ why. Behaviour pinned by a test is not repeated here: the test is the rule.
   as a failed command, and a kept run read as a crash.
 - An instance run brings its own gateway key, on stdin: never a fallback to
   the team's (user, 2026-12-30), never a flag, never stored or logged.
+- An instance run's calls skip the gateway's response cache
+  (`FreshAnswers`), a review's never do: four repeats in a row came back in
+  0.3 s each, the same answer and cost, and read as confirmation
+  (2027-01-01). LiteLLM's field, so not in `cmd/evals`: its host may be
+  a vendor's.
 - `eval_runs.report` stays the exact bytes: the download is committed as it
   is, and a run is recognised as shipped by them.
 - Shipped runs load on the page's first request, never at boot. What a file

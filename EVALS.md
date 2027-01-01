@@ -38,6 +38,10 @@ is neither stored nor logged, and the gateway must let it use the model.
 - A finished run, red ones included, is on the Evals page at once and exits 0;
   the last line names the cases it missed. Exit 2 = it could not run, was
   stopped, or has cases without an answer. Only `cmd/evals` exits 1 on red.
+- Every call asks LiteLLM to skip its response cache, so a repeat is a new
+  answer. Up to 0.3.97 it did not: a repeat within minutes could be the
+  earlier run again. A case answered in well under a second was cached;
+  such a run is no sample and is not committed.
 - The okay below for expensive models is for runs on a laptop and by agents.
   On the instance the operator's typed command is the okay.
 

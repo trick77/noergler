@@ -28,6 +28,8 @@ type Client struct {
 	effort string
 	// vendor: Options.AllowVendor, the eval CLI's vendor route.
 	vendor bool
+	// fresh: Options.FreshAnswers.
+	fresh bool
 	// sent is the reasoning setting llmwire put on the wire for the startup
 	// ping, which is the one every review sends too. Empty before Startup.
 	sent string
@@ -96,6 +98,10 @@ type Options struct {
 	// vendor's host with that vendor's key. The eval CLI's vendor route
 	// only: serve never sets it, a team is gateway-only (Startup).
 	AllowVendor bool
+	// FreshAnswers asks LiteLLM to skip its response cache on every call. An
+	// eval repeats one prompt to see the model vary; a cached answer is the
+	// earlier run again. LiteLLM's own field: never for another host.
+	FreshAnswers bool
 }
 
 // New builds a team's client.
@@ -137,6 +143,7 @@ func New(opt Options) (*Client, error) {
 		tail:      opt.Tail,
 		log:       log,
 		vendor:    opt.AllowVendor,
+		fresh:     opt.FreshAnswers,
 	}
 
 	wire, err := llmwire.FromEnv(opt.Model, llmwire.Config{
@@ -221,6 +228,9 @@ func (c *Client) TimeoutOf(err error) time.Duration {
 // model stays empty: a stream names none of its own, and llm_calls.model is
 // what answered, never the profile asked for; the deployment is in Gateway.
 func (c *Client) chat(ctx context.Context, req llmwire.ChatRequest) (*llmwire.ChatResponse, []llmwire.Warning, error) {
+	if c.fresh {
+		req.ExtraBody = map[string]any{"cache": map[string]any{"no-cache": true}}
+	}
 	stream, warnings, err := c.wire.ChatStream(ctx, req)
 	if err != nil {
 		return nil, warnings, err
